@@ -132,6 +132,14 @@ fn has_arm64_natives(libs: &[Library], p: &Platform) -> bool {
         .any(|l| l.name.contains("natives-macos-arm64") || l.name.contains("natives-osx-arm64"))
 }
 
+/// Apple Silicon + a version whose LWJGL has no arm64 natives (pre-1.19):
+/// run under Rosetta with Intel Java, which works with zero setup beyond
+/// macOS's own one-time Rosetta prompt.
+pub fn needs_rosetta(v: &VersionJson) -> bool {
+    let p = Platform::current();
+    p.os == Os::MacOs && p.arch == Arch::Aarch64 && uses_lwjgl(&v.libraries) && !has_arm64_natives(&v.libraries, &p)
+}
+
 fn uses_lwjgl(libs: &[Library]) -> bool { libs.iter().any(|l| l.name.starts_with("org.lwjgl")) }
 
 fn extract_natives(jar: &Path, dest: &Path, excludes: &[String]) -> Result<()> {
@@ -173,15 +181,31 @@ pub async fn install_version(http: &Http, paths: &Paths, version_id: &str, concu
     // Client jar, libraries, logging config.
     report(Stage::Libraries, None);
     let mut plan = plan_libraries(paths, &version.libraries, &p);
-    let client_jar = paths.version_jar(&jar_id);
+    let vanilla_jar = paths.version_jar(&jar_id);
     if let Some(client) = version.downloads.get("client") {
-        plan.jobs.push(Job::new(&client.url, &client_jar).sha1(client.sha1.clone()).size(client.size));
+        plan.jobs.push(Job::new(&client.url, &vanilla_jar).sha1(client.sha1.clone()).size(client.size));
     }
     if let Some(log) = version.logging.as_ref().and_then(|l| l.client.as_ref()) {
         plan.jobs.push(Job::new(&log.file.url, paths.log_config(&log.file.id)).sha1(log.file.sha1.clone()).size(log.file.size));
     }
     let pcb = stage.clone().map(|cb| std::sync::Arc::new(move |pr| cb(Stage::Libraries, Some(pr))) as ProgressFn);
     download_all(http, std::mem::take(&mut plan.jobs), concurrency, pcb).await?;
+    // Like Mojang's launcher, an inherited profile runs the client jar under
+    // its own id (versions/<child>/<child>.jar). Forge/NeoForge rely on this:
+    // their `-DignoreList` names `${version_name}.jar`, and a jar under the
+    // vanilla name would load as a second, clashing `minecraft` module.
+    let client_jar = if version.id != jar_id {
+        let child_jar = paths.version_jar(&version.id);
+        let up_to_date = std::fs::metadata(&child_jar).ok().map(|m| m.len()) == std::fs::metadata(&vanilla_jar).ok().map(|m| m.len());
+        if !up_to_date {
+            ensure_parent(&child_jar).at(&child_jar)?;
+            let _ = std::fs::remove_file(&child_jar);
+            if std::fs::hard_link(&vanilla_jar, &child_jar).is_err() {
+                std::fs::copy(&vanilla_jar, &child_jar).at(&child_jar)?;
+            }
+        }
+        child_jar
+    } else { vanilla_jar };
     plan.classpath.push(client_jar);
 
     // Natives.
@@ -216,8 +240,7 @@ pub async fn install_version(http: &Http, paths: &Paths, version_id: &str, concu
         assets_index = Some(index);
     }
 
-    let needs_rosetta = p.os == Os::MacOs && p.arch == Arch::Aarch64
-        && uses_lwjgl(&version.libraries) && !has_arm64_natives(&version.libraries, &p);
+    let needs_rosetta = needs_rosetta(&version);
 
     report(Stage::Done, None);
     Ok(Resolved { version, jar_id, classpath: plan.classpath, natives_dir, needs_rosetta, assets_index })

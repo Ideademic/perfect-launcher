@@ -33,11 +33,15 @@ async fn main() -> Result<()> {
     let (prog, a) = launch::build_command(&paths, &r, &session, &opts);
     let shown: Vec<String> = a.iter().map(|x| if x.len() > 160 { format!("{}…", &x[..160]) } else { x.clone() }).collect();
     println!("{} {}", prog.display(), shown.join(" "));
-    let out = tokio::time::timeout(std::time::Duration::from_secs(60),
-        launch::spawn(&prog, &a, &opts.game_dir, false).unwrap().wait_with_output()).await;
-    match out {
-        Ok(Ok(o)) => { println!("exit {:?}\n--- stdout tail\n{}", o.status, String::from_utf8_lossy(&o.stdout).lines().rev().take(25).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")); }
-        _ => println!("still running after 60s (good sign)"),
-    }
+    let mut child = launch::spawn(&prog, &a, &opts.game_dir, r.needs_rosetta || rt.rosetta).unwrap();
+    let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let out_task = tokio::spawn(async move { let mut s = String::new(); let _ = tokio::io::AsyncReadExt::read_to_string(&mut so, &mut s).await; s });
+    let err_task = tokio::spawn(async move { let mut s = String::new(); let _ = tokio::io::AsyncReadExt::read_to_string(&mut se, &mut s).await; s });
+    let status = match tokio::time::timeout(std::time::Duration::from_secs(60), child.wait()).await {
+        Ok(s) => format!("exited: {:?}", s),
+        Err(_) => { let _ = child.kill().await; "still running after 60s (good sign), stopped it".to_string() }
+    };
+    let tail = |s: String| s.lines().rev().take(25).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    println!("{status}\n--- stdout tail\n{}\n--- stderr tail\n{}", tail(out_task.await.unwrap()), tail(err_task.await.unwrap()));
     Ok(())
 }

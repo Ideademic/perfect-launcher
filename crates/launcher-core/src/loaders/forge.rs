@@ -56,3 +56,35 @@ pub async fn install(http: &Http, paths: &Paths, java: &std::path::Path, flavor:
     }
     Ok(id)
 }
+
+/// Loader versions available for `minecraft`, newest first.
+pub async fn versions(http: &Http, flavor: Flavor, minecraft: &str) -> Result<Vec<String>> {
+    match flavor {
+        Flavor::Forge => {
+            // {"1.20.1": ["1.20.1-47.2.0", ...]}
+            let map: std::collections::HashMap<String, Vec<String>> =
+                http.get_json("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json").await?;
+            let prefix = format!("{minecraft}-");
+            let mut v: Vec<String> = map.get(minecraft).cloned().unwrap_or_default()
+                .into_iter().filter_map(|s| s.strip_prefix(&prefix).map(str::to_string)).collect();
+            v.reverse();
+            Ok(v)
+        }
+        Flavor::NeoForge => {
+            #[derive(serde::Deserialize)]
+            struct Resp { versions: Vec<String> }
+            let r: Resp = http.get_json("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge").await?;
+            // NeoForge versions encode the MC version: 21.1.x -> 1.21.1, 20.4.x -> 1.20.4, 21.0.x -> 1.21.
+            let parts: Vec<&str> = minecraft.split('.').collect();
+            let (major, minor) = match parts.as_slice() {
+                ["1", a, b, ..] => (a.to_string(), b.to_string()),
+                ["1", a] => (a.to_string(), "0".to_string()),
+                _ => return Ok(vec![]),
+            };
+            let prefix = format!("{major}.{minor}.");
+            let mut v: Vec<String> = r.versions.into_iter().filter(|s| s.starts_with(&prefix)).collect();
+            v.reverse();
+            Ok(v)
+        }
+    }
+}

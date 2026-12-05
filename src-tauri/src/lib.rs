@@ -1,0 +1,279 @@
+mod store;
+
+use launcher_core::auth::{Authenticator, DeviceCode};
+use launcher_core::http::Http;
+use launcher_core::instance::{Instance, Loader, LoaderKind};
+use launcher_core::paths::Paths;
+use launcher_core::{install, java, launch, loaders};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use store::{AccountList, Settings};
+use tauri::{Emitter, Manager, State};
+use tokio::io::AsyncBufReadExt;
+
+pub struct AppState {
+    paths: Paths,
+    http: Http,
+    settings: Mutex<Settings>,
+    /// Instance id -> process id of a running game.
+    running: Mutex<HashMap<String, u32>>,
+}
+
+type Res<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(err: E) -> String { err.to_string() }
+
+// ---------- settings ----------
+
+#[tauri::command]
+fn get_settings(s: State<'_, Arc<AppState>>) -> Settings { s.settings.lock().unwrap().clone() }
+
+#[tauri::command]
+fn set_settings(s: State<'_, Arc<AppState>>, settings: Settings) -> Res<()> {
+    settings.save(&s.paths)?;
+    *s.settings.lock().unwrap() = settings;
+    Ok(())
+}
+
+#[tauri::command]
+fn data_dir(s: State<'_, Arc<AppState>>) -> String { s.paths.root.display().to_string() }
+
+// ---------- versions ----------
+
+#[derive(Serialize)]
+struct VersionItem { id: String, kind: String, release_time: String }
+
+#[tauri::command]
+async fn list_versions(s: State<'_, Arc<AppState>>) -> Res<Vec<VersionItem>> {
+    let m = install::version_manifest(&s.http, &s.paths).await.map_err(e)?;
+    Ok(m.versions.into_iter().map(|v| VersionItem { id: v.id, kind: v.kind, release_time: v.release_time }).collect())
+}
+
+#[tauri::command]
+async fn loader_versions(s: State<'_, Arc<AppState>>, kind: LoaderKind, minecraft: String) -> Res<Vec<String>> {
+    use loaders::fabric::{versions, Flavor};
+    match kind {
+        LoaderKind::Vanilla => Ok(vec![]),
+        LoaderKind::Fabric => Ok(versions(&s.http, Flavor::Fabric, &minecraft).await.map_err(e)?.into_iter().map(|v| v.version).collect()),
+        LoaderKind::Quilt => Ok(versions(&s.http, Flavor::Quilt, &minecraft).await.map_err(e)?.into_iter().map(|v| v.version).collect()),
+        LoaderKind::Forge => loaders::forge::versions(&s.http, loaders::forge::Flavor::Forge, &minecraft).await.map_err(e),
+        LoaderKind::NeoForge => loaders::forge::versions(&s.http, loaders::forge::Flavor::NeoForge, &minecraft).await.map_err(e),
+    }
+}
+
+// ---------- instances ----------
+
+#[tauri::command]
+fn list_instances(s: State<'_, Arc<AppState>>) -> Vec<Instance> { Instance::list(&s.paths) }
+
+#[tauri::command]
+fn create_instance(s: State<'_, Arc<AppState>>, name: String, minecraft: String, loader: Loader) -> Res<Instance> {
+    let inst = Instance::new(&s.paths, &name, &minecraft, loader);
+    inst.save(&s.paths).map_err(e)?;
+    Ok(inst)
+}
+
+#[tauri::command]
+fn update_instance(s: State<'_, Arc<AppState>>, instance: Instance) -> Res<()> { instance.save(&s.paths).map_err(e) }
+
+#[tauri::command]
+fn delete_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
+    if id.is_empty() || id.contains('/') || id.contains("..") { return Err("Invalid instance".into()); }
+    std::fs::remove_dir_all(s.paths.instance_dir(&id)).map_err(e)
+}
+
+#[tauri::command]
+fn instance_folder(s: State<'_, Arc<AppState>>, id: String) -> Res<String> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    Ok(inst.game_dir(&s.paths).display().to_string())
+}
+
+// ---------- accounts ----------
+
+fn authenticator(s: &AppState) -> Res<Authenticator> {
+    let id = s.settings.lock().unwrap().client_id().ok_or(
+        "Microsoft sign-in isn't set up yet: add the launcher's Azure client ID in Settings → Advanced.")?;
+    Ok(Authenticator::new(s.http.clone(), id))
+}
+
+#[tauri::command]
+fn list_accounts(s: State<'_, Arc<AppState>>) -> AccountList { AccountList::load(&s.paths) }
+
+#[tauri::command]
+async fn begin_sign_in(s: State<'_, Arc<AppState>>) -> Res<DeviceCode> {
+    authenticator(&s)?.start_device_code().await.map_err(e)
+}
+
+#[tauri::command]
+async fn finish_sign_in(s: State<'_, Arc<AppState>>, code: DeviceCode) -> Res<AccountList> {
+    let account = authenticator(&s)?.finish_device_code(&code).await.map_err(e)?;
+    store::save_secret(&account)?;
+    let mut list = AccountList::load(&s.paths);
+    list.upsert(&account);
+    list.active = Some(account.profile.id.clone());
+    list.save(&s.paths)?;
+    Ok(list)
+}
+
+#[tauri::command]
+fn set_active_account(s: State<'_, Arc<AppState>>, uuid: String) -> Res<AccountList> {
+    let mut list = AccountList::load(&s.paths);
+    if list.accounts.iter().any(|a| a.uuid == uuid) { list.active = Some(uuid); }
+    list.save(&s.paths)?;
+    Ok(list)
+}
+
+#[tauri::command]
+fn remove_account(s: State<'_, Arc<AppState>>, uuid: String) -> Res<AccountList> {
+    let mut list = AccountList::load(&s.paths);
+    list.remove(&uuid);
+    list.save(&s.paths)?;
+    Ok(list)
+}
+
+// ---------- launch ----------
+
+#[derive(Clone, Serialize)]
+struct LaunchProgress { instance: String, stage: String, done: u64, total: u64 }
+
+#[derive(Clone, Serialize)]
+struct GameLog { instance: String, line: String }
+
+#[derive(Clone, Serialize)]
+struct GameExit { instance: String, code: Option<i32>, crashed: bool }
+
+#[tauri::command]
+fn running_instances(s: State<'_, Arc<AppState>>) -> Vec<String> { s.running.lock().unwrap().keys().cloned().collect() }
+
+#[tauri::command]
+async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
+    if s.running.lock().unwrap().contains_key(&id) { return Err("This instance is already running.".into()); }
+    let state = s.inner().clone();
+    let settings = state.settings.lock().unwrap().clone();
+    let mut inst = Instance::load(&state.paths, &id).map_err(e)?;
+
+    // Account first, so a sign-in problem shows before a long download.
+    let mut list = AccountList::load(&state.paths);
+    let uuid = list.active.clone().ok_or("Sign in with your Microsoft account first.")?;
+    let mut account = store::load_secret(&uuid)?;
+    if account.needs_refresh() {
+        account = authenticator(&state)?.refresh(&account).await.map_err(e)?;
+        store::save_secret(&account)?;
+        list.upsert(&account);
+        let _ = list.save(&state.paths);
+    }
+
+    let emit = {
+        let app = app.clone();
+        let id = id.clone();
+        move |stage: &str, done: u64, total: u64| {
+            let _ = app.emit("launch-progress", LaunchProgress { instance: id.clone(), stage: stage.into(), done, total });
+        }
+    };
+
+    emit("metadata", 0, 0);
+    let (vanilla, _) = install::resolve_chain(&state.http, &state.paths, &inst.minecraft).await.map_err(e)?;
+    let rosetta_needed = install::needs_rosetta(&vanilla);
+    let java_override = inst.java_path.clone().or(settings.java_path.clone());
+    let (java_bin, rosetta) = match java_override {
+        Some(p) => (std::path::PathBuf::from(p), false),
+        None => {
+            emit("java", 0, 0);
+            let component = vanilla.java_version.as_ref().map(|j| j.component.clone()).unwrap_or(java::default_component().into());
+            let em = emit.clone();
+            let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("java", p.done_bytes, p.total_bytes));
+            let rt = java::ensure_runtime(&state.http, &state.paths, &component, rosetta_needed, Some(cb)).await.map_err(e)?;
+            (rt.java, rt.rosetta)
+        }
+    };
+
+    emit("loader", 0, 0);
+    let version_id = loaders::ensure_profile(&state.http, &state.paths, &java_bin, &inst.minecraft, &inst.loader).await.map_err(e)?;
+
+    let em = emit.clone();
+    let stage_cb: install::StageFn = Arc::new(move |st, p| {
+        let name = serde_json::to_value(st).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+        match p { Some(p) => em(&name, p.done_bytes, p.total_bytes), None => em(&name, 0, 0) }
+    });
+    let resolved = install::install_version(&state.http, &state.paths, &version_id, settings.concurrency, Some(stage_cb)).await.map_err(e)?;
+
+    let mut jvm_args = settings.jvm_args.clone();
+    jvm_args.extend(inst.jvm_args.iter().cloned());
+    let opts = launch::LaunchOptions {
+        java: java_bin,
+        game_dir: inst.game_dir(&state.paths),
+        memory_mb: inst.memory_mb.unwrap_or(settings.memory_mb),
+        extra_jvm_args: jvm_args,
+        resolution: settings.resolution,
+        client_id: settings.client_id(),
+    };
+    let session = account.session();
+    let (program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
+    let mut child = launch::spawn(&program, &args, &opts.game_dir, rosetta || resolved.needs_rosetta)
+        .map_err(|err| format!("Couldn't start Java: {err}"))?;
+    emit("running", 0, 0);
+
+    inst.last_played = Some(chrono::Utc::now());
+    let _ = inst.save(&state.paths);
+    if let Some(pid) = child.id() { state.running.lock().unwrap().insert(id.clone(), pid); }
+
+    let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {}", launch::redact(&args, &session).join(" ")) });
+    for (pipe, is_err) in [(child.stdout.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), false),
+                           (child.stderr.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), true)] {
+        if let Some(pipe) = pipe {
+            let app = app.clone();
+            let id = id.clone();
+            let token = session.access_token.clone();
+            tokio::spawn(async move {
+                let mut lines = tokio::io::BufReader::new(pipe).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let line = line.replace(&token, "<access token>");
+                    let line = if is_err { format!("[stderr] {line}") } else { line };
+                    let _ = app.emit("game-log", GameLog { instance: id.clone(), line });
+                }
+            });
+        }
+    }
+
+    if settings.close_on_launch {
+        if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
+    }
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        let status = child.wait().await.ok();
+        state.running.lock().unwrap().remove(&id);
+        let code = status.and_then(|s| s.code());
+        let _ = app2.emit("game-exit", GameExit { instance: id, code, crashed: code.is_some_and(|c| c != 0) });
+        if let Some(w) = app2.get_webview_window("main") { let _ = w.show(); }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
+    let pid = s.running.lock().unwrap().get(&id).copied().ok_or("Not running")?;
+    #[cfg(unix)]
+    { std::process::Command::new("kill").arg(pid.to_string()).status().map_err(e)?; }
+    #[cfg(windows)]
+    { std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status().map_err(e)?; }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let paths = Paths::new(Paths::default_root());
+    let settings = Settings::load(&paths);
+    let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()) });
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            get_settings, set_settings, data_dir,
+            list_versions, loader_versions,
+            list_instances, create_instance, update_instance, delete_instance, instance_folder,
+            list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
+            running_instances, launch_instance, stop_instance,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Perfect Launcher");
+}

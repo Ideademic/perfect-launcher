@@ -12,7 +12,7 @@ A Minecraft: Java Edition launcher that just works.
 
 - `crates/launcher-core` — install/launch engine, auth, loaders. No UI dependency.
 - `ui` — Svelte 5 front end.
-- `src-tauri` — Tauri 2 shell (coming in milestone 1).
+- `src-tauri` — Tauri 2 shell: commands, Keychain account storage, game process supervision.
 
 ## Smoke test
 
@@ -22,3 +22,12 @@ cargo run --example smoke -- 1.21.4              # vanilla
 cargo run --example smoke -- 1.21.4 fabric 0.16.9
 ```
 This installs into `crates/launcher-core/smoke-data` and launches with a dummy offline session (dev only; the app itself requires Microsoft sign-in).
+
+## Run the app
+
+```sh
+cd ui && pnpm install && cd ..
+cd ui && pnpm tauri dev          # development
+cd ui && pnpm tauri build --bundles app   # builds src-tauri/target/release/bundle/macos/Perfect Launcher.app
+```
+Set `PERFECT_LAUNCHER_CLIENT_ID` at build time (or paste it in Settings → Advanced) once the Azure app is approved for Minecraft.

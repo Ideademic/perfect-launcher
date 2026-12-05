@@ -1,9 +1,28 @@
-import { mount } from 'svelte'
-import './app.css'
-import App from './App.svelte'
+import "material-symbols/rounded.css";
+import "@m3e/web/theme";
+import "@m3e/web/nav-rail";
+import "@m3e/web/button";
+import "@m3e/web/icon-button";
+import "@m3e/web/icon";
+import "@m3e/web/list";
+import "@m3e/web/card";
+import "@m3e/web/dialog";
+import "@m3e/web/form-field";
+import "@m3e/web/select";
+import "@m3e/web/option";
+import "@m3e/web/switch";
+import "@m3e/web/slider";
+import "@m3e/web/segmented-button";
+import "@m3e/web/loading-indicator";
+import "@m3e/web/progress-indicator";
+import "@m3e/web/tabs";
+import "@m3e/web/chips";
+import "@m3e/web/fab";
+import "@m3e/web/heading";
+import "@m3e/web/snackbar";
+import "@m3e/web/divider";
+import "./app.css";
+import { mount } from "svelte";
+import App from "./App.svelte";
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-})
-
-export default app
+export default mount(App, { target: document.getElementById("app")! });

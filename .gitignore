@@ -4,3 +4,4 @@ dist/
 smoke-data/
 .DS_Store
 *.part
+.incoming/

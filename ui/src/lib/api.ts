@@ -1,0 +1,68 @@
+// Thin typed wrapper around Tauri commands. In a plain browser (vite dev
+// without Tauri) a mock backend is used so the UI can be developed alone.
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen } from "@tauri-apps/api/event";
+import { mock } from "./mock";
+
+export type LoaderKind = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
+export interface Loader { kind: LoaderKind; version: string | null }
+export interface Instance {
+  id: string; name: string; minecraft: string; loader: Loader;
+  memory_mb: number | null; java_path: string | null; jvm_args: string[];
+  icon: string | null; created: string | null; last_played: string | null; source: string | null;
+}
+export interface Settings {
+  accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
+  show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; jvm_args: string[];
+  resolution: [number, number] | null; client_id: string | null; curseforge_key: string | null;
+}
+export interface AccountSummary { uuid: string; name: string; skin_url: string | null }
+export interface AccountList { active: string | null; accounts: AccountSummary[] }
+export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string | null }
+export interface VersionItem { id: string; kind: string; release_time: string }
+export interface LaunchProgress { instance: string; stage: string; done: number; total: number }
+export interface GameLog { instance: string; line: string }
+export interface GameExit { instance: string; code: number | null; crashed: boolean }
+
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return inTauri ? tauriInvoke<T>(cmd, args) : mock.invoke<T>(cmd, args);
+}
+
+export function listen<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
+  return inTauri ? tauriListen<T>(event, (e) => cb(e.payload)) : mock.listen(event, cb as (p: unknown) => void);
+}
+
+export async function openUrl(url: string) {
+  if (inTauri) { const { openUrl } = await import("@tauri-apps/plugin-opener"); await openUrl(url); }
+  else window.open(url, "_blank");
+}
+export async function openPath(path: string) {
+  if (inTauri) { const { openPath } = await import("@tauri-apps/plugin-opener"); await openPath(path); }
+}
+
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
+  dataDir: () => invoke<string>("data_dir"),
+  listVersions: () => invoke<VersionItem[]>("list_versions"),
+  loaderVersions: (kind: LoaderKind, minecraft: string) => invoke<string[]>("loader_versions", { kind, minecraft }),
+  listInstances: () => invoke<Instance[]>("list_instances"),
+  createInstance: (name: string, minecraft: string, loader: Loader) => invoke<Instance>("create_instance", { name, minecraft, loader }),
+  updateInstance: (instance: Instance) => invoke<void>("update_instance", { instance }),
+  deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
+  instanceFolder: (id: string) => invoke<string>("instance_folder", { id }),
+  listAccounts: () => invoke<AccountList>("list_accounts"),
+  beginSignIn: () => invoke<DeviceCode>("begin_sign_in"),
+  finishSignIn: (code: DeviceCode) => invoke<AccountList>("finish_sign_in", { code }),
+  setActiveAccount: (uuid: string) => invoke<AccountList>("set_active_account", { uuid }),
+  removeAccount: (uuid: string) => invoke<AccountList>("remove_account", { uuid }),
+  runningInstances: () => invoke<string[]>("running_instances"),
+  launch: (id: string) => invoke<void>("launch_instance", { id }),
+  stop: (id: string) => invoke<void>("stop_instance", { id }),
+};
+
+export const loaderLabel: Record<LoaderKind, string> = {
+  vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",
+};
