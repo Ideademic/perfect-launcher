@@ -1,33 +1,71 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" width="128" alt="" />
+
 # Perfect Launcher
 
-A Minecraft: Java Edition launcher that just works.
+**A Minecraft: Java Edition launcher that just works.**
 
-- Microsoft sign-in via device code: no custom URI schemes are registered, so other apps' sign-in keeps working.
-- Mojang's own Java runtimes are downloaded automatically. Nothing is quarantined, no `xattr` needed.
-- Vanilla, Fabric, Quilt, Forge and NeoForge.
-- Modrinth and CurseForge in one place.
-- Material 3 Expressive UI with your own accent color.
+Modrinth *and* CurseForge · Fabric, Quilt, Forge, NeoForge · Material 3 Expressive · macOS first, Windows next
 
-## Layout
+[Download](https://github.com/LazerThings/perfect-launcher/releases/latest)
 
-- `crates/launcher-core` — install/launch engine, auth, loaders. No UI dependency.
-- `ui` — Svelte 5 front end.
-- `src-tauri` — Tauri 2 shell: commands, Keychain account storage, game process supervision.
+</div>
 
-## Smoke test
+---
+
+Every launcher has a catch. One only talks to Modrinth, another only to CurseForge. One looks like 2012, one takes over your browser's sign-in links, one needs a Terminal command before macOS will open it. Perfect Launcher is the one without a catch: it may not expose every knob, but it opens, signs in, installs and plays.
+
+## What it does
+
+- **Sign in with Microsoft**, the normal way, in your own browser. Your skin and multiplayer work. No offline mode.
+- **Doesn't hijack anything.** Sign-in uses Microsoft's device code page, so the app registers no URL handlers and never breaks another app's login.
+- **Installs Java for you.** Uses Mojang's own Java builds per Minecraft version, native on Apple Silicon. Older versions fall back to Rosetta automatically.
+- **Vanilla, Fabric, Quilt, Forge and NeoForge**, picked from a list when you create an instance.
+- **Modrinth and CurseForge in one search.** Mods, modpacks, resource packs and shaders. Required dependencies come along automatically.
+- **Modpack import.** Install from search, or drop a `.mrpack` or CurseForge `.zip` onto the window.
+- **Respects authors.** CurseForge files whose authors opt out of third-party downloads are linked, not scraped.
+- **Material 3 Expressive** with your own accent color, light and dark.
+- **Small and fast.** Built on [Tauri](https://tauri.app) and Rust, not a bundled browser.
+
+## Install
+
+Download the latest `.dmg` from [Releases](https://github.com/LazerThings/perfect-launcher/releases/latest) and drag Perfect Launcher to Applications.
+
+> **First launch on macOS:** until releases are notarized by Apple, macOS asks you to confirm once. Open the app, then go to **System Settings → Privacy & Security** and click **Open Anyway**. You never need Terminal or `xattr`.
+
+## Status
+
+Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Microsoft registration, which every new launcher has to go through. Windows builds are planned.
+
+## Build it yourself
+
+Requirements: Rust (stable), Node 20+ and pnpm.
 
 ```sh
-cd crates/launcher-core
-cargo run --example smoke -- 1.21.4              # vanilla
-cargo run --example smoke -- 1.21.4 fabric 0.16.9
-```
-This installs into `crates/launcher-core/smoke-data` and launches with a dummy offline session (dev only; the app itself requires Microsoft sign-in).
+pnpm install && pnpm --dir ui install
+pnpm tauri dev                    # run in development
+pnpm tauri build --bundles app    # build the .app
 
-## Run the app
-
-```sh
-pnpm --dir ui install
-./ui/node_modules/.bin/tauri dev                  # development (run from the repo root)
-./ui/node_modules/.bin/tauri build --bundles app  # builds target/release/bundle/macos/Perfect Launcher.app
+# Releases: push a tag like v0.1.0 and GitHub Actions builds and publishes the .dmg.
 ```
-Set `PERFECT_LAUNCHER_CLIENT_ID` at build time (or paste it in Settings → Advanced) once the Azure app is approved for Minecraft.
+
+Set `PERFECT_LAUNCHER_CLIENT_ID` at build time to an Azure app client ID approved for Minecraft, or paste one in **Settings → Advanced**. A CurseForge API key goes in the same place.
+
+### Layout
+
+| Path | What |
+|---|---|
+| `crates/launcher-core` | The engine: version metadata, downloads, Java runtimes, loaders, Microsoft auth, Modrinth/CurseForge, modpacks. No UI code, testable on its own. |
+| `src-tauri` | The desktop shell: commands, Keychain token storage, game process supervision. |
+| `ui` | Svelte 5 front end using [@m3e/web](https://github.com/matraic/m3e) Material 3 components. |
+
+`cargo run -p launcher-core --example smoke -- 1.21.4 fabric` installs and starts a game straight from the engine, handy for testing loaders.
+
+## Privacy
+
+Your Microsoft tokens are stored in the macOS Keychain. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth and CurseForge. No analytics.
+
+## License
+
+[MIT](LICENSE). Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
