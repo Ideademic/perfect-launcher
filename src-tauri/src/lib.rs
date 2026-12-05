@@ -226,17 +226,27 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     emit("metadata", 0, 0);
     let (vanilla, _) = install::resolve_chain(&state.http, &state.paths, &inst.minecraft).await.map_err(e)?;
     let rosetta_needed = install::needs_rosetta(&vanilla);
-    let java_override = inst.java_path.clone().or(settings.java_path.clone());
-    let (java_bin, rosetta) = match java_override {
-        Some(p) => (std::path::PathBuf::from(p), false),
-        None => {
-            emit("java", 0, 0);
-            let component = vanilla.java_version.as_ref().map(|j| j.component.clone()).unwrap_or(java::default_component().into());
-            let em = emit.clone();
-            let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("java", p.done_bytes, p.total_bytes));
-            let rt = java::ensure_runtime(&state.http, &state.paths, &component, rosetta_needed, Some(cb)).await.map_err(e)?;
-            (rt.java, rt.rosetta)
-        }
+    let required = vanilla.java_version.as_ref().map(|j| j.major_version).unwrap_or(8);
+    let component = vanilla.java_version.as_ref().map(|j| j.component.clone()).unwrap_or(java::default_component().into());
+    let java_override = inst.java_path.clone().or(settings.java_path.clone()).filter(|p| !p.trim().is_empty());
+    let (java_bin, rosetta, java_label) = match java_override {
+        Some(p) => (std::path::PathBuf::from(&p), false, format!("{p} (set in settings)")),
+        None => match java::pick_java(&java::detect_system_javas(Some(&state.paths.runtimes())), required, rosetta_needed, inst.loader.kind) {
+            Some(j) => {
+                let label = format!("{} {} ({}) at {}", j.vendor.as_deref().unwrap_or("Java"), j.version, j.arch, j.path.display());
+                (j.path, false, label)
+            }
+            None => match java::installed_runtime(&state.paths, &component, rosetta_needed) {
+                Some(rt) => { let label = format!("Mojang {} {} at {}", rt.component, rt.version, rt.java.display()); (rt.java, rt.rosetta, label) }
+                None if settings.auto_download_java => {
+                    let rt = download_java(&state, &emit, &component, rosetta_needed).await?;
+                    let label = format!("Mojang {} {} at {}", rt.component, rt.version, rt.java.display());
+                    (rt.java, rt.rosetta, label)
+                }
+                // The UI recognises this and offers to download Java.
+                None => return Err(format!("NEEDS_JAVA:{required}:{component}:{rosetta_needed}:{}", inst.minecraft)),
+            },
+        },
     };
 
     emit("loader", 0, 0);
@@ -269,6 +279,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     let _ = inst.save(&state.paths);
     if let Some(pid) = child.id() { state.running.lock().unwrap().insert(id.clone(), pid); }
 
+    let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] Java: {java_label}") });
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {}", launch::redact(&args, &session).join(" ")) });
     for (pipe, is_err) in [(child.stdout.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), false),
                            (child.stderr.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), true)] {
@@ -301,6 +312,28 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     Ok(())
 }
 
+async fn download_java(state: &AppState, emit: &(impl Fn(&str, u64, u64) + Clone + Send + Sync + 'static), component: &str, intel: bool) -> Res<java::JavaRuntime> {
+    emit("java", 0, 0);
+    let em = emit.clone();
+    let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("java", p.done_bytes, p.total_bytes));
+    java::ensure_runtime(&state.http, &state.paths, component, intel, Some(cb)).await.map_err(e)
+}
+
+#[tauri::command]
+fn list_system_javas(s: State<'_, Arc<AppState>>) -> Vec<java::SystemJava> {
+    java::detect_system_javas(Some(&s.paths.runtimes()))
+}
+
+/// Download Mojang's Java `component` (after the user agreed). Progress goes
+/// out as launch-progress with stage "java" for `instance`.
+#[tauri::command]
+async fn install_java(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, instance: String, component: String, intel: bool) -> Res<()> {
+    let emit = move |stage: &str, done: u64, total: u64| {
+        let _ = app.emit("launch-progress", LaunchProgress { instance: instance.clone(), stage: stage.into(), done, total });
+    };
+    download_java(&s, &emit, &component, intel).await.map(|_| ())
+}
+
 #[tauri::command]
 fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
     let pid = s.running.lock().unwrap().get(&id).copied().ok_or("Not running")?;
@@ -324,7 +357,7 @@ pub fn run() {
             list_versions, loader_versions,
             list_instances, create_instance, update_instance, delete_instance, instance_folder,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
-            running_instances, launch_instance, stop_instance,
+            running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, install_content, remove_content, install_modpack, import_modpack_file,
         ])
         .run(tauri::generate_context!())

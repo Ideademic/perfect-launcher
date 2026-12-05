@@ -1,4 +1,4 @@
-import { api, listen, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
+import { api, listen, parseNeedsJava, type NeedsJava, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
   view: "library" as "library" | "browse" | "accounts" | "settings",
@@ -10,6 +10,7 @@ export const app = $state({
   running: [] as string[],
   logs: {} as Record<string, string[]>,
   toast: null as { text: string; error?: boolean } | null,
+  needsJava: null as NeedsJava | null,
 });
 
 export function toast(text: string, error = false) {
@@ -33,8 +34,24 @@ export async function launch(id: string) {
     await api.launch(id);
   } catch (e) {
     app.progress[id] = undefined;
-    toast(String(e), true);
+    const need = parseNeedsJava(id, e);
+    if (need) app.needsJava = need;
+    else toast(String(e), true);
   }
+}
+
+/** The user agreed to download Mojang's Java: fetch it, then launch again. */
+export async function downloadJavaAndLaunch(need: NeedsJava) {
+  app.needsJava = null;
+  app.progress[need.instance] = { instance: need.instance, stage: "java", done: 0, total: 0 };
+  try {
+    await api.installJava(need.instance, need.component, need.intel);
+  } catch (e) {
+    app.progress[need.instance] = undefined;
+    toast(`Couldn't download Java ${need.major}: ${e}`, true);
+    return;
+  }
+  await launch(need.instance);
 }
 
 export async function init() {

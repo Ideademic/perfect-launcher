@@ -16,6 +16,8 @@ pub struct Settings {
     pub show_snapshots: bool,
     pub close_on_launch: bool,
     pub java_path: Option<String>,
+    /// Download Mojang's Java without asking when no installed Java fits.
+    pub auto_download_java: bool,
     pub jvm_args: Vec<String>,
     pub resolution: Option<(u32, u32)>,
     /// Advanced override for the Azure app client ID. Empty or None uses the built-in one.
@@ -33,6 +35,7 @@ impl Default for Settings {
             show_snapshots: false,
             close_on_launch: false,
             java_path: None,
+            auto_download_java: false,
             jvm_args: vec![],
             resolution: None,
             client_id: None,

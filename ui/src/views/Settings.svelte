@@ -1,13 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, openPath } from "../lib/api";
+  import { api, openPath, type SystemJava } from "../lib/api";
   import { app, saveSettings } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
 
   const swatches = ["#3d7a4f", "#2f6db5", "#6750a4", "#b3261e", "#c25e00", "#a0522d", "#00796b", "#c2185b", "#5d6b7a"];
   let dataDir = $state("");
-  onMount(async () => (dataDir = await api.dataDir()));
+  let javas = $state<SystemJava[] | null>(null);
+  onMount(async () => {
+    dataDir = await api.dataDir();
+    javas = await api.listSystemJavas().catch(() => []);
+  });
 
   let s = $derived(app.settings!);
   let scheme = $state(app.settings!.scheme);
@@ -51,6 +55,27 @@
     </section>
 
     <section>
+      <h3>Java</h3>
+      <p class="note">Perfect Launcher uses the Java already on this Mac when it fits the Minecraft version, and asks before downloading one.</p>
+      {#if javas === null}
+        <m3e-loading-indicator></m3e-loading-indicator>
+      {:else if javas.length === 0}
+        <p class="note">No Java installed. Perfect Launcher will offer to download the right one when you play.</p>
+      {:else}
+        <ul class="javas">
+          {#each javas as j}
+            <li>
+              <span class="major">{j.major}</span>
+              <span class="jinfo"><b>{j.vendor ?? "Java"} {j.version}</b> <span class="arch">{j.arch === "aarch64" ? "Apple Silicon" : j.arch === "x86_64" ? "Intel" : j.arch}</span><span class="path">{j.home}</span></span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <label class="row"><span>Download Java automatically when needed</span>
+        <input type="checkbox" class="switch" checked={s.auto_download_java} onchange={(e) => saveSettings({ auto_download_java: (e.target as HTMLInputElement).checked })} /></label>
+    </section>
+
+    <section>
       <h3>Storage</h3>
       <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>Show in Finder</m3e-button></div>
     </section>
@@ -58,7 +83,7 @@
     <section>
       <button class="adv" onclick={() => (advanced = !advanced)}><m3e-icon variant="rounded" name={advanced ? "expand_less" : "expand_more"}></m3e-icon>Advanced</button>
       {#if advanced}
-        <Field label="Java path" hint="Leave empty to use the right Java automatically (recommended).">
+        <Field label="Java path" hint="Leave empty to pick the right Java automatically (recommended). Instances can override this.">
           <input value={s.java_path ?? ""} placeholder="Automatic" onchange={(e) => saveSettings({ java_path: (e.target as HTMLInputElement).value.trim() || null })} />
         </Field>
         <Field label="Parallel downloads">
@@ -92,5 +117,13 @@
   .custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
   .path { font: 13px ui-monospace, Menlo, monospace; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; user-select: text; }
+  .note { margin: 0; font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
+  .javas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .javas li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; background: var(--md-sys-color-surface-container); }
+  .major { min-width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 600; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+  .jinfo { display: flex; flex-direction: column; min-width: 0; font-size: 14px; gap: 2px; }
+  .jinfo b { font-weight: 500; }
+  .arch { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+  .jinfo .path { font-size: 12px; white-space: nowrap; }
   .adv { display: flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; font-size: 16px; background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-sys-color-primary); }
 </style>

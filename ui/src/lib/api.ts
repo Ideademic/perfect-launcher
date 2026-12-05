@@ -13,9 +13,12 @@ export interface Instance {
 }
 export interface Settings {
   accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
-  show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; jvm_args: string[];
+  show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; auto_download_java: boolean; jvm_args: string[];
   resolution: [number, number] | null; client_id: string | null; curseforge_key: string | null;
 }
+export interface SystemJava { path: string; home: string; major: number; version: string; vendor: string | null; arch: string; source: string }
+/** Launch failed because no installed Java fits; offer to download Mojang's. */
+export interface NeedsJava { instance: string; major: number; component: string; intel: boolean; minecraft: string }
 export interface AccountSummary { uuid: string; name: string; skin_url: string | null }
 export interface AccountList { active: string | null; accounts: AccountSummary[] }
 export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string | null }
@@ -70,6 +73,8 @@ export const api = {
   runningInstances: () => invoke<string[]>("running_instances"),
   launch: (id: string) => invoke<void>("launch_instance", { id }),
   stop: (id: string) => invoke<void>("stop_instance", { id }),
+  listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
+  installJava: (instance: string, component: string, intel: boolean) => invoke<void>("install_java", { instance, component, intel }),
   search: (query: SearchQuery) => invoke<SearchResults>("search_content", { query }),
   listContent: (id: string) => invoke<{ items: InstalledItem[] }>("list_content", { id }),
   installContent: (id: string, source: Source, project: string, title: string, kind: Kind) =>
@@ -78,6 +83,12 @@ export const api = {
   installModpack: (source: Source, project: string) => invoke<ImportResult>("install_modpack", { source, project }),
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
 };
+
+/** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
+export function parseNeedsJava(instance: string, err: unknown): NeedsJava | null {
+  const m = /^NEEDS_JAVA:(\d+):([^:]+):(true|false):(.+)$/.exec(String(err));
+  return m ? { instance, major: +m[1], component: m[2], intel: m[3] === "true", minecraft: m[4] } : null;
+}
 
 export const loaderLabel: Record<LoaderKind, string> = {
   vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",

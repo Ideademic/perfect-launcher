@@ -5,7 +5,7 @@ const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p
 
 let settings = {
   accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
-  close_on_launch: false, java_path: null, jvm_args: [], resolution: null, client_id: null, curseforge_key: null,
+  close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null, curseforge_key: null,
 };
 const now = Date.now();
 let instances: any[] = [
@@ -32,8 +32,14 @@ const fakeHits = [
   ["curseforge", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
 ];
 
+let javaInstalled = false;
 const handlers: Record<string, (a: any) => unknown> = {
   get_settings: () => structuredClone(settings),
+  list_system_javas: () => [
+    { path: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java", home: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home", major: 25, version: "25.0.5", vendor: "Eclipse Adoptium", arch: "aarch64", source: "/Library/Java/JavaVirtualMachines" },
+    { path: "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java", home: "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home", major: 21, version: "21.0.13", vendor: "Eclipse Adoptium", arch: "aarch64", source: "/Library/Java/JavaVirtualMachines" },
+  ],
+  install_java: () => { javaInstalled = true; },
   set_settings: ({ settings: s }) => { settings = s; },
   data_dir: () => "~/Library/Application Support/Perfect Launcher",
   list_versions: () => ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2", "1.8.9"]
@@ -54,6 +60,8 @@ const handlers: Record<string, (a: any) => unknown> = {
   remove_account: ({ uuid }) => { accounts.accounts = accounts.accounts.filter((a) => a.uuid !== uuid); if (accounts.active === uuid) accounts.active = accounts.accounts[0]?.uuid ?? null; return structuredClone(accounts); },
   running_instances: () => [...running],
   launch_instance: async ({ id }) => {
+    // Forge 1.20.1 needs Java 17, which the mock system doesn't have.
+    if (id === "create-pack" && !javaInstalled) throw "NEEDS_JAVA:17:java-runtime-gamma:false:1.20.1";
     const stages = ["metadata", "java", "libraries", "assets", "natives"];
     for (const s of stages) {
       for (let i = 0; i <= 10; i++) { emit("launch-progress", { instance: id, stage: s, done: i * 10, total: 100 }); await new Promise((r) => setTimeout(r, 40)); }

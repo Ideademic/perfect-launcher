@@ -20,7 +20,7 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 
 - **Sign in with Microsoft**, the normal way, in your own browser. Your skin and multiplayer work. No offline mode.
 - **Doesn't hijack anything.** Sign-in uses Microsoft's device code page, so the app registers no URL handlers and never breaks another app's login.
-- **Installs Java for you.** Uses Mojang's own Java builds per Minecraft version, native on Apple Silicon. Older versions fall back to Rosetta automatically.
+- **Uses the Java you have.** Picks a matching installed Java (Temurin, Zulu, Homebrew, ...) per Minecraft version. If none fits, it offers to download Mojang's own build, native on Apple Silicon, with Rosetta for older versions.
 - **Vanilla, Fabric, Quilt, Forge and NeoForge**, picked from a list when you create an instance.
 - **Modrinth and CurseForge in one search.** Mods, modpacks, resource packs and shaders. Required dependencies come along automatically.
 - **Modpack import.** Install from search, or drop a `.mrpack` or CurseForge `.zip` onto the window.

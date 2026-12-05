@@ -7,6 +7,7 @@
   import Settings from "./views/Settings.svelte";
   import Browse from "./views/Browse.svelte";
   import Head from "./components/Head.svelte";
+  import JavaPrompt from "./components/JavaPrompt.svelte";
 
   let ready = $state(false);
   onMount(async () => {
@@ -80,6 +81,9 @@
       {/if}
     </main>
   </div>
+  {#if app.needsJava}
+    <JavaPrompt need={app.needsJava} />
+  {/if}
   {#if dropping}
     <div class="drop"><m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>Drop a modpack to import it</div>
   {/if}
