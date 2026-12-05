@@ -1,5 +1,5 @@
-//! cargo run --example smoke -- <version> [fabric|quilt|neoforge|forge] [loader-version]
-//! Installs into ./smoke-data, then launches with a dummy session.
+//! cargo run --example smoke -- <version> [fabric|quilt|neoforge|forge] [loader-version, default newest]
+//! Installs a version + loader into ./smoke-data straight from the engine (no launch).
 use launcher_core::*;
 use std::sync::Arc;
 
@@ -16,32 +16,32 @@ async fn main() -> Result<()> {
     let rt = java::ensure_runtime(&http, &paths, &component, false, None).await?;
     println!("java: {} {} ({:?})", rt.component, rt.version, rt.java);
 
+    // No loader version given: take the newest one for this Minecraft version.
+    let newest = |v: Vec<String>| v.into_iter().next().ok_or_else(|| Error::Other(format!("No loader versions for {mc}")));
+    let given = args.get(3).cloned();
     let loader = match args.get(2).map(String::as_str) {
-        Some("fabric") => instance::Loader { kind: instance::LoaderKind::Fabric, version: args.get(3).cloned() },
-        Some("quilt") => instance::Loader { kind: instance::LoaderKind::Quilt, version: args.get(3).cloned() },
-        Some("forge") => instance::Loader { kind: instance::LoaderKind::Forge, version: args.get(3).cloned() },
-        Some("neoforge") => instance::Loader { kind: instance::LoaderKind::NeoForge, version: args.get(3).cloned() },
+        Some(k @ ("fabric" | "quilt")) => {
+            let (kind, flavor) = if k == "fabric" { (instance::LoaderKind::Fabric, loaders::fabric::Flavor::Fabric) } else { (instance::LoaderKind::Quilt, loaders::fabric::Flavor::Quilt) };
+            let version = match given { Some(v) => v, None => newest(loaders::fabric::versions(&http, flavor, &mc).await?.into_iter().map(|v| v.version).collect())? };
+            instance::Loader { kind, version: Some(version) }
+        }
+        Some(k @ ("forge" | "neoforge")) => {
+            let (kind, flavor) = if k == "forge" { (instance::LoaderKind::Forge, loaders::forge::Flavor::Forge) } else { (instance::LoaderKind::NeoForge, loaders::forge::Flavor::NeoForge) };
+            let version = match given { Some(v) => v, None => newest(loaders::forge::versions(&http, flavor, &mc).await?)? };
+            instance::Loader { kind, version: Some(version) }
+        }
         _ => instance::Loader { kind: instance::LoaderKind::Vanilla, version: None },
     };
+    println!("loader: {:?} {}", loader.kind, loader.version.as_deref().unwrap_or("-"));
     let id = loaders::ensure_profile(&http, &paths, &rt.java, &mc, &loader).await?;
     let stage: install::StageFn = Arc::new(|s, p| if p.is_none() { println!("stage {:?}", s) });
     let r = install::install_version(&http, &paths, &id, 32, Some(stage)).await?;
     println!("installed {} in {:?}, {} classpath entries, rosetta={}", id, t.elapsed(), r.classpath.len(), r.needs_rosetta);
 
-    let session = launch::Session { username: "Dev".into(), uuid: "00000000000000000000000000000000".into(), access_token: "0".into(), xuid: None };
-    let opts = launch::LaunchOptions { java: rt.java.clone(), game_dir: paths.root.join("game"), memory_mb: 2048, extra_jvm_args: vec![], resolution: None, client_id: None };
-    let (prog, a) = launch::build_command(&paths, &r, &session, &opts);
-    let shown: Vec<String> = a.iter().map(|x| if x.len() > 160 { format!("{}…", &x[..160]) } else { x.clone() }).collect();
-    println!("{} {}", prog.display(), shown.join(" "));
-    let mut child = launch::spawn(&prog, &a, &opts.game_dir, r.needs_rosetta || rt.rosetta).unwrap();
-    let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    let out_task = tokio::spawn(async move { let mut s = String::new(); let _ = tokio::io::AsyncReadExt::read_to_string(&mut so, &mut s).await; s });
-    let err_task = tokio::spawn(async move { let mut s = String::new(); let _ = tokio::io::AsyncReadExt::read_to_string(&mut se, &mut s).await; s });
-    let status = match tokio::time::timeout(std::time::Duration::from_secs(60), child.wait()).await {
-        Ok(s) => format!("exited: {:?}", s),
-        Err(_) => { let _ = child.kill().await; "still running after 60s (good sign), stopped it".to_string() }
-    };
-    let tail = |s: String| s.lines().rev().take(25).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-    println!("{status}\n--- stdout tail\n{}\n--- stderr tail\n{}", tail(out_task.await.unwrap()), tail(err_task.await.unwrap()));
+    println!("java: {}", rt.java.display());
+    println!("version: {id}");
+    println!("classpath entries: {}", r.classpath.len());
+    println!("rosetta: {}", r.needs_rosetta || rt.rosetta);
+    println!("Installed; launch it from the app with a Microsoft account.");
     Ok(())
 }

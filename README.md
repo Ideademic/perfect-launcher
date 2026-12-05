@@ -36,7 +36,7 @@ Download the latest `.dmg` from [Releases](https://github.com/LazerThings/perfec
 
 ## Status
 
-Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Microsoft registration, which every new launcher has to go through. Windows builds are planned.
+Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Azure registration, which has been submitted; every new launcher goes through this. Windows builds are planned.
 
 ## Build it yourself
 
@@ -50,7 +50,7 @@ pnpm tauri build --bundles app    # build the .app
 # Releases: push a tag like v0.1.0 and GitHub Actions builds and publishes the .dmg.
 ```
 
-Set `PERFECT_LAUNCHER_CLIENT_ID` at build time to an Azure app client ID approved for Minecraft, or paste one in **Settings → Advanced**. A CurseForge API key goes in the same place.
+Perfect Launcher ships with its own Azure client ID. Forks should register their own and set `PERFECT_LAUNCHER_CLIENT_ID` at build time. A CurseForge API key goes in **Settings → Advanced**.
 
 ### Layout
 
@@ -60,7 +60,7 @@ Set `PERFECT_LAUNCHER_CLIENT_ID` at build time to an Azure app client ID approve
 | `src-tauri` | The desktop shell: commands, Keychain token storage, game process supervision. |
 | `ui` | Svelte 5 front end using [@m3e/web](https://github.com/matraic/m3e) Material 3 components. |
 
-`cargo run -p launcher-core --example smoke -- 1.21.4 fabric` installs and starts a game straight from the engine, handy for testing loaders.
+`cargo run -p launcher-core --example smoke -- 1.21.4 fabric` installs a version + loader straight from the engine, handy for testing loaders.
 
 ## Privacy
 

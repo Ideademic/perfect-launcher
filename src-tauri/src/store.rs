@@ -56,6 +56,7 @@ impl Settings {
     pub fn client_id(&self) -> Option<String> {
         self.client_id.clone().filter(|s| !s.trim().is_empty())
             .or_else(|| option_env!("PERFECT_LAUNCHER_CLIENT_ID").filter(|s| !s.trim().is_empty()).map(str::to_string))
+            .or_else(|| Some(DEFAULT_CLIENT_ID.to_string()))
     }
 }
 
@@ -71,6 +72,10 @@ pub struct AccountList {
     pub active: Option<String>,
     pub accounts: Vec<AccountSummary>,
 }
+
+/// Perfect Launcher's own Azure app registration. A public OAuth client ID, not a secret.
+/// Forks should register their own and set PERFECT_LAUNCHER_CLIENT_ID at build time.
+pub const DEFAULT_CLIENT_ID: &str = "a453a229-82e1-4246-b54b-07f60903ea72";
 
 const KEYCHAIN_SERVICE: &str = "Perfect Launcher";
 

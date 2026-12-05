@@ -64,8 +64,8 @@
         <Field label="Parallel downloads">
           <input type="number" min="1" max="64" value={s.concurrency} onchange={(e) => saveSettings({ concurrency: Math.max(1, Math.min(64, +(e.target as HTMLInputElement).value || 24)) })} />
         </Field>
-        <Field label="Microsoft app client ID" hint="The Azure app ID approved for Minecraft sign-in.">
-          <input value={s.client_id ?? ""} placeholder="00000000-0000-0000-0000-000000000000" onchange={(e) => saveSettings({ client_id: (e.target as HTMLInputElement).value.trim() || null })} />
+        <Field label="Microsoft app client ID" hint="Leave empty to use Perfect Launcher's own.">
+          <input value={s.client_id ?? ""} placeholder="Built-in" onchange={(e) => saveSettings({ client_id: (e.target as HTMLInputElement).value.trim() || null })} />
         </Field>
         <Field label="CurseForge API key">
           <input type="password" value={s.curseforge_key ?? ""} onchange={(e) => saveSettings({ curseforge_key: (e.target as HTMLInputElement).value.trim() || null })} />

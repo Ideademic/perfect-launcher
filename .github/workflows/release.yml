@@ -29,19 +29,29 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v0
+      # Optional: set these secrets to sign with a Developer ID and notarize.
+      # Without them the app is ad-hoc signed (macOS asks once: System Settings → Open Anyway).
+      # Only secrets that are set are passed on: an empty APPLE_CERTIFICATE makes the bundler fail.
+      - name: Apple signing secrets (optional)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Azure app client ID approved for Minecraft (a repository variable, not a secret).
-          PERFECT_LAUNCHER_CLIENT_ID: ${{ vars.PERFECT_LAUNCHER_CLIENT_ID }}
-          # Optional: set these secrets to sign with a Developer ID and notarize.
-          # Without them the app is ad-hoc signed (macOS asks once: System Settings → Open Anyway).
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!v}" ]; then
+              d="EOF_$RANDOM$RANDOM"
+              { echo "$v<<$d"; echo "${!v}"; echo "$d"; } >> "$GITHUB_ENV"
+            fi
+          done
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Azure app client ID approved for Minecraft (a repository variable, not a secret).
+          PERFECT_LAUNCHER_CLIENT_ID: ${{ vars.PERFECT_LAUNCHER_CLIENT_ID }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: Perfect Launcher ${{ github.ref_name }}
