@@ -1,12 +1,19 @@
 <script lang="ts">
-  import { api, loaderLabel, openPath, type Instance } from "../lib/api";
+  import { api, loaderLabel, openPath, type Instance, type InstalledItem } from "../lib/api";
   import { app, refreshInstances, toast, launch } from "../lib/state.svelte";
   import LoaderBadge from "../components/LoaderBadge.svelte";
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
-  let tab = $state<"logs" | "settings">("logs");
+  let tab = $state<"content" | "logs" | "settings">("content");
+  let items = $state<InstalledItem[]>([]);
+  async function loadContent() { try { items = (await api.listContent(instance.id)).items; } catch { items = []; } }
+  $effect(() => { instance.id; tab; if (tab === "content") loadContent(); });
+  $effect(() => { if (running || app.progress[instance.id]) tab = "logs"; });
+  async function removeItem(i: InstalledItem) {
+    try { await api.removeContent(instance.id, i.source, i.project_id); await loadContent(); } catch (e) { toast(String(e), true); }
+  }
   let logEl = $state<HTMLElement>();
   let logs = $derived(app.logs[instance.id] ?? []);
   let running = $derived(app.running.includes(instance.id));
@@ -63,9 +70,26 @@
     <m3e-button variant="outlined" size="medium" onclick={folder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
   </div>
 
-  <Choice bind:value={tab} label="Section" options={[{ value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
+  <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 
-  {#if tab === "logs"}
+  {#if tab === "content"}
+    <div class="content-list">
+      {#if items.length === 0}
+        <div class="nolog">No mods yet. <button class="inline" onclick={() => { app.selected = instance.id; app.view = "browse"; }}>Browse mods</button> to add some{instance.loader.kind === "vanilla" ? " (resource packs and shaders work on vanilla too)" : ""}.</div>
+      {:else}
+        {#each items.filter((i) => !i.dependency) as i}
+          <div class="item">
+            <m3e-icon variant="rounded" name={i.kind === "mod" ? "extension" : i.kind === "shader" ? "wb_sunny" : "palette"}></m3e-icon>
+            <div class="itext"><div>{i.title}</div><div class="iver">{i.version_name}</div></div>
+            <span class="src {i.source}">{i.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
+            {#if i.project_id}<m3e-icon-button aria-label="Remove {i.title}" onclick={() => removeItem(i)}><m3e-icon variant="rounded" name="delete"></m3e-icon></m3e-icon-button>{/if}
+          </div>
+        {/each}
+        {#if items.some((i) => i.dependency)}<div class="deps">+ {items.filter((i) => i.dependency).length} required {items.filter((i) => i.dependency).length === 1 ? "library" : "libraries"}</div>{/if}
+      {/if}
+    </div>
+    <div class="logbar"><m3e-button variant="tonal" size="small" onclick={() => { app.selected = instance.id; app.view = "browse"; }}><m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>Add content</m3e-button></div>
+  {:else if tab === "logs"}
     <div class="log" bind:this={logEl}>
       {#if logs.length === 0}
         <div class="nolog">The game's log appears here while it runs.</div>
@@ -122,6 +146,16 @@
   .log .warn { color: var(--md-sys-color-tertiary); }
   .nolog { color: var(--md-sys-color-on-surface-variant); font-family: inherit; }
   .logbar { display: flex; justify-content: flex-end; margin-top: -8px; }
+  .content-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 16px; }
+  .item:hover { background: var(--md-sys-color-surface-container); }
+  .itext { flex: 1; min-width: 0; font-size: 15px; }
+  .iver { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
+  .deps { font-size: 13px; color: var(--md-sys-color-on-surface-variant); padding: 8px 14px; }
+  .src { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+  .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+  .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+  .inline { font: inherit; background: none; border: 0; padding: 0; color: var(--md-sys-color-primary); cursor: pointer; text-decoration: underline; }
   .form { display: flex; flex-direction: column; gap: 18px; overflow: auto; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

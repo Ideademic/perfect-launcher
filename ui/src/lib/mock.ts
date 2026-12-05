@@ -16,6 +16,21 @@ let instances: any[] = [
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: null }] };
 const running = new Set<string>();
+const content: Record<string, any[]> = { survival: [
+  { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false },
+  { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false },
+  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false },
+] };
+const fakeHits = [
+  ["modrinth", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6],
+  ["curseforge", "Just Enough Items (JEI)", "mezz", "View Items and Recipes", 410e6],
+  ["modrinth", "Iris Shaders", "coderbot", "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", 61e6],
+  ["curseforge", "Jade 🔍", "Snownee", "Shows information about what you are looking at. (Hwyla/Waila fork)", 220e6],
+  ["modrinth", "Lithium", "jellysquid3", "No-compromises game logic optimization mod.", 52e6],
+  ["curseforge", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
+  ["modrinth", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
+  ["curseforge", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
+];
 
 const handlers: Record<string, (a: any) => unknown> = {
   get_settings: () => structuredClone(settings),
@@ -48,6 +63,16 @@ const handlers: Record<string, (a: any) => unknown> = {
     emit("game-log", { instance: id, line: "[main/INFO]: Setting user: Steve" });
     emit("game-log", { instance: id, line: "[Render thread/INFO]: Backend library: LWJGL version 3.3.3" });
   },
+  search_content: ({ query }) => ({
+    hits: fakeHits.filter(([, t]) => (t as string).toLowerCase().includes(query.text.toLowerCase()))
+      .map(([source, title, author, summary, downloads], i) => ({ source, id: String(i), slug: String(i), title, author, summary, downloads, icon: null, url: "#" })),
+    total: 8, notices: [],
+  }),
+  list_content: ({ id }) => ({ items: content[id] ?? [] }),
+  install_content: async ({ id, source, project, title, kind }) => { await new Promise((r) => setTimeout(r, 1200)); (content[id] ??= []).push({ source, project_id: project, version_id: "v", version_name: "latest", title, kind, path: "mods/x.jar", dependency: false }); return []; },
+  remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
+  install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
+  import_modpack_file: async () => ({ instance: instances[0], manual: [] }),
   stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
 };
 

@@ -1,0 +1,80 @@
+//! Modrinth API v2. No key needed; a descriptive User-Agent is required.
+
+use super::{loader_slug, FileRef, Hit, Kind, SearchQuery, Source};
+use crate::http::Http;
+use crate::instance::{Instance, LoaderKind};
+use crate::Result;
+use serde::Deserialize;
+
+const API: &str = "https://api.modrinth.com/v2";
+
+fn enc(s: &str) -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() }
+
+#[derive(Deserialize)]
+struct SearchResp { hits: Vec<RHit>, total_hits: u64 }
+#[derive(Deserialize)]
+struct RHit { project_id: String, slug: String, title: String, description: String, author: String, icon_url: Option<String>, downloads: u64, project_type: String }
+
+pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
+    let ptype = match q.kind { Kind::Mod => "mod", Kind::Modpack => "modpack", Kind::ResourcePack => "resourcepack", Kind::Shader => "shader" };
+    let mut facets = vec![format!(r#"["project_type:{ptype}"]"#)];
+    if let Some(mc) = &q.minecraft { facets.push(format!(r#"["versions:{mc}"]"#)); }
+    if q.kind == Kind::Mod || q.kind == Kind::Modpack {
+        if let Some(l) = q.loader.and_then(loader_slug) { facets.push(format!(r#"["categories:{l}"]"#)); }
+    }
+    let url = format!("{API}/search?query={}&facets={}&limit={}&offset={}&index={}",
+        enc(&q.text), enc(&format!("[{}]", facets.join(","))), q.limit.clamp(1, 100), q.offset,
+        if q.text.trim().is_empty() { "downloads" } else { "relevance" });
+    let r: SearchResp = http.get_json(&url).await?;
+    Ok((r.hits.into_iter().map(|h| Hit {
+        source: Source::Modrinth,
+        url: format!("https://modrinth.com/{}/{}", h.project_type, h.slug),
+        id: h.project_id, slug: h.slug, title: h.title, summary: h.description, author: h.author, icon: h.icon_url, downloads: h.downloads,
+    }).collect(), r.total_hits))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Version {
+    pub id: String,
+    pub project_id: String,
+    pub version_number: String,
+    pub files: Vec<VFile>,
+    #[serde(default)]
+    pub dependencies: Vec<Dep>,
+}
+#[derive(Deserialize)]
+pub(crate) struct VFile { pub url: String, pub filename: String, pub primary: bool, pub hashes: Hashes, pub size: u64 }
+#[derive(Deserialize)]
+pub(crate) struct Hashes { pub sha1: Option<String> }
+#[derive(Deserialize)]
+pub(crate) struct Dep { pub project_id: Option<String>, pub dependency_type: String }
+
+pub async fn versions(http: &Http, project: &str, inst: Option<&Instance>) -> Result<Vec<FileRef>> {
+    let mut url = format!("{API}/project/{}/version", enc(project));
+    if let Some(i) = inst {
+        url.push_str(&format!("?game_versions={}", enc(&format!(r#"["{}"]"#, i.minecraft))));
+        // Quilt can run Fabric mods.
+        let loaders = match i.loader.kind {
+            LoaderKind::Quilt => r#"["quilt","fabric"]"#.to_string(),
+            LoaderKind::Vanilla => String::new(),
+            k => format!(r#"["{}"]"#, loader_slug(k).unwrap()),
+        };
+        if !loaders.is_empty() { url.push_str(&format!("&loaders={}", enc(&loaders))); }
+    }
+    let vs: Vec<Version> = http.get_json(&url).await?;
+    Ok(vs.into_iter().filter_map(|v| {
+        let f = v.files.iter().find(|f| f.primary).or(v.files.first())?;
+        Some(FileRef {
+            source: Source::Modrinth, project_id: v.project_id.clone(), version_id: v.id.clone(), version_name: v.version_number.clone(),
+            filename: f.filename.clone(), url: Some(f.url.clone()), sha1: f.hashes.sha1.clone(), size: Some(f.size),
+            required_deps: v.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect(),
+            page: format!("https://modrinth.com/project/{}", v.project_id),
+        })
+    }).collect())
+}
+
+pub async fn title(http: &Http, project: &str) -> Result<String> {
+    #[derive(Deserialize)] struct P { title: String }
+    let p: P = http.get_json(&format!("{API}/project/{}", enc(project))).await?;
+    Ok(p.title)
+}

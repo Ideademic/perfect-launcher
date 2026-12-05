@@ -131,6 +131,58 @@ fn remove_account(s: State<'_, Arc<AppState>>, uuid: String) -> Res<AccountList>
     Ok(list)
 }
 
+// ---------- content ----------
+
+use launcher_core::content::{self, Content, Kind, SearchQuery, SearchResults, Source};
+
+fn content_api(s: &AppState) -> Content {
+    Content { http: s.http.clone(), curseforge_key: s.settings.lock().unwrap().curseforge_key.clone() }
+}
+
+#[tauri::command]
+async fn search_content(s: State<'_, Arc<AppState>>, query: SearchQuery) -> Res<SearchResults> {
+    Ok(content_api(&s).search(&query).await)
+}
+
+#[tauri::command]
+fn list_content(s: State<'_, Arc<AppState>>, id: String) -> Res<content::Manifest> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    Ok(content::Manifest::load(&s.paths, &inst))
+}
+
+#[derive(Serialize)]
+struct ManualDownload { name: String, url: String }
+
+#[tauri::command]
+async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, title: String, kind: Kind) -> Res<Vec<ManualDownload>> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let manual = content_api(&s).install(&s.paths, &inst, source, &project, &title, kind).await.map_err(e)?;
+    Ok(manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect())
+}
+
+#[tauri::command]
+fn remove_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String) -> Res<()> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_api(&s).remove(&s.paths, &inst, source, &project).map_err(e)
+}
+
+#[derive(Serialize)]
+struct ImportResult { instance: Instance, manual: Vec<ManualDownload> }
+
+fn import_result(r: content::modpack::Imported) -> ImportResult {
+    ImportResult { instance: r.instance, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect() }
+}
+
+#[tauri::command]
+async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String) -> Res<ImportResult> {
+    content::modpack::install_from(&content_api(&s), &s.paths, source, &project).await.map(import_result).map_err(e)
+}
+
+#[tauri::command]
+async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<ImportResult> {
+    content::modpack::import_file(&content_api(&s), &s.paths, std::path::Path::new(&path)).await.map(import_result).map_err(e)
+}
+
 // ---------- launch ----------
 
 #[derive(Clone, Serialize)]
@@ -273,6 +325,7 @@ pub fn run() {
             list_instances, create_instance, update_instance, delete_instance, instance_folder,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance,
+            search_content, list_content, install_content, remove_content, install_modpack, import_modpack_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

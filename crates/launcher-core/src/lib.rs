@@ -2,6 +2,7 @@
 //! with no UI dependency so it can be tested headless.
 
 pub mod auth;
+pub mod content;
 pub mod download;
 pub mod error;
 pub mod http;

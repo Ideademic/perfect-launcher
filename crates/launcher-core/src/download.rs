@@ -20,11 +20,12 @@ pub struct Job {
     pub sha1: Option<String>,
     pub size: Option<u64>,
     pub executable: bool,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Job {
     pub fn new(url: impl Into<String>, dest: impl Into<PathBuf>) -> Self {
-        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false }
+        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false, headers: vec![] }
     }
     pub fn sha1(mut self, s: Option<String>) -> Self { self.sha1 = s; self }
     pub fn size(mut self, s: Option<u64>) -> Self { self.size = s; self }
@@ -87,7 +88,9 @@ async fn fetch_one(http: &Http, job: &Job, bytes_done: &AtomicU64) -> Result<()>
 }
 
 async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -> Result<()> {
-    let resp = http.client.get(&job.url).send().await.map_err(|e| net_err(&job.url, e))?;
+    let mut req = http.client.get(&job.url);
+    for (k, v) in &job.headers { req = req.header(k, v); }
+    let resp = req.send().await.map_err(|e| net_err(&job.url, e))?;
     let resp = Http::check(&job.url, resp).await?;
     let mut file = tokio::fs::File::create(tmp).await.at(tmp)?;
     let mut hasher = Sha1::new();

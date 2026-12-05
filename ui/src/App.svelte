@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { app, init } from "./lib/state.svelte";
+  import { app, init, refreshInstances, toast } from "./lib/state.svelte";
+  import { api, inTauri } from "./lib/api";
   import Library from "./views/Library.svelte";
   import Accounts from "./views/Accounts.svelte";
   import Settings from "./views/Settings.svelte";
@@ -8,7 +9,30 @@
   import Head from "./components/Head.svelte";
 
   let ready = $state(false);
-  onMount(async () => { await init(); ready = true; });
+  onMount(async () => {
+    await init(); ready = true;
+    // Drop a .mrpack or CurseForge .zip anywhere on the window to import it.
+    if (inTauri) {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      getCurrentWebview().onDragDropEvent(async (ev) => {
+        if (ev.payload.type === "over") dropping = true;
+        else if (ev.payload.type === "leave") dropping = false;
+        else if (ev.payload.type === "drop") {
+          dropping = false;
+          for (const path of ev.payload.paths.filter((p) => /\.(mrpack|zip)$/i.test(p))) {
+            toast("Importing modpack…");
+            try {
+              const r = await api.importModpackFile(path);
+              await refreshInstances();
+              app.view = "library"; app.selected = r.instance.id;
+              toast(r.manual.length ? `${r.instance.name} imported. ${r.manual.length} file(s) must be downloaded from CurseForge's site.` : `${r.instance.name} imported`);
+            } catch (e) { toast(String(e), true); }
+          }
+        }
+      });
+    }
+  });
+  let dropping = $state(false);
 
   const nav = [
     { id: "library", label: "Library", icon: "stacks" },
@@ -56,6 +80,9 @@
       {/if}
     </main>
   </div>
+  {#if dropping}
+    <div class="drop"><m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>Drop a modpack to import it</div>
+  {/if}
   {#if app.toast}
     <div class="toast" class:error={app.toast.error} role="status">
       <span>{app.toast.text}</span>
@@ -82,7 +109,6 @@
     display: grid; place-items: center; transition: border-radius 300ms cubic-bezier(.2,1.4,.4,1);
   }
   .me:hover { border-radius: 24px; }
-  .me img { width: 100%; height: 100%; image-rendering: pixelated; }
   .content {
     background: var(--md-sys-color-surface);
     border-radius: 28px 0 0 0;
@@ -101,5 +127,10 @@
     --m3e-icon-button-icon-color: var(--md-sys-color-inverse-on-surface);
   }
   .toast.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+  .drop {
+    position: fixed; inset: 16px; border-radius: 32px; border: 3px dashed var(--md-sys-color-primary);
+    background: color-mix(in srgb, var(--md-sys-color-primary-container) 85%, transparent); color: var(--md-sys-color-on-primary-container);
+    display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 22px; font-weight: 500; --m3e-icon-size: 56px; z-index: 20;
+  }
   @keyframes pop { from { transform: translate(-50%, 24px) scale(.95); opacity: 0; } }
 </style>

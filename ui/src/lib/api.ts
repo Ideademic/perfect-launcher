@@ -24,6 +24,15 @@ export interface LaunchProgress { instance: string; stage: string; done: number;
 export interface GameLog { instance: string; line: string }
 export interface GameExit { instance: string; code: number | null; crashed: boolean }
 
+export type Source = "modrinth" | "curseforge";
+export type Kind = "mod" | "modpack" | "resourcepack" | "shader";
+export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
+export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string }
+export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
+export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean }
+export interface ManualDownload { name: string; url: string }
+export interface ImportResult { instance: Instance; manual: ManualDownload[] }
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -61,6 +70,13 @@ export const api = {
   runningInstances: () => invoke<string[]>("running_instances"),
   launch: (id: string) => invoke<void>("launch_instance", { id }),
   stop: (id: string) => invoke<void>("stop_instance", { id }),
+  search: (query: SearchQuery) => invoke<SearchResults>("search_content", { query }),
+  listContent: (id: string) => invoke<{ items: InstalledItem[] }>("list_content", { id }),
+  installContent: (id: string, source: Source, project: string, title: string, kind: Kind) =>
+    invoke<ManualDownload[]>("install_content", { id, source, project, title, kind }),
+  removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
+  installModpack: (source: Source, project: string) => invoke<ImportResult>("install_modpack", { source, project }),
+  importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
 };
 
 export const loaderLabel: Record<LoaderKind, string> = {
