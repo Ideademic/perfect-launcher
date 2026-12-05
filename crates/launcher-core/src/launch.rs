@@ -162,6 +162,11 @@ pub fn spawn(program: &Path, args: &[String], game_dir: &Path, rosetta: bool) ->
     } else {
         tokio::process::Command::new(program)
     };
+    // Don't leak the dynamic-loader search paths of whatever started us
+    // (cargo sets these); they break LWJGL's native loading on macOS.
+    for var in ["DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "LD_LIBRARY_PATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"] {
+        cmd.env_remove(var);
+    }
     cmd.args(args)
         .current_dir(game_dir)
         .stdin(std::process::Stdio::null())

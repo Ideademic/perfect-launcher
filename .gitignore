@@ -5,3 +5,4 @@ smoke-data/
 .DS_Store
 *.part
 .incoming/
+src-tauri/gen/schemas/*-schema.json
