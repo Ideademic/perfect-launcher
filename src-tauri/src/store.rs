@@ -55,7 +55,7 @@ impl Settings {
     }
     pub fn client_id(&self) -> Option<String> {
         self.client_id.clone().filter(|s| !s.trim().is_empty())
-            .or_else(|| option_env!("PERFECT_LAUNCHER_CLIENT_ID").map(str::to_string))
+            .or_else(|| option_env!("PERFECT_LAUNCHER_CLIENT_ID").filter(|s| !s.trim().is_empty()).map(str::to_string))
     }
 }
 

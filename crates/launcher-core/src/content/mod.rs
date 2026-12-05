@@ -106,6 +106,12 @@ impl Manifest {
     }
 }
 
+/// "Site: error", unless the error already names the site.
+fn prefixed(site: &str, e: impl std::fmt::Display) -> String {
+    let e = e.to_string();
+    if e.starts_with(site) { e } else { format!("{site}: {e}") }
+}
+
 pub struct Content { pub http: Http, pub curseforge_key: Option<String> }
 
 impl Content {
@@ -124,8 +130,8 @@ impl Content {
         let (mr, cf) = futures::join!(mr, cf);
         let mut out = SearchResults::default();
         let mut lists = vec![];
-        match mr { Ok((h, t)) => { out.total += t; lists.push(h) } Err(e) => out.notices.push(format!("Modrinth: {e}")) }
-        match cf { Ok((h, t)) => { out.total += t; lists.push(h) } Err(e) => out.notices.push(format!("CurseForge: {e}")) }
+        match mr { Ok((h, t)) => { out.total += t; lists.push(h) } Err(e) => out.notices.push(prefixed("Modrinth", e)) }
+        match cf { Ok((h, t)) => { out.total += t; lists.push(h) } Err(e) => out.notices.push(prefixed("CurseForge", e)) }
         let max = lists.iter().map(Vec::len).max().unwrap_or(0);
         for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
         out
