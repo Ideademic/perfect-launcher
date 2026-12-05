@@ -1,0 +1,22 @@
+//! Perfect Launcher core: everything needed to install and launch Minecraft,
+//! with no UI dependency so it can be tested headless.
+
+pub mod auth;
+pub mod download;
+pub mod error;
+pub mod http;
+pub mod instance;
+pub mod java;
+pub mod launch;
+pub mod loaders;
+pub mod maven;
+pub mod meta;
+pub mod paths;
+pub mod platform;
+pub mod rules;
+pub mod install;
+
+pub use error::{Error, Result};
+
+pub const LAUNCHER_NAME: &str = "perfect-launcher";
+pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
