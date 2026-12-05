@@ -18,7 +18,7 @@ pub struct Settings {
     pub java_path: Option<String>,
     pub jvm_args: Vec<String>,
     pub resolution: Option<(u32, u32)>,
-    /// Azure app client ID (approved for Minecraft). Overrides the built-in one.
+    /// Advanced override for the Azure app client ID. Empty or None uses the built-in one.
     pub client_id: Option<String>,
     pub curseforge_key: Option<String>,
 }

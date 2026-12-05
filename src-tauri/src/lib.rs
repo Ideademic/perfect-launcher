@@ -91,8 +91,8 @@ fn instance_folder(s: State<'_, Arc<AppState>>, id: String) -> Res<String> {
 // ---------- accounts ----------
 
 fn authenticator(s: &AppState) -> Res<Authenticator> {
-    let id = s.settings.lock().unwrap().client_id().ok_or(
-        "Microsoft sign-in isn't set up yet: add the launcher's Azure client ID in Settings → Advanced.")?;
+    // Always Some: falls back to the built-in DEFAULT_CLIENT_ID.
+    let id = s.settings.lock().unwrap().client_id().unwrap_or_else(|| store::DEFAULT_CLIENT_ID.to_string());
     Ok(Authenticator::new(s.http.clone(), id))
 }
 
