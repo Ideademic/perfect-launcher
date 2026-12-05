@@ -26,8 +26,8 @@ This installs into `crates/launcher-core/smoke-data` and launches with a dummy o
 ## Run the app
 
 ```sh
-cd ui && pnpm install && cd ..
-cd ui && pnpm tauri dev          # development
-cd ui && pnpm tauri build --bundles app   # builds src-tauri/target/release/bundle/macos/Perfect Launcher.app
+pnpm --dir ui install
+./ui/node_modules/.bin/tauri dev                  # development (run from the repo root)
+./ui/node_modules/.bin/tauri build --bundles app  # builds target/release/bundle/macos/Perfect Launcher.app
 ```
 Set `PERFECT_LAUNCHER_CLIENT_ID` at build time (or paste it in Settings → Advanced) once the Azure app is approved for Minecraft.
