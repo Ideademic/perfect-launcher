@@ -86,7 +86,7 @@ pub async fn import_mrpack(c: &Content, paths: &Paths, file: &Path, source: Opti
         let kind = if f.path.starts_with("resourcepacks/") { Kind::ResourcePack } else if f.path.starts_with("shaderpacks/") { Kind::Shader } else { Kind::Mod };
         manifest.items.push(Installed {
             source: Source::Modrinth, project_id: String::new(), version_id: String::new(), version_name: String::new(),
-            title: f.path.rsplit('/').next().unwrap_or(&f.path).to_string(), kind, path: f.path.clone(), dependency: false, locked: false,
+            title: f.path.rsplit('/').next().unwrap_or(&f.path).to_string(), kind, path: f.path.clone(), dependency: false, locked: false, icon: None,
         });
     }
     download_all(&c.http, jobs, 12, None).await?;
@@ -148,7 +148,7 @@ pub async fn import_curseforge(c: &Content, paths: &Paths, file: &Path, source: 
             None => manual.push((f.filename.clone(), f.page.clone())),
         }
         manifest.items.push(Installed { source: Source::CurseForge, project_id: f.project_id.clone(), version_id: f.version_id.clone(),
-            version_name: f.version_name.clone(), title: f.version_name.clone(), kind, path: rel, dependency: false, locked: false });
+            version_name: f.version_name.clone(), title: f.version_name.clone(), kind, path: rel, dependency: false, locked: false, icon: None });
     }
     download_all(&c.http, jobs, 12, None).await?;
     extract_prefix(&mut z, m.overrides.as_deref().unwrap_or("overrides"), &game, file)?;

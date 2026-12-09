@@ -42,7 +42,7 @@ export interface FileRef {
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
 export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
-export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean }
+export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null }
 export interface LocalFile { name: string; kind: Kind; path: string }
 export interface ContentList { items: InstalledItem[]; local: LocalFile[] }
 export interface Update { source: Source; project_id: string; title: string; current: string; latest: string }
@@ -127,6 +127,12 @@ export const api = {
   /** Versions from every platform in `refs`, newest first; only ones that fit instance `id` when given. */
   contentVersions: (id: string | null, kind: Kind, refs: ProjectRef[]) => invoke<VersionList>("content_versions", { id, kind, refs }),
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
+  /** Disable (adds ".disabled") or enable a content file, installed or local; returns its new path. */
+  setContentEnabled: (id: string, path: string, enabled: boolean) => invoke<string>("set_content_enabled", { id, path, enabled }),
+  /** Delete a content file, installed or local. */
+  removeContentFile: (id: string, path: string) => invoke<void>("remove_content_file", { id, path }),
+  /** Icon URL (https: or data:) per content path; files without an icon are left out. */
+  contentIcons: (id: string) => invoke<Record<string, string>>("content_icons", { id }),
   installModpack: (source: Source, project: string, version: string | null = null) => invoke<ImportResult>("install_modpack", { source, project, version }),
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
   exportOptions: (id: string) => invoke<ExportOptions>("export_options", { id }),

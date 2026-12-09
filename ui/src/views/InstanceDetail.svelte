@@ -11,8 +11,31 @@
   let tab = $state<"content" | "logs" | "settings">("content");
   let items = $state<InstalledItem[]>([]);
   let local = $state<LocalFile[]>([]);
+  let icons = $state<Record<string, string>>({});
   async function loadContent() {
-    try { const c = await api.listContent(instance.id); items = c.items; local = c.local; } catch { items = []; local = []; }
+    const id = instance.id;
+    try { const c = await api.listContent(id); items = c.items; local = c.local; } catch { items = []; local = []; }
+    api.contentIcons(id).then((m) => { if (id === instance.id) icons = m; }).catch(() => {});
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+  const shown = (name: string) => name.replace(/\.disabled$/, "");
+  const isDisabled = (path: string) => path.endsWith(".disabled");
+  let sortedItems = $derived([...items].sort((a, b) => byName(a.title, b.title)));
+  let sortedLocal = $derived([...local].sort((a, b) => byName(shown(a.name), shown(b.name))));
+  const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : "palette");
+
+  // One shared "…" menu; the row that opened it is remembered here.
+  let menuFor = $state<{ item?: InstalledItem; local?: LocalFile } | null>(null);
+  let menuPath = $derived(menuFor?.item?.path ?? menuFor?.local?.path ?? "");
+  async function setEnabled(path: string, enabled: boolean) {
+    try {
+      const np = await api.setContentEnabled(instance.id, path, enabled);
+      if (icons[path]) { icons[np] = icons[path]; delete icons[path]; }
+      await loadContent();
+    } catch (e) { toast(String(e), true); }
+  }
+  async function removePath(path: string, title: string) {
+    try { await api.removeContentFile(instance.id, path); toast(`Removed ${title}`); await loadContent(); } catch (e) { toast(String(e), true); }
   }
 
   // ---------- updates ----------
@@ -60,12 +83,9 @@
   }
   let unlockedUpdates = $derived(updates.length);
 
-  $effect(() => { instance.id; updates = []; checked = false; manual = []; });
+  $effect(() => { instance.id; updates = []; checked = false; manual = []; icons = {}; });
   $effect(() => { instance.id; tab; if (tab === "content") { loadContent().then(() => { if (!checked && !checking && items.some((i) => i.project_id || i.source === "modrinth")) checkUpdates(); }); } });
   $effect(() => { if (running || app.progress[instance.id]) tab = "logs"; });
-  async function removeItem(i: InstalledItem) {
-    try { await api.removeContent(instance.id, i.source, i.project_id); await loadContent(); } catch (e) { toast(String(e), true); }
-  }
   let logEl = $state<HTMLElement>();
   let logs = $derived(app.logs[instance.id] ?? []);
   let running = $derived(app.running.includes(instance.id));
@@ -152,16 +172,19 @@
       {#if items.length === 0 && local.length === 0}
         <div class="nolog">No mods yet. <button class="inline" onclick={() => { app.selected = instance.id; app.view = "browse"; }}>Browse mods</button> to add some{instance.loader.kind === "vanilla" ? " (resource packs and shaders work on vanilla too)" : ""}.</div>
       {:else}
-        {#each items.filter((i) => !i.dependency) as i (key(i) + i.path)}
+        {#each sortedItems as i (key(i) + i.path)}
           {@const u = updateOf.get(key(i))}
-          <div class="item">
-            <m3e-icon variant="rounded" name={i.kind === "mod" ? "extension" : i.kind === "shader" ? "wb_sunny" : "palette"}></m3e-icon>
+          {@const off = isDisabled(i.path)}
+          <div class="item" class:off>
+            {#if icons[i.path]}<img class="cicon" src={icons[i.path]} alt="" loading="lazy" />
+            {:else}<span class="cicon sym"><m3e-icon variant="rounded" name={kindIcon(i.kind)}></m3e-icon></span>{/if}
             <div class="itext">
               <div>{i.title}</div>
               <div class="iver">
-                {#if u}{i.version_name} <span class="arrow">→</span> <span class="newver">{u.latest}</span>
-                {:else}{i.version_name || i.path.split("/").pop()}{/if}
-                {#if i.locked}<span class="lockedtag">· Version locked</span>{/if}
+                {#if u && !i.locked}{i.version_name} <span class="arrow">→</span> <span class="newver">{u.latest}</span>
+                {:else}{i.version_name || shown(i.path.split("/").pop() ?? "")}{/if}
+                {#if i.dependency}<span class="tag">· Dependency</span>{/if}
+                {#if off}<span class="tag">· Disabled</span>{/if}
               </div>
             </div>
             {#if !i.project_id}
@@ -169,33 +192,54 @@
             {:else}
               <span class="src {i.source}">{i.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
             {/if}
-            {#if u && !i.locked}
-              <m3e-icon-button aria-label="Update {i.title}" title="Update to {u.latest}" disabled={!!updating} onclick={() => update(i)}>
-                <m3e-icon variant="rounded" name={updating === key(i) ? "progress_activity" : "upgrade"} class:spin={updating === key(i)}></m3e-icon>
-              </m3e-icon-button>
-            {/if}
-            {#if i.project_id}
-              <m3e-icon-button aria-label="{i.locked ? 'Unlock' : 'Lock'} the version of {i.title}" title={i.locked ? "Unlock version (allow updates)" : "Lock version (Update all skips it)"}
-                class:on={i.locked} onclick={() => toggleLock(i)}>
-                <m3e-icon variant="rounded" name={i.locked ? "lock" : "lock_open"} filled={i.locked}></m3e-icon>
-              </m3e-icon-button>
-              <m3e-icon-button aria-label="Remove {i.title}" title="Remove" onclick={() => removeItem(i)}><m3e-icon variant="rounded" name="delete"></m3e-icon></m3e-icon-button>
-            {/if}
+            <span class="slot">
+              {#if i.locked}
+                <span class="locked" title="Updates locked"><m3e-icon variant="rounded" name="lock" filled></m3e-icon></span>
+              {:else if u}
+                <m3e-icon-button aria-label="Update {i.title}" title="Update to {u.latest}" disabled={!!updating} onclick={() => update(i)}>
+                  <m3e-icon variant="rounded" name={updating === key(i) ? "progress_activity" : "upgrade"} class:spin={updating === key(i)}></m3e-icon>
+                </m3e-icon-button>
+              {/if}
+            </span>
+            <m3e-icon-button aria-label="More for {i.title}" onclick={() => (menuFor = { item: i })}>
+              <m3e-menu-trigger for="content-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
+            </m3e-icon-button>
           </div>
         {/each}
-        {#if items.some((i) => i.dependency)}<div class="deps">+ {items.filter((i) => i.dependency).length} required {items.filter((i) => i.dependency).length === 1 ? "library" : "libraries"}</div>{/if}
         {#if local.length}
           <div class="group">Local files <span>Added by you, not from Modrinth, CurseForge or a modpack. The launcher won't update them.</span></div>
-          {#each local as f (f.path)}
-            <div class="item">
-              <m3e-icon variant="rounded" name={f.kind === "mod" ? "extension" : f.kind === "shader" ? "wb_sunny" : "palette"}></m3e-icon>
-              <div class="itext"><div>{f.name}</div><div class="iver">{f.path}</div></div>
+          {#each sortedLocal as f (f.path)}
+            {@const off = isDisabled(f.path)}
+            <div class="item" class:off>
+              {#if icons[f.path]}<img class="cicon" src={icons[f.path]} alt="" loading="lazy" />
+              {:else}<span class="cicon sym"><m3e-icon variant="rounded" name={kindIcon(f.kind)}></m3e-icon></span>{/if}
+              <div class="itext"><div>{shown(f.name)}</div><div class="iver">{f.path}{#if off}<span class="tag"> · Disabled</span>{/if}</div></div>
               <span class="src local">Local</span>
+              <span class="slot"></span>
+              <m3e-icon-button aria-label="More for {f.name}" onclick={() => (menuFor = { local: f })}>
+                <m3e-menu-trigger for="content-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
+              </m3e-icon-button>
             </div>
           {/each}
         {/if}
       {/if}
     </div>
+    <m3e-menu id="content-menu">
+      {#if menuFor?.item?.project_id}
+        {@const it = menuFor.item}
+        <m3e-menu-item onclick={() => toggleLock(it)}>
+          <m3e-icon variant="rounded" slot="icon" name={it.locked ? "lock_open" : "lock"}></m3e-icon>{it.locked ? "Unlock updates" : "Lock updates"}
+        </m3e-menu-item>
+      {/if}
+      {#if menuFor}
+        <m3e-menu-item onclick={() => setEnabled(menuPath, isDisabled(menuPath))}>
+          <m3e-icon variant="rounded" slot="icon" name={isDisabled(menuPath) ? "toggle_on" : "toggle_off"}></m3e-icon>{isDisabled(menuPath) ? "Enable" : "Disable"}
+        </m3e-menu-item>
+        <m3e-menu-item onclick={() => removePath(menuPath, menuFor?.item?.title ?? shown(menuFor?.local?.name ?? ""))}>
+          <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Remove
+        </m3e-menu-item>
+      {/if}
+    </m3e-menu>
     <div class="logbar">
       {#if checking}
         <span class="status">Checking for updates…</span>
@@ -291,8 +335,6 @@
   .status { flex: 1; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
   .arrow { opacity: .7; }
   .newver { color: var(--md-sys-color-primary); font-weight: 600; }
-  .lockedtag { color: var(--md-sys-color-on-surface-variant); }
-  .item m3e-icon-button.on { color: var(--md-sys-color-primary); }
   .group { margin: 14px 14px 4px; font-size: 13px; font-weight: 600; color: var(--md-sys-color-on-surface); }
   .group span { display: block; font-weight: 400; color: var(--md-sys-color-on-surface-variant); }
   .src.pack { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
@@ -309,7 +351,13 @@
   .item:hover { background: var(--md-sys-color-surface-container); }
   .itext { flex: 1; min-width: 0; font-size: 15px; }
   .iver { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
-  .deps { font-size: 13px; color: var(--md-sys-color-on-surface-variant); padding: 8px 14px; }
+  .cicon { width: 36px; height: 36px; border-radius: 10px; flex: none; object-fit: cover; image-rendering: pixelated; transition: filter 200ms, opacity 200ms; }
+  .cicon.sym { display: grid; place-items: center; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
+  .item.off .cicon { filter: grayscale(1); opacity: .45; }
+  .item.off .itext > div:first-child { color: var(--md-sys-color-on-surface-variant); }
+  .tag { color: var(--md-sys-color-on-surface-variant); }
+  .slot { width: 40px; display: grid; place-items: center; flex: none; }
+  .locked { color: var(--md-sys-color-outline); display: grid; place-items: center; cursor: default; }
   .src { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
   .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
   .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }

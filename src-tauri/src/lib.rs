@@ -233,6 +233,27 @@ fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, p
     content::Manifest::set_locked(&s.paths, &inst, source, &project, locked).map_err(e)
 }
 
+/// Disable (add ".disabled") or enable a content file; returns its new path.
+#[tauri::command]
+fn set_content_enabled(s: State<'_, Arc<AppState>>, id: String, path: String, enabled: bool) -> Res<String> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content::Manifest::set_enabled(&s.paths, &inst, &path, enabled).map_err(e)
+}
+
+/// Delete a content file, installed or local.
+#[tauri::command]
+fn remove_content_file(s: State<'_, Arc<AppState>>, id: String, path: String) -> Res<()> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content::Manifest::remove_path(&s.paths, &inst, &path).map_err(e)
+}
+
+/// Icon URL (https: or data:) per content path.
+#[tauri::command]
+async fn content_icons(s: State<'_, Arc<AppState>>, id: String) -> Res<std::collections::HashMap<String, String>> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    Ok(content_api(&s).icons(&s.paths, &inst).await)
+}
+
 #[derive(Serialize)]
 struct ManualDownload { name: String, url: String }
 
@@ -414,9 +435,16 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         client_id: settings.client_id(),
     };
     let session = account.session();
-    let (program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
-    let mut child = launch::spawn(&program, &args, &opts.game_dir, rosetta || resolved.needs_rosetta)
-        .map_err(|err| format!("Couldn't start Java: {err}"))?;
+    let (java_program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
+    // Run under "Minecraft (PL)" rather than "java", so Screen Time and the Dock see the game.
+    let icon: Option<&[u8]> = if cfg!(target_os = "macos") { Some(include_bytes!("../icons/icon.icns")) } else { None };
+    let (program, _) = launcher_core::runner::program(&state.paths, &java_program, icon);
+    let rosetta = rosetta || resolved.needs_rosetta;
+    let mut child = match launch::spawn(&program, &args, &opts.game_dir, rosetta) {
+        Ok(c) => Ok(c),
+        Err(_) if program != java_program => launch::spawn(&java_program, &args, &opts.game_dir, rosetta),
+        Err(err) => Err(err),
+    }.map_err(|err| format!("Couldn't start Java: {err}"))?;
     emit("running", 0, 0);
 
     inst.last_played = Some(chrono::Utc::now());
@@ -507,7 +535,7 @@ pub fn run() {
             list_instances, create_instance, update_instance, delete_instance, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
-            search_content, list_content, check_updates, update_content, set_content_locked, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
+            search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
         ])
         .run(tauri::generate_context!())

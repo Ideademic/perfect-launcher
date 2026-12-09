@@ -436,7 +436,7 @@ mod tests {
         put(&game, "saves/World/level.dat", b"world");
         Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "AANobbMI".into(), version_id: "V".into(), version_name: "0.6".into(),
-            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false,
+            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false, icon: None,
         }] }.save(&paths, &inst).unwrap();
 
         // The network-free half of export_mrpack: index entry for the tracked mod, overrides for the rest.

@@ -113,7 +113,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       .sort((a: any, b: any) => b.published.localeCompare(a.published));
     return { versions, notices: [] };
   },
-  list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: localFiles[id] ?? [] }),
+  list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []) }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
   update_content: async ({ id, source, project }) => {
     await new Promise((r) => setTimeout(r, 1000));
@@ -130,6 +130,17 @@ const handlers: Record<string, (a: any) => unknown> = {
     content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: "mods/x.jar", dependency: false, locked: false });
     return [];
   },
+  set_content_enabled: ({ id, path, enabled }) => {
+    const np = enabled ? path.replace(/\.disabled$/, "") : `${path}.disabled`;
+    for (const c of content[id] ?? []) if (c.path === path) c.path = np;
+    for (const f of localFiles[id] ?? []) if (f.path === path) { f.path = np; f.name = np.split("/").pop()!; }
+    return np;
+  },
+  remove_content_file: ({ id, path }) => {
+    content[id] = (content[id] ?? []).filter((c) => c.path !== path);
+    localFiles[id] = (localFiles[id] ?? []).filter((f) => f.path !== path);
+  },
+  content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
   remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
   import_modpack_file: async () => ({ instance: instances[0], manual: [] }),

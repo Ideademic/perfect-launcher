@@ -3,6 +3,7 @@
 
 pub mod curseforge;
 pub mod export;
+pub mod icons;
 pub mod modpack;
 pub mod modrinth;
 
@@ -128,7 +129,13 @@ pub struct Installed {
     /// Kept at its current version: updates skip it.
     #[serde(default)]
     pub locked: bool,
+    /// The project's icon URL once looked up; "" when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
+
+/// A disabled file keeps its name with ".disabled" on the end, like Modrinth's app.
+pub fn is_disabled(path: &str) -> bool { path.ends_with(".disabled") }
 
 /// A file in a content folder that the launcher didn't install.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +222,49 @@ impl Manifest {
         for i in m.items.iter_mut().filter(|i| i.source == source && i.project_id == project) { i.locked = locked; }
         m.save(paths, inst)
     }
+
+    /// Enable or disable a content file (tracked or local) by adding or
+    /// removing ".disabled". Returns its new path.
+    pub fn set_enabled(paths: &Paths, inst: &Instance, path: &str, enabled: bool) -> Result<String> {
+        check_content_path(path)?;
+        if is_disabled(path) != enabled { return Ok(path.to_string()); }
+        let new = if enabled { path.trim_end_matches(".disabled").to_string() } else { format!("{path}.disabled") };
+        let game = inst.game_dir(paths);
+        if game.join(&new).exists() {
+            return Err(Error::Other(format!("Can't rename it: {new} already exists.")));
+        }
+        std::fs::rename(game.join(path), game.join(&new)).at(&game.join(path))?;
+        let mut m = Self::load(paths, inst);
+        let mut changed = false;
+        for i in m.items.iter_mut().filter(|i| i.path == path) { i.path = new.clone(); changed = true; }
+        if changed { m.save(paths, inst)?; }
+        Ok(new)
+    }
+
+    /// Delete a content file, installed or local, and forget it.
+    pub fn remove_path(paths: &Paths, inst: &Instance, path: &str) -> Result<()> {
+        check_content_path(path)?;
+        let full = inst.game_dir(paths).join(path);
+        match std::fs::symlink_metadata(&full) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&full).at(&full)?,
+            Ok(_) => std::fs::remove_file(&full).at(&full)?,
+            Err(_) => {} // already gone by hand
+        }
+        let mut m = Self::load(paths, inst);
+        let before = m.items.len();
+        m.items.retain(|i| i.path != path);
+        if m.items.len() != before { m.save(paths, inst)?; }
+        Ok(())
+    }
+}
+
+/// Only a direct child of a content folder may be renamed or deleted.
+fn check_content_path(path: &str) -> Result<()> {
+    let ok = path.split_once('/').is_some_and(|(folder, name)| {
+        ["mods", "resourcepacks", "shaderpacks"].contains(&folder)
+            && !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
+    });
+    if ok { Ok(()) } else { Err(Error::Other(format!("{path} isn't in a content folder."))) }
 }
 
 /// "Site: error", unless the error already names the site.
@@ -411,21 +461,21 @@ impl Content {
                     None => return Err(Error::Other(format!("{ptitle} has no version for Minecraft {} with {:?}.", inst.minecraft, inst.loader.kind))),
                 },
             };
-            // Remove an older version of the same project first, keeping its lock.
-            let mut locked = false;
+            // Remove an older version of the same project first, keeping its lock, icon and whether it was disabled.
+            let (mut locked, mut disabled, mut icon) = (false, false, None);
             if let Some(old) = old {
                 let old = manifest.items.remove(old);
                 let _ = std::fs::remove_file(game_dir.join(&old.path));
-                locked = old.locked;
+                (locked, disabled, icon) = (old.locked, is_disabled(&old.path), old.icon);
             }
-            let rel = format!("{}/{}", kind.folder(), f.filename);
+            let rel = format!("{}/{}{}", kind.folder(), f.filename, if disabled { ".disabled" } else { "" });
             match &f.url {
                 Some(url) => jobs.push(self.job(url, game_dir.join(&rel), &f)),
                 None => manual.push((if is_dep { pid.clone() } else { ptitle.clone() }, f.page.clone())),
             }
             manifest.items.push(Installed {
                 source, project_id: pid.clone(), version_id: f.version_id.clone(), version_name: f.version_name.clone(),
-                title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked,
+                title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked, icon,
             });
             for d in &f.required_deps { queue.push((d.clone(), d.clone(), true, None)); }
         }
@@ -635,6 +685,34 @@ mod tests {
     }
 
     #[test]
+    fn disable_enable_and_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "T", "1.21.4", Loader { kind: LoaderKind::Fabric, version: None });
+        let game = inst.game_dir(&paths);
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::write(game.join("mods/a.jar"), b"x").unwrap();
+        std::fs::write(game.join("mods/local.jar"), b"x").unwrap();
+        Manifest { items: vec![Installed {
+            source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
+            title: "A".into(), kind: Kind::Mod, path: "mods/a.jar".into(), dependency: true, locked: false, icon: None,
+        }] }.save(&paths, &inst).unwrap();
+        assert_eq!(Manifest::set_enabled(&paths, &inst, "mods/a.jar", false).unwrap(), "mods/a.jar.disabled");
+        assert!(game.join("mods/a.jar.disabled").exists());
+        assert_eq!(Manifest::load(&paths, &inst).items[0].path, "mods/a.jar.disabled");
+        assert_eq!(Manifest::set_enabled(&paths, &inst, "mods/a.jar.disabled", true).unwrap(), "mods/a.jar");
+        Manifest::set_enabled(&paths, &inst, "mods/local.jar", false).unwrap();
+        assert!(game.join("mods/local.jar.disabled").exists());
+        Manifest::remove_path(&paths, &inst, "mods/local.jar.disabled").unwrap();
+        Manifest::remove_path(&paths, &inst, "mods/a.jar").unwrap();
+        assert!(Manifest::load(&paths, &inst).items.is_empty());
+        assert!(std::fs::read_dir(game.join("mods")).unwrap().next().is_none());
+        for bad in ["../x", "mods/../../x", "saves/w", "mods/", "mods/a/b"] {
+            assert!(Manifest::remove_path(&paths, &inst, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn local_files_are_untracked_ones() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
@@ -647,7 +725,7 @@ mod tests {
         std::fs::create_dir_all(game.join("resourcepacks/Folder Pack")).unwrap();
         let m = Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
-            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true,
+            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true, icon: None,
         }] };
         let names: Vec<String> = m.local_files(&paths, &inst).into_iter().map(|f| f.path).collect();
         assert_eq!(names, ["resourcepacks/Folder Pack", "mods/mine.jar", "resourcepacks/pack.zip"]);
