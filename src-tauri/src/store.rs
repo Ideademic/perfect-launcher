@@ -96,7 +96,7 @@ impl AccountList {
         let summary = AccountSummary {
             uuid: a.profile.id.clone(),
             name: a.profile.name.clone(),
-            skin_url: a.profile.skins.iter().find(|s| s.state == "ACTIVE").map(|s| s.url.clone()),
+            skin_url: a.profile.skins.iter().find(|s| s.state == "ACTIVE").map(|s| s.url.replacen("http://", "https://", 1)),
         };
         match self.accounts.iter_mut().find(|x| x.uuid == summary.uuid) {
             Some(x) => *x = summary,
