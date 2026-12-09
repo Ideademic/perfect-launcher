@@ -37,10 +37,6 @@ Download the latest build from [Releases](https://github.com/LazerThings/perfect
 
 > **First launch on macOS:** until releases are notarized by Apple, macOS asks you to confirm once. Open the app, then go to **System Settings → Privacy & Security** and click **Open Anyway**. You never need Terminal or `xattr`.
 
-## Status
-
-Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Azure registration, which has been submitted; every new launcher goes through this.
-
 ## Build it yourself
 
 Requirements: Rust (stable), Node 20+ and pnpm.
