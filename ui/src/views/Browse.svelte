@@ -62,11 +62,12 @@
   async function install(h: Hit, file: FileRef | null = null) {
     busy[key(h)] = true;
     try {
-      // On both platforms: the quick install takes the newest version from either.
+      // On both platforms: the quick install takes Modrinth's newest version,
+      // and CurseForge's only when Modrinth has nothing that fits.
       if (!file && h.others.length) {
         const refs = [{ source: h.source, id: h.id }, ...h.others];
         const v = await api.contentVersions(filterByInstance ? inst!.id : null, kind, refs);
-        file = v.versions[0] ?? null;
+        file = v.versions.find((f) => f.source === "modrinth") ?? v.versions[0] ?? null;
         if (!file) throw v.notices[0] ?? `${h.title} has no version${filterByInstance ? ` for Minecraft ${inst!.minecraft}` : ""}.`;
       }
       const source = file?.source ?? h.source;

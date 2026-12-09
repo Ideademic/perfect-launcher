@@ -265,8 +265,15 @@ pub fn group_hits(hits: Vec<Hit>) -> Vec<Hit> {
         match into[j] {
             Some(i) => {
                 let g = &mut out[pos[i]];
-                g.downloads += h.downloads;
-                g.others.push(HitRef { source: h.source, id: h.id, slug: h.slug, url: h.url, downloads: h.downloads });
+                let total = g.downloads + h.downloads;
+                // Modrinth is always the main entry of a group: keep the slot, swap the details.
+                let other = if h.source == Source::Modrinth && g.source != Source::Modrinth {
+                    let mut h = h;
+                    h.others = std::mem::take(&mut g.others);
+                    std::mem::replace(g, h)
+                } else { h };
+                g.downloads = total;
+                g.others.push(HitRef { source: other.source, id: other.id, slug: other.slug, url: other.url, downloads: other.downloads });
             }
             None => { pos[j] = out.len(); out.push(h); }
         }
@@ -553,7 +560,9 @@ mod tests {
         assert_eq!((g[0].source, g[0].id.as_str(), g[0].downloads), (MR, "AANobbMI", 150));
         assert_eq!((g[0].others[0].source, g[0].others[0].id.as_str(), g[0].others[0].downloads), (CF, "394468", 50));
         assert_eq!((g[1].title.as_str(), g[1].others[0].id.as_str(), g[1].downloads), ("Just Enough Items", "238222", 410));
-        assert_eq!((g[2].source, g[2].others[0].source), (CF, MR));
+        // CurseForge came first, but Modrinth becomes the main entry in that slot.
+        assert_eq!((g[2].source, g[2].id.as_str(), g[2].title.as_str(), g[2].downloads), (MR, "nvQzSEkH", "Jade", 10));
+        assert_eq!((g[2].others[0].source, g[2].others[0].id.as_str(), g[2].others[0].downloads), (CF, "253449", 7));
     }
 
     #[test]
