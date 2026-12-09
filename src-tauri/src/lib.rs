@@ -236,11 +236,24 @@ fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, p
 #[derive(Serialize)]
 struct ManualDownload { name: String, url: String }
 
+/// Install `version` of a project (the newest compatible one when left out).
+/// `others` are the same project on the other platform; one already installed is replaced.
 #[tauri::command]
-async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, title: String, kind: Kind) -> Res<Vec<ManualDownload>> {
+#[allow(clippy::too_many_arguments)]
+async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, title: String, kind: Kind,
+                         version: Option<String>, others: Option<Vec<content::ProjectRef>>) -> Res<Vec<ManualDownload>> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    let manual = content_api(&s).install(&s.paths, &inst, source, &project, &title, kind).await.map_err(e)?;
+    let others = others.unwrap_or_default();
+    let manual = content_api(&s).install_version(&s.paths, &inst, source, &project, &title, kind, version.as_deref(), &others).await.map_err(e)?;
     Ok(manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect())
+}
+
+/// Versions of a project from every platform in `refs`, newest first; only
+/// ones that fit instance `id` when given.
+#[tauri::command]
+async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind: Kind, refs: Vec<content::ProjectRef>) -> Res<content::VersionList> {
+    let inst = match id { Some(id) => Some(Instance::load(&s.paths, &id).map_err(e)?), None => None };
+    Ok(content_api(&s).project_versions(&refs, inst.as_ref(), kind).await)
 }
 
 #[tauri::command]
@@ -257,8 +270,8 @@ fn import_result(r: content::modpack::Imported) -> ImportResult {
 }
 
 #[tauri::command]
-async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String) -> Res<ImportResult> {
-    content::modpack::install_from(&content_api(&s), &s.paths, source, &project).await.map(import_result).map_err(e)
+async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String, version: Option<String>) -> Res<ImportResult> {
+    content::modpack::install_version_from(&content_api(&s), &s.paths, source, &project, version.as_deref()).await.map(import_result).map_err(e)
 }
 
 #[tauri::command]
@@ -441,7 +454,7 @@ pub fn run() {
             list_instances, create_instance, update_instance, delete_instance, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
-            search_content, list_content, check_updates, update_content, set_content_locked, install_content, remove_content, install_modpack, import_modpack_file,
+            search_content, list_content, check_updates, update_content, set_content_locked, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

@@ -30,7 +30,17 @@ export interface GameExit { instance: string; code: number | null; crashed: bool
 export type Source = "modrinth" | "curseforge";
 export type Kind = "mod" | "modpack" | "resourcepack" | "shader";
 export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
-export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string }
+/** The same project on another platform. */
+export interface HitRef { source: Source; id: string; slug: string; url: string; downloads: number }
+/** `others` is non-empty when the project is on both platforms; `downloads` is then the sum. */
+export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string; others: HitRef[] }
+export interface ProjectRef { source: Source; id: string }
+export interface FileRef {
+  source: Source; project_id: string; version_id: string; version_name: string; filename: string;
+  url: string | null; sha1: string | null; size: number | null; required_deps: string[]; page: string;
+  published: string; game_versions: string[]; loaders: string[];
+}
+export interface VersionList { versions: FileRef[]; notices: string[] }
 export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
 export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean }
 export interface LocalFile { name: string; kind: Kind; path: string }
@@ -88,10 +98,13 @@ export const api = {
   /** Update one project, or everything not locked when `source`/`project` are left out. */
   updateContent: (id: string, source: Source | null = null, project: string | null = null) => invoke<UpdateResult>("update_content", { id, source, project }),
   setContentLocked: (id: string, source: Source, project: string, locked: boolean) => invoke<void>("set_content_locked", { id, source, project, locked }),
-  installContent: (id: string, source: Source, project: string, title: string, kind: Kind) =>
-    invoke<ManualDownload[]>("install_content", { id, source, project, title, kind }),
+  /** `version` picks a specific version (newest compatible when null); `others` are the same project on the other platform, replaced if installed. */
+  installContent: (id: string, source: Source, project: string, title: string, kind: Kind, version: string | null = null, others: ProjectRef[] = []) =>
+    invoke<ManualDownload[]>("install_content", { id, source, project, title, kind, version, others }),
+  /** Versions from every platform in `refs`, newest first; only ones that fit instance `id` when given. */
+  contentVersions: (id: string | null, kind: Kind, refs: ProjectRef[]) => invoke<VersionList>("content_versions", { id, kind, refs }),
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
-  installModpack: (source: Source, project: string) => invoke<ImportResult>("install_modpack", { source, project }),
+  installModpack: (source: Source, project: string, version: string | null = null) => invoke<ImportResult>("install_modpack", { source, project, version }),
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
 };
 

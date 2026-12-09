@@ -47,8 +47,34 @@ pub struct Hit {
     pub summary: String,
     pub author: String,
     pub icon: Option<String>,
+    /// Sum over every platform when `others` isn't empty.
     pub downloads: u64,
     pub url: String,
+    /// The same project on the other platform(s), when search found it on both.
+    #[serde(default)]
+    pub others: Vec<HitRef>,
+}
+
+/// Where else a search hit lives (see [`Hit::others`]).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HitRef {
+    pub source: Source,
+    pub id: String,
+    pub slug: String,
+    pub url: String,
+    pub downloads: u64,
+}
+
+/// A project on one platform. Extra fields (e.g. a whole [`HitRef`]) are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRef { pub source: Source, pub id: String }
+
+/// Versions of a project from every platform it's on, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct VersionList {
+    pub versions: Vec<FileRef>,
+    /// Per-source problems (e.g. CurseForge key missing); the other source still returns.
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -73,6 +99,14 @@ pub struct FileRef {
     pub size: Option<u64>,
     pub required_deps: Vec<String>,
     pub page: String,
+    /// When it was published (RFC 3339), empty if unknown.
+    #[serde(default)]
+    pub published: String,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
+    /// Lowercase loader slugs ("fabric", "forge", ...).
+    #[serde(default)]
+    pub loaders: Vec<String>,
 }
 
 /// What's installed in an instance, so we can show, update and remove it.
@@ -188,6 +222,83 @@ fn prefixed(site: &str, e: impl std::fmt::Display) -> String {
     if e.starts_with(site) { e } else { format!("{site}: {e}") }
 }
 
+/// Lowercase letters and digits only, so "Jade 🔍" and "jade" compare equal.
+fn norm(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
+
+/// A normalized title without one trailing "(…)" note, so
+/// "Just Enough Items (JEI)" and "Just Enough Items" compare equal.
+fn norm_title(t: &str) -> String {
+    let t = t.trim();
+    let t = match (t.ends_with(')'), t.rfind('(')) {
+        (true, Some(i)) if i > 0 => &t[..i],
+        _ => t,
+    };
+    norm(t)
+}
+
+/// Whether two hits from different platforms are the same project: same
+/// title, and the same slug or the same author. Deliberately strict, since
+/// merging two different projects is worse than showing one twice.
+pub fn same_project(a: &Hit, b: &Hit) -> bool {
+    if a.source == b.source { return false; }
+    let t = norm_title(&a.title);
+    if t.is_empty() || t != norm_title(&b.title) { return false; }
+    let eq = |x: &str, y: &str| { let x = norm(x); !x.is_empty() && x == norm(y) };
+    eq(&a.slug, &b.slug) || eq(&a.author, &b.author)
+}
+
+/// Fold hits that are the same project on different platforms into one entry
+/// (the earlier hit, with the later one in `others` and downloads summed).
+/// Only unambiguous pairs merge: each must match exactly one hit from the
+/// other platform. Order is otherwise kept.
+pub fn group_hits(hits: Vec<Hit>) -> Vec<Hit> {
+    let n = hits.len();
+    let matches: Vec<Vec<usize>> = (0..n).map(|i| (0..n).filter(|&j| same_project(&hits[i], &hits[j])).collect()).collect();
+    let into: Vec<Option<usize>> = (0..n).map(|j| match matches[j][..] {
+        [i] if i < j && matches[i].len() == 1 => Some(i),
+        _ => None,
+    }).collect();
+    let mut out: Vec<Hit> = Vec::with_capacity(n);
+    let mut pos = vec![0; n];
+    for (j, h) in hits.into_iter().enumerate() {
+        match into[j] {
+            Some(i) => {
+                let g = &mut out[pos[i]];
+                g.downloads += h.downloads;
+                g.others.push(HitRef { source: h.source, id: h.id, slug: h.slug, url: h.url, downloads: h.downloads });
+            }
+            None => { pos[j] = out.len(); out.push(h); }
+        }
+    }
+    out
+}
+
+/// What versions must work with: a Minecraft version and, for mods, a loader.
+#[derive(Debug, Clone, Copy)]
+pub struct Compat<'a> { pub minecraft: &'a str, pub loader: Option<LoaderKind> }
+
+impl<'a> Compat<'a> {
+    /// Resource packs and shaders don't depend on the mod loader, and modpacks
+    /// make their own instance, so only mods are filtered by loader.
+    pub fn of(inst: Option<&'a Instance>, kind: Kind) -> Option<Self> {
+        if kind == Kind::Modpack { return None; }
+        let i = inst?;
+        let loader = Some(i.loader.kind).filter(|k| kind == Kind::Mod && *k != LoaderKind::Vanilla);
+        Some(Compat { minecraft: &i.minecraft, loader })
+    }
+}
+
+fn site(s: Source) -> &'static str { match s { Source::Modrinth => "Modrinth", Source::CurseForge => "CurseForge" } }
+
+/// Newest first; versions without a readable date go last.
+fn sort_newest_first(v: &mut [FileRef]) {
+    let t = |f: &FileRef| chrono::DateTime::parse_from_rfc3339(&f.published).map(|d| d.timestamp_millis()).unwrap_or(i64::MIN);
+    v.sort_by_key(|f| std::cmp::Reverse(t(f)));
+}
+
+/// A project to install: (project id, title, is_dependency, specific version).
+type Root = (String, String, bool, Option<String>);
+
 pub struct Content { pub http: Http, pub curseforge_key: Option<String> }
 
 impl Content {
@@ -210,26 +321,67 @@ impl Content {
         match cf { Ok((h, t)) => { out.total += t; lists.push(h) } Err(e) => out.notices.push(prefixed("CurseForge", e)) }
         let max = lists.iter().map(Vec::len).max().unwrap_or(0);
         for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
+        out.hits = group_hits(out.hits);
         out
     }
 
-    pub async fn versions(&self, source: Source, project: &str, inst: Option<&Instance>) -> Result<Vec<FileRef>> {
+    /// Versions of a project, newest first, compatible with `inst` when given.
+    pub async fn versions(&self, source: Source, project: &str, inst: Option<&Instance>, kind: Kind) -> Result<Vec<FileRef>> {
+        let compat = Compat::of(inst, kind);
         match source {
-            Source::Modrinth => modrinth::versions(&self.http, project, inst).await,
-            Source::CurseForge => self.cf()?.files(project, inst).await,
+            Source::Modrinth => modrinth::versions(&self.http, project, compat).await,
+            Source::CurseForge => self.cf()?.files(project, compat).await,
         }
+    }
+
+    /// Versions from every platform a project is on (see [`Hit::others`]),
+    /// merged newest first. A platform that fails becomes a notice.
+    pub async fn project_versions(&self, refs: &[ProjectRef], inst: Option<&Instance>, kind: Kind) -> VersionList {
+        let rs = futures::future::join_all(refs.iter().map(|r| self.versions(r.source, &r.id, inst, kind))).await;
+        let mut out = VersionList::default();
+        for (r, res) in refs.iter().zip(rs) {
+            match res {
+                Ok(v) => out.versions.extend(v),
+                Err(e) => { let n = prefixed(site(r.source), e); if !out.notices.contains(&n) { out.notices.push(n); } }
+            }
+        }
+        sort_newest_first(&mut out.versions);
+        out
+    }
+
+    /// One specific version of a project.
+    pub(crate) async fn version_file(&self, source: Source, project: &str, version: &str) -> Result<FileRef> {
+        let f = match source {
+            Source::Modrinth => modrinth::version(&self.http, version).await?,
+            Source::CurseForge => self.cf()?.file(project, version).await?,
+        };
+        if f.project_id != project { return Err(Error::Other("That version belongs to a different project.".into())); }
+        Ok(f)
     }
 
     /// Install a project (and its required dependencies) into an instance.
     /// Returns files that must be downloaded by hand (author disallows
     /// third-party downloads) as (title, page url).
     pub async fn install(&self, paths: &Paths, inst: &Instance, source: Source, project: &str, title: &str, kind: Kind) -> Result<Vec<(String, String)>> {
-        self.install_many(paths, inst, source, vec![(project.to_string(), title.to_string(), false)], kind).await
+        self.install_version(paths, inst, source, project, title, kind, None, &[]).await
     }
 
-    /// Install each (project, title, is_dependency) at its newest version,
-    /// replacing what's there, plus any required dependencies not yet installed.
-    async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<(String, String, bool)>, kind: Kind) -> Result<Vec<(String, String)>> {
+    /// Install `version` of a project (its newest compatible one when None),
+    /// plus required dependencies. `others` are the same project on other
+    /// platforms: one of those already installed is replaced, so the project
+    /// doesn't end up in the instance twice.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn install_version(&self, paths: &Paths, inst: &Instance, source: Source, project: &str, title: &str, kind: Kind,
+                                 version: Option<&str>, others: &[ProjectRef]) -> Result<Vec<(String, String)>> {
+        let others: Vec<ProjectRef> = others.iter().filter(|o| o.source != source).cloned().collect();
+        let root = (project.to_string(), title.to_string(), false, version.map(String::from));
+        self.install_many(paths, inst, source, vec![root], kind, &others).await
+    }
+
+    /// Install each root at its chosen (or newest) version, replacing what's
+    /// there, plus any required dependencies not yet installed. Once the files
+    /// are in, `replace` (the same projects from another platform) are removed.
+    async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<Vec<(String, String)>> {
         let mut manifest = Manifest::load(paths, inst);
         let mut manual = vec![];
         let forced: HashSet<String> = roots.iter().map(|r| r.0.clone()).collect();
@@ -237,22 +389,26 @@ impl Content {
         let mut seen = HashSet::new();
         let mut jobs = vec![];
         let game_dir = inst.game_dir(paths);
-        while let Some((pid, ptitle, is_dep)) = queue.pop() {
+        while let Some((pid, ptitle, is_dep, version)) = queue.pop() {
             if !seen.insert(pid.clone()) { continue; }
             if is_dep && !forced.contains(&pid) && manifest.has(source, &pid) { continue; }
-            let files = self.versions(source, &pid, Some(inst)).await?;
-            let Some(f) = files.into_iter().next() else {
-                if is_dep { continue; }
-                return Err(Error::Other(format!("{ptitle} has no version for Minecraft {} with {:?}.", inst.minecraft, inst.loader.kind)));
+            let old = manifest.items.iter().position(|i| i.source == source && i.project_id == pid);
+            // An installed project keeps its kind (updates don't know it).
+            let kind = old.map(|o| manifest.items[o].kind).unwrap_or(kind);
+            let f = match &version {
+                Some(v) => self.version_file(source, &pid, v).await?,
+                None => match self.versions(source, &pid, Some(inst), kind).await?.into_iter().next() {
+                    Some(f) => f,
+                    None if is_dep => continue,
+                    None => return Err(Error::Other(format!("{ptitle} has no version for Minecraft {} with {:?}.", inst.minecraft, inst.loader.kind))),
+                },
             };
-            // Remove an older version of the same project first, keeping its lock and kind.
+            // Remove an older version of the same project first, keeping its lock.
             let mut locked = false;
-            let mut kind = kind;
-            if let Some(old) = manifest.items.iter().position(|i| i.source == source && i.project_id == pid) {
+            if let Some(old) = old {
                 let old = manifest.items.remove(old);
                 let _ = std::fs::remove_file(game_dir.join(&old.path));
                 locked = old.locked;
-                kind = old.kind;
             }
             let rel = format!("{}/{}", kind.folder(), f.filename);
             match &f.url {
@@ -263,9 +419,15 @@ impl Content {
                 source, project_id: pid.clone(), version_id: f.version_id.clone(), version_name: f.version_name.clone(),
                 title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked,
             });
-            for d in &f.required_deps { queue.push((d.clone(), d.clone(), true)); }
+            for d in &f.required_deps { queue.push((d.clone(), d.clone(), true, None)); }
         }
         download_all(&self.http, jobs, 8, None).await?;
+        for r in replace {
+            let Some(n) = manifest.items.iter().position(|i| i.source == r.source && i.project_id == r.id) else { continue };
+            let old = manifest.items.remove(n);
+            // Both platforms often serve the same file name: keep the new one.
+            if !manifest.items.iter().any(|i| i.path == old.path) { let _ = std::fs::remove_file(game_dir.join(&old.path)); }
+        }
         // Fill in titles for dependencies we only knew by id.
         for item in manifest.items.iter_mut().filter(|i| i.dependency && i.title == i.project_id) {
             if let Ok(t) = self.title(item.source, &item.project_id).await { item.title = t; }
@@ -282,7 +444,7 @@ impl Content {
         // Eight at a time, so a big pack doesn't flood the sites.
         let mut results = vec![];
         for chunk in items.chunks(8) {
-            let rs = futures::future::join_all(chunk.iter().map(|i| self.versions(i.source, &i.project_id, Some(inst)))).await;
+            let rs = futures::future::join_all(chunk.iter().map(|i| self.versions(i.source, &i.project_id, Some(inst), i.kind))).await;
             results.extend(chunk.iter().copied().zip(rs));
         }
         let mut out = UpdateCheck::default();
@@ -292,7 +454,7 @@ impl Content {
                     out.updates.push(Update { source: i.source, project_id: i.project_id.clone(), title: i.title.clone(), current: i.version_name.clone(), latest: f.version_name });
                 },
                 Err(e) => {
-                    let n = prefixed(match i.source { Source::Modrinth => "Modrinth", Source::CurseForge => "CurseForge" }, e);
+                    let n = prefixed(site(i.source), e);
                     if !out.notices.contains(&n) { out.notices.push(n); }
                 }
             }
@@ -319,10 +481,10 @@ impl Content {
         for source in [Source::Modrinth, Source::CurseForge] {
             let roots: Vec<_> = check.updates.iter().filter(|u| u.source == source).filter_map(|u| {
                 let item = manifest.items.iter().find(|i| i.source == source && i.project_id == u.project_id)?;
-                Some((item.project_id.clone(), item.title.clone(), item.dependency))
+                Some((item.project_id.clone(), item.title.clone(), item.dependency, None))
             }).collect();
             if roots.is_empty() { continue; }
-            manual.extend(self.install_many(paths, inst, source, roots, Kind::Mod).await?);
+            manual.extend(self.install_many(paths, inst, source, roots, Kind::Mod, &[]).await?);
         }
         Ok((check.updates, check.notices, manual))
     }
@@ -367,6 +529,94 @@ pub(crate) fn loader_slug(k: LoaderKind) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::instance::Loader;
+
+    fn hit(source: Source, id: &str, slug: &str, title: &str, author: &str, downloads: u64) -> Hit {
+        Hit { source, id: id.into(), slug: slug.into(), title: title.into(), summary: String::new(), author: author.into(),
+              icon: None, downloads, url: format!("https://x/{slug}"), others: vec![] }
+    }
+    const MR: Source = Source::Modrinth;
+    const CF: Source = Source::CurseForge;
+
+    #[test]
+    fn groups_same_project_across_platforms() {
+        let hits = vec![
+            hit(MR, "AANobbMI", "sodium", "Sodium", "jellysquid3", 100),
+            hit(CF, "394468", "sodium", "Sodium", "JellySquid", 50),
+            hit(MR, "u6dRKJwZ", "jei", "Just Enough Items", "mezz", 10),
+            hit(CF, "238222", "jei", "Just Enough Items (JEI)", "mezz", 400),
+            hit(CF, "253449", "jade", "Jade 🔍", "Snownee", 7),
+            hit(MR, "nvQzSEkH", "jade", "Jade", "Snownee", 3),
+        ];
+        let g = group_hits(hits);
+        assert_eq!(g.len(), 3);
+        assert_eq!((g[0].source, g[0].id.as_str(), g[0].downloads), (MR, "AANobbMI", 150));
+        assert_eq!((g[0].others[0].source, g[0].others[0].id.as_str(), g[0].others[0].downloads), (CF, "394468", 50));
+        assert_eq!((g[1].title.as_str(), g[1].others[0].id.as_str(), g[1].downloads), ("Just Enough Items", "238222", 410));
+        assert_eq!((g[2].source, g[2].others[0].source), (CF, MR));
+    }
+
+    #[test]
+    fn same_title_alone_does_not_group() {
+        // Different slug and author: probably a different project with the same name.
+        let g = group_hits(vec![hit(MR, "a", "backpacks", "Backpacks", "alice", 1), hit(CF, "b", "simple-backpacks", "Backpacks", "bob", 1)]);
+        assert_eq!(g.len(), 2);
+        assert!(g.iter().all(|h| h.others.is_empty()));
+        // Same slug but a different title isn't enough either.
+        let g = group_hits(vec![hit(MR, "a", "create", "Create", "simibubi", 1), hit(CF, "b", "create", "Create Fabric", "other", 1)]);
+        assert_eq!(g.len(), 2);
+    }
+
+    #[test]
+    fn never_groups_within_one_platform_or_ambiguously() {
+        let g = group_hits(vec![hit(MR, "a", "x", "X", "me", 1), hit(MR, "b", "x", "X", "me", 1)]);
+        assert_eq!(g.len(), 2);
+        // Two Modrinth hits both match one CurseForge hit: leave all three alone.
+        let g = group_hits(vec![
+            hit(MR, "a", "tweaks", "Tweaks", "me", 1), hit(CF, "c", "tweaks", "Tweaks", "me", 1), hit(MR, "b", "tweaks-2", "Tweaks", "me", 1),
+        ]);
+        assert_eq!(g.len(), 3);
+        assert!(g.iter().all(|h| h.others.is_empty()));
+    }
+
+    #[test]
+    fn empty_titles_never_match() {
+        let g = group_hits(vec![hit(MR, "a", "x", "🔍", "me", 1), hit(CF, "b", "x", "🔍", "me", 1)]);
+        assert_eq!(g.len(), 2);
+    }
+
+    #[test]
+    fn old_hits_and_files_deserialize() {
+        let h: Hit = serde_json::from_str(r#"{"source":"modrinth","id":"a","slug":"a","title":"A","summary":"","author":"","icon":null,"downloads":1,"url":""}"#).unwrap();
+        assert!(h.others.is_empty());
+        let f: FileRef = serde_json::from_str(r#"{"source":"curseforge","project_id":"1","version_id":"2","version_name":"v","filename":"a.jar","url":null,"sha1":null,"size":null,"required_deps":[],"page":""}"#).unwrap();
+        assert!(f.published.is_empty() && f.game_versions.is_empty() && f.loaders.is_empty());
+    }
+
+    #[test]
+    fn versions_sort_newest_first_across_platforms() {
+        let f = |src, id: &str, date: &str| FileRef { source: src, project_id: "p".into(), version_id: id.into(), version_name: id.into(),
+            filename: String::new(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
+            published: date.into(), game_versions: vec![], loaders: vec![] };
+        let mut v = vec![
+            f(MR, "old", "2024-01-02T10:00:00.123456Z"), f(CF, "none", ""),
+            f(CF, "new", "2024-03-01T00:00:00Z"), f(MR, "mid", "2024-02-01T00:00:00+02:00"),
+        ];
+        sort_newest_first(&mut v);
+        let ids: Vec<&str> = v.iter().map(|f| f.version_id.as_str()).collect();
+        assert_eq!(ids, ["new", "mid", "old", "none"]);
+    }
+
+    #[test]
+    fn compat_filters_loader_only_for_mods() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "T", "1.21.4", Loader { kind: LoaderKind::Fabric, version: None });
+        assert_eq!(Compat::of(Some(&inst), Kind::Mod).unwrap().loader, Some(LoaderKind::Fabric));
+        assert_eq!(Compat::of(Some(&inst), Kind::ResourcePack).unwrap().loader, None);
+        assert_eq!(Compat::of(Some(&inst), Kind::Shader).unwrap().minecraft, "1.21.4");
+        assert!(Compat::of(Some(&inst), Kind::Modpack).is_none());
+        assert!(Compat::of(None, Kind::Mod).is_none());
+    }
 
     #[test]
     fn old_manifests_load_unlocked() {

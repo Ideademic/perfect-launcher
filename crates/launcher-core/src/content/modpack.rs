@@ -166,8 +166,16 @@ async fn class_lookup(client: &curseforge::Client<'_>, ids: &[u64]) -> Result<st
 
 /// Install the newest version of a modpack from either site.
 pub async fn install_from(c: &Content, paths: &Paths, source: Source, project: &str) -> Result<Imported> {
-    let files = c.versions(source, project, None).await?;
-    let f = files.into_iter().next().ok_or_else(|| Error::Other("This modpack has no downloadable versions.".into()))?;
+    install_version_from(c, paths, source, project, None).await
+}
+
+/// Install a specific version of a modpack (the newest when None).
+pub async fn install_version_from(c: &Content, paths: &Paths, source: Source, project: &str, version: Option<&str>) -> Result<Imported> {
+    let f = match version {
+        Some(v) => c.version_file(source, project, v).await?,
+        None => c.versions(source, project, None, Kind::Modpack).await?.into_iter().next()
+            .ok_or_else(|| Error::Other("This modpack has no downloadable versions.".into()))?,
+    };
     let url = f.url.clone().ok_or_else(|| Error::Other(format!("The author only allows downloading this pack from {}", f.page)))?;
     let dest = paths.cache().join("modpacks").join(&f.filename);
     download_all(&c.http, vec![c.job(&url, dest.clone(), &f)], 1, None).await?;
