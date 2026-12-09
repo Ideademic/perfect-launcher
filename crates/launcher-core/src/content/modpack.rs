@@ -55,7 +55,7 @@ struct MrFile { path: String, hashes: std::collections::HashMap<String, String>,
 #[derive(Deserialize)]
 struct MrEnv { client: Option<String> }
 
-fn safe_rel(p: &str) -> bool {
+pub(crate) fn safe_rel(p: &str) -> bool {
     !p.starts_with('/') && !p.contains('\\') && !p.split('/').any(|c| c == ".." || c.is_empty()) && !p.contains(':')
 }
 

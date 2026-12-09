@@ -21,6 +21,7 @@ import "@m3e/web/fab";
 import "@m3e/web/heading";
 import "@m3e/web/snackbar";
 import "@m3e/web/divider";
+import "@m3e/web/menu";
 import "./app.css";
 import { mount } from "svelte";
 import App from "./App.svelte";

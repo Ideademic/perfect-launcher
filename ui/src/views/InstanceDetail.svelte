@@ -5,6 +5,7 @@
   import IconPicker from "../components/IconPicker.svelte";
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
+  import ExportDialog from "../components/ExportDialog.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "logs" | "settings">("content");
@@ -70,6 +71,7 @@
   let running = $derived(app.running.includes(instance.id));
   let confirmDelete = $state(false);
   let pickingIcon = $state(false);
+  let exporting = $state<"mrpack" | "p2p" | null>(null);
 
   let name = $state(""), memory = $state(0), useDefaultMemory = $state(true), jvm = $state("");
   $effect(() => {
@@ -123,6 +125,13 @@
       <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play</m3e-button>
     {/if}
     <m3e-button variant="outlined" size="medium" onclick={folder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
+    <m3e-button variant="outlined" size="medium">
+      <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>Export</m3e-menu-trigger>
+    </m3e-button>
+    <m3e-menu id="export-menu">
+      <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
+      <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
+    </m3e-menu>
   </div>
 
   <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
@@ -242,6 +251,11 @@
 
 {#if pickingIcon}
   <IconPicker {instance} onclose={() => (pickingIcon = false)} />
+{/if}
+{#if exporting}
+  {#key instance.id}
+    <ExportDialog {instance} mode={exporting} onclose={() => (exporting = null)} />
+  {/key}
 {/if}
 
 <style>

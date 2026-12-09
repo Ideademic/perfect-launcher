@@ -15,7 +15,7 @@ let instances: any[] = [
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: null }] };
-const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }] };
+const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
 /** Mock: a newer version for anything whose version_id is still "v". */
 const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
   .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
@@ -51,6 +51,8 @@ function fakeVersions(source: string, id: string, minecraft: string, loader: str
 }
 
 let javaInstalled = false;
+const MOCK_PACK_SIZE = 6 * 1024 * 1024;
+const exportPrefs: Record<string, { version: string; files: string[]; excludedLocal: string[] }> = {};
 const images: Record<string, string> = {};
 const handlers: Record<string, (a: any) => unknown> = {
   get_settings: () => structuredClone(settings),
@@ -131,11 +133,40 @@ const handlers: Record<string, (a: any) => unknown> = {
   remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
   import_modpack_file: async () => ({ instance: instances[0], manual: [] }),
+  export_options: ({ id }) => ({
+    name: instances.find((i) => i.id === id)?.name ?? id, version: exportPrefs[id]?.version ?? "1.0.0",
+    files: ["config/sodium-options.json", "config/iris.properties", "config/jei/jei-client.ini", "config/jei/blacklist.cfg", "config/modmenu.json", "kubejs/server_scripts/recipes.js", "options.txt", "servers.dat"]
+      .map((path, n) => ({ path, size: 200 + n * 731, selected: exportPrefs[id]?.files.includes(path) ?? !/^(options|servers)/.test(path) })),
+    local: (localFiles[id] ?? []).map((f) => ({ ...f, selected: !exportPrefs[id]?.excludedLocal.includes(f.path) })),
+  }),
+  export_mrpack: async ({ id, selection, path }) => {
+    const local = (localFiles[id] ?? []).map((f) => f.path);
+    exportPrefs[id] = { version: selection.version, files: selection.files, excludedLocal: local.filter((p) => !selection.local.includes(p)) };
+    await new Promise((r) => setTimeout(r, 900));
+    const skipped = (content[id] ?? []).some((c) => c.source === "curseforge")
+      ? [{ title: "Just Enough Items", reason: "The author only allows downloads from CurseForge's website", url: "https://www.curseforge.com/projects/238222" }] : [];
+    return { path: path ?? `/cache/exports/${id}.mrpack`, size: MOCK_PACK_SIZE, skipped };
+  },
+  // Fake pack bytes: a recognisable header, then filler, so P2P can be tried between two tabs.
+  export_bytes: () => {
+    const b = new Uint8Array(MOCK_PACK_SIZE);
+    b.set(new TextEncoder().encode("PK-mock-mrpack"));
+    for (let i = 14; i < b.length; i++) b[i] = i % 251;
+    return b.buffer;
+  },
+  import_modpack_bytes: async (bytes: Uint8Array) => {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw "The received pack is empty.";
+    if (new TextDecoder().decode(bytes.slice(0, 14)) !== "PK-mock-mrpack") throw "That file isn't a Modrinth (.mrpack) or CurseForge modpack.";
+    await new Promise((r) => setTimeout(r, 1200));
+    const inst = { ...structuredClone(instances[0]), id: `received-${Date.now()}`, name: "Received pack", last_played: null, created: new Date().toISOString() };
+    instances.push(inst);
+    return { instance: inst, manual: [] };
+  },
   stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
 };
 
 export const mock = {
-  async invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  async invoke<T>(cmd: string, args?: unknown): Promise<T> {
     await new Promise((r) => setTimeout(r, 60));
     const h = handlers[cmd];
     if (!h) throw `mock: unknown command ${cmd}`;
