@@ -25,16 +25,30 @@ const content: Record<string, any[]> = { survival: [
   { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false, locked: true },
   { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false, locked: false },
 ] };
-const fakeHits = [
-  ["modrinth", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6],
-  ["curseforge", "Just Enough Items (JEI)", "mezz", "View Items and Recipes", 410e6],
-  ["modrinth", "Iris Shaders", "coderbot", "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", 61e6],
-  ["curseforge", "Jade 🔍", "Snownee", "Shows information about what you are looking at. (Hwyla/Waila fork)", 220e6],
-  ["modrinth", "Lithium", "jellysquid3", "No-compromises game logic optimization mod.", 52e6],
-  ["curseforge", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
-  ["modrinth", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
-  ["curseforge", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
+// [source, id, title, author, summary, downloads, the same project on the other platform]
+const fakeHits: [string, string, string, string, string, number, { source: string; id: string; downloads: number }?][] = [
+  ["modrinth", "AANobbMI", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6, { source: "curseforge", id: "394468", downloads: 41e6 }],
+  ["curseforge", "238222", "Just Enough Items (JEI)", "mezz", "View Items and Recipes", 410e6, { source: "modrinth", id: "u6dRKJwZ", downloads: 12e6 }],
+  ["modrinth", "YL57xq9U", "Iris Shaders", "coderbot", "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", 61e6],
+  ["curseforge", "324717", "Jade 🔍", "Snownee", "Shows information about what you are looking at. (Hwyla/Waila fork)", 220e6],
+  ["modrinth", "gvQqBUqZ", "Lithium", "jellysquid3", "No-compromises game logic optimization mod.", 52e6, { source: "curseforge", id: "360438", downloads: 30e6 }],
+  ["curseforge", "328085", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
+  ["modrinth", "mOgUt4GM", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
+  ["curseforge", "245755", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
 ];
+/** Mock: a few versions per platform, CurseForge ones shifted so the merged list interleaves. */
+function fakeVersions(source: string, id: string, minecraft: string, loader: string | null) {
+  const count = source === "modrinth" ? 5 : 4;
+  return Array.from({ length: count }, (_, n) => {
+    const name = `${source === "modrinth" ? "mc" : ""}${minecraft}-0.${6 - n}.${source === "modrinth" ? 2 : 1}`;
+    return {
+      source, project_id: id, version_id: `${source}-${id}-${n}`, version_name: source === "modrinth" ? name : `${name} (${loader ?? "Any"})`,
+      filename: `mod-${name}.jar`, url: n === 2 && source === "curseforge" ? null : "#", sha1: null, size: 1e6, required_deps: [],
+      page: "#", published: new Date(now - 86400e3 * (n * 20 + (source === "curseforge" ? 9 : 0))).toISOString(),
+      game_versions: [minecraft], loaders: loader ? [loader] : [],
+    };
+  });
+}
 
 let javaInstalled = false;
 const images: Record<string, string> = {};
@@ -82,10 +96,21 @@ const handlers: Record<string, (a: any) => unknown> = {
     emit("game-log", { instance: id, line: "[Render thread/INFO]: Backend library: LWJGL version 3.3.3" });
   },
   search_content: ({ query }) => ({
-    hits: fakeHits.filter(([, t]) => (t as string).toLowerCase().includes(query.text.toLowerCase()))
-      .map(([source, title, author, summary, downloads], i) => ({ source, id: String(i), slug: String(i), title, author, summary, downloads, icon: null, url: "#" })),
+    hits: fakeHits.filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
+      .map(([source, id, title, author, summary, downloads, other]) => ({
+        source, id, slug: id, title, author, summary, downloads: downloads + (other?.downloads ?? 0), icon: null, url: "#",
+        others: other ? [{ ...other, slug: other.id, url: "#" }] : [],
+      })),
     total: 8, notices: [],
   }),
+  content_versions: async ({ id, kind, refs }) => {
+    await new Promise((r) => setTimeout(r, 500));
+    const inst = id ? instances.find((i) => i.id === id) : null;
+    const loader = kind === "mod" && inst && inst.loader.kind !== "vanilla" ? inst.loader.kind : null;
+    const versions = refs.flatMap((r: any) => fakeVersions(r.source, r.id, inst?.minecraft ?? "1.21.4", loader))
+      .sort((a: any, b: any) => b.published.localeCompare(a.published));
+    return { versions, notices: [] };
+  },
   list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: localFiles[id] ?? [] }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
   update_content: async ({ id, source, project }) => {
@@ -95,7 +120,14 @@ const handlers: Record<string, (a: any) => unknown> = {
     return { updated, notices: [], manual: [] };
   },
   set_content_locked: ({ id, source, project, locked }) => { const c = (content[id] ?? []).find((c) => c.source === source && c.project_id === project); if (c) c.locked = locked; },
-  install_content: async ({ id, source, project, title, kind }) => { await new Promise((r) => setTimeout(r, 1200)); (content[id] ??= []).push({ source, project_id: project, version_id: "v", version_name: "latest", title, kind, path: "mods/x.jar", dependency: false, locked: false }); return []; },
+  install_content: async ({ id, source, project, title, kind, version, others }) => {
+    await new Promise((r) => setTimeout(r, 1200));
+    // Replace this project, and the same project from the other platform.
+    const gone = [{ source, id: project }, ...(others ?? [])];
+    content[id] = (content[id] ?? []).filter((c) => !gone.some((g) => g.source === c.source && g.id === c.project_id));
+    content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: "mods/x.jar", dependency: false, locked: false });
+    return [];
+  },
   remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
   import_modpack_file: async () => ({ instance: instances[0], manual: [] }),

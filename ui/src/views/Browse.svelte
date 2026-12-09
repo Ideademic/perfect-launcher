@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { api, openUrl, loaderLabel, type Hit, type Kind, type SearchResults, type ManualDownload } from "../lib/api";
+  import { api, openUrl, loaderLabel, type FileRef, type Hit, type Kind, type SearchResults, type ManualDownload } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
+  import VersionsDialog from "../components/VersionsDialog.svelte";
 
   let text = $state("");
   let kind = $state<Kind>("mod");
@@ -11,16 +12,21 @@
   let page = $state(0);
   let busy = $state<Record<string, boolean>>({});
   let installed = $state<Set<string>>(new Set());
+  /** "source:version_id" of everything in the target instance. */
+  let installedVersions = $state<Set<string>>(new Set());
   let manual = $state<ManualDownload[]>([]);
+  /** The result whose versions dialog is open. */
+  let versionsOf = $state<Hit | null>(null);
   const PAGE = 20;
 
   let inst = $derived(app.instances.find((i) => i.id === target));
   let filterByInstance = $derived(kind !== "modpack" && !!inst);
 
   async function refreshInstalled() {
-    if (!inst) { installed = new Set(); return; }
+    if (!inst) { installed = new Set(); installedVersions = new Set(); return; }
     const m = await api.listContent(inst.id);
     installed = new Set(m.items.map((i) => `${i.source}:${i.project_id}`));
+    installedVersions = new Set(m.items.map((i) => `${i.source}:${i.version_id}`));
   }
 
   let timer: ReturnType<typeof setTimeout>;
@@ -47,18 +53,34 @@
   }
 
   const key = (h: Hit) => `${h.source}:${h.id}`;
+  /** Installed from either platform. */
+  const isInstalled = (h: Hit) => [h, ...h.others].some((r) => installed.has(`${r.source}:${r.id}`));
+  /** Raw results from both sites before grouping, for paging. */
+  const rawCount = (r: SearchResults) => r.hits.reduce((n, h) => n + 1 + h.others.length, 0);
 
-  async function install(h: Hit) {
+  /** Install `file` of `h` (from whichever platform it's on), or the newest compatible version when null. */
+  async function install(h: Hit, file: FileRef | null = null) {
     busy[key(h)] = true;
     try {
+      // On both platforms: the quick install takes the newest version from either.
+      if (!file && h.others.length) {
+        const refs = [{ source: h.source, id: h.id }, ...h.others];
+        const v = await api.contentVersions(filterByInstance ? inst!.id : null, kind, refs);
+        file = v.versions[0] ?? null;
+        if (!file) throw v.notices[0] ?? `${h.title} has no version${filterByInstance ? ` for Minecraft ${inst!.minecraft}` : ""}.`;
+      }
+      const source = file?.source ?? h.source;
+      const project = file?.project_id ?? h.id;
+      const version = file?.version_id ?? null;
       if (kind === "modpack") {
-        const r = await api.installModpack(h.source, h.id);
+        const r = await api.installModpack(source, project, version);
         await refreshInstances();
         manual = r.manual;
         toast(`${r.instance.name} is ready in your Library`);
       } else {
         if (!inst) { toast("Pick an instance to install into first.", true); return; }
-        const m = await api.installContent(inst.id, h.source, h.id, h.title, kind);
+        const others = [{ source: h.source, id: h.id }, ...h.others].filter((r) => r.source !== source || r.id !== project);
+        const m = await api.installContent(inst.id, source, project, h.title, kind, version, others);
         manual = m;
         await refreshInstalled();
         toast(`${h.title} installed in ${inst.name}`);
@@ -118,14 +140,22 @@
       <div class="empty">Nothing found{filterByInstance ? ` for ${inst?.minecraft}` : ""}.</div>
     {/if}
     {#each results?.hits ?? [] as h (key(h))}
-      {@const done = installed.has(key(h))}
+      {@const done = isInstalled(h)}
       <div class="hit">
         {#if h.icon}<img src={h.icon} alt="" loading="lazy" />{:else}<span class="ph"><m3e-icon variant="rounded" name="extension"></m3e-icon></span>{/if}
         <div class="text">
-          <div class="title"><button class="link" onclick={() => openUrl(h.url)}>{h.title}</button><span class="src {h.source}">{h.source === "modrinth" ? "Modrinth" : "CurseForge"}</span></div>
+          <div class="title">
+            <button class="link" title="Show versions" onclick={() => (versionsOf = h)}>{h.title}</button>
+            {#if h.others.length}
+              <span class="src both" title="On Modrinth and CurseForge">Both Platforms</span>
+            {:else}
+              <span class="src {h.source}">{h.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
+            {/if}
+          </div>
           <div class="summary">{h.summary}</div>
           <div class="meta">by {h.author} · <m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}</div>
         </div>
+        <m3e-button variant="text" size="small" onclick={() => (versionsOf = h)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>Versions</m3e-button>
         {#if done}
           <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>Installed</m3e-button>
         {:else}
@@ -139,11 +169,17 @@
       <div class="pager">
         <m3e-button variant="text" disabled={page === 0} onclick={() => page--}>Previous</m3e-button>
         <span>Page {page + 1}</span>
-        <m3e-button variant="text" disabled={(results.hits.length ?? 0) < PAGE} onclick={() => page++}>Next</m3e-button>
+        <m3e-button variant="text" disabled={rawCount(results) < PAGE} onclick={() => page++}>Next</m3e-button>
       </div>
     {/if}
   </div>
 </div>
+
+{#if versionsOf}
+  {@const h = versionsOf}
+  <VersionsDialog hit={h} {kind} {inst} installed={installedVersions}
+    oninstall={(f) => install(h, f)} onclose={() => (versionsOf = null)} />
+{/if}
 
 <style>
   .page { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
@@ -173,6 +209,11 @@
   .src { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
   .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
   .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+  /* Yellow mixed with the theme's surface and text colors, so it reads in light and dark schemes. */
+  .src.both {
+    background: color-mix(in oklab, #ffcc00 34%, var(--md-sys-color-surface));
+    color: color-mix(in oklab, #c79a00 40%, var(--md-sys-color-on-surface));
+  }
   .summary { font-size: 14px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; --m3e-icon-size: 14px; }
   .empty { padding: 48px; text-align: center; color: var(--md-sys-color-on-surface-variant); }

@@ -2,9 +2,9 @@
 //! downloads; for those we return no URL and the UI sends the user to the
 //! CurseForge page instead of working around the author's choice.
 
-use super::{FileRef, Hit, Kind, SearchQuery, Source};
+use super::{Compat, FileRef, Hit, Kind, SearchQuery, Source};
 use crate::http::{net_err, Http};
-use crate::instance::{Instance, LoaderKind};
+use crate::instance::LoaderKind;
 use crate::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -29,7 +29,8 @@ pub(crate) struct Mod { pub id: u64, pub name: String, pub slug: String, pub sum
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")] pub(crate) struct Links { pub website_url: Option<String> }
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")]
 pub(crate) struct File { pub id: u64, pub mod_id: u64, pub display_name: String, pub file_name: String, pub download_url: Option<String>,
-    #[serde(default)] pub hashes: Vec<Hash>, pub file_length: u64, #[serde(default)] pub dependencies: Vec<FDep> }
+    #[serde(default)] pub hashes: Vec<Hash>, pub file_length: u64, #[serde(default)] pub dependencies: Vec<FDep>,
+    #[serde(default)] pub file_date: String, #[serde(default)] pub game_versions: Vec<String> }
 #[derive(Deserialize)] pub(crate) struct Hash { pub value: String, pub algo: u32 }
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")] pub(crate) struct FDep { pub mod_id: u64, pub relation_type: u32 }
 
@@ -58,11 +59,11 @@ impl<'a> Client<'a> {
         Ok((r.data.into_iter().map(hit).collect(), total))
     }
 
-    pub async fn files(&self, project: &str, inst: Option<&Instance>) -> Result<Vec<FileRef>> {
+    pub async fn files(&self, project: &str, compat: Option<Compat<'_>>) -> Result<Vec<FileRef>> {
         let mut path = format!("/mods/{project}/files?pageSize=50");
-        if let Some(i) = inst {
-            path.push_str(&format!("&gameVersion={}", i.minecraft));
-            if let Some(t) = loader_type(i.loader.kind) { path.push_str(&format!("&modLoaderType={t}")); }
+        if let Some(c) = compat {
+            path.push_str(&format!("&gameVersion={}", c.minecraft));
+            if let Some(t) = c.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
         }
         let r: Data<Vec<File>> = self.get(&path).await?;
         let page = format!("https://www.curseforge.com/projects/{project}");
@@ -99,11 +100,22 @@ fn hit(m: Mod) -> Hit {
         author: m.authors.first().map(|a| a.name.clone()).unwrap_or_default(),
         icon: m.logo.and_then(|l| l.thumbnail_url), downloads: m.download_count as u64,
         url: m.links.and_then(|l| l.website_url).unwrap_or_else(|| format!("https://www.curseforge.com/minecraft/mc-mods/{}", m.slug)),
+        others: vec![],
     }
 }
 
+/// CurseForge mixes Minecraft versions, loaders and other tags ("Client",
+/// "Java 21") in one list; keep the versions and the loaders.
+fn split_game_versions(tags: &[String]) -> (Vec<String>, Vec<String>) {
+    let versions = tags.iter().filter(|t| t.starts_with(|c: char| c.is_ascii_digit())).cloned().collect();
+    let loaders = tags.iter().map(|t| t.to_lowercase()).filter(|t| matches!(t.as_str(), "forge" | "neoforge" | "fabric" | "quilt")).collect();
+    (versions, loaders)
+}
+
 fn file_ref(f: File, page: &str) -> FileRef {
+    let (game_versions, loaders) = split_game_versions(&f.game_versions);
     FileRef {
+        published: f.file_date, game_versions, loaders,
         source: Source::CurseForge, project_id: f.mod_id.to_string(), version_id: f.id.to_string(), version_name: f.display_name,
         filename: f.file_name, url: f.download_url.filter(|u| !u.is_empty()),
         sha1: f.hashes.iter().find(|h| h.algo == 1).map(|h| h.value.clone()), size: Some(f.file_length),

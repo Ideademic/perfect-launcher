@@ -1,8 +1,8 @@
 //! Modrinth API v2. No key needed; a descriptive User-Agent is required.
 
-use super::{loader_slug, FileRef, Hit, Kind, SearchQuery, Source};
+use super::{loader_slug, Compat, FileRef, Hit, Kind, SearchQuery, Source};
 use crate::http::Http;
-use crate::instance::{Instance, LoaderKind};
+use crate::instance::LoaderKind;
 use crate::Result;
 use serde::Deserialize;
 
@@ -30,6 +30,7 @@ pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
         source: Source::Modrinth,
         url: format!("https://modrinth.com/{}/{}", h.project_type, h.slug),
         id: h.project_id, slug: h.slug, title: h.title, summary: h.description, author: h.author, icon: h.icon_url, downloads: h.downloads,
+        others: vec![],
     }).collect(), r.total_hits))
 }
 
@@ -41,6 +42,12 @@ pub(crate) struct Version {
     pub files: Vec<VFile>,
     #[serde(default)]
     pub dependencies: Vec<Dep>,
+    #[serde(default)]
+    pub date_published: String,
+    #[serde(default)]
+    pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub loaders: Vec<String>,
 }
 #[derive(Deserialize)]
 pub(crate) struct VFile { pub url: String, pub filename: String, pub primary: bool, pub hashes: Hashes, pub size: u64 }
@@ -49,28 +56,37 @@ pub(crate) struct Hashes { pub sha1: Option<String> }
 #[derive(Deserialize)]
 pub(crate) struct Dep { pub project_id: Option<String>, pub dependency_type: String }
 
-pub async fn versions(http: &Http, project: &str, inst: Option<&Instance>) -> Result<Vec<FileRef>> {
+pub async fn versions(http: &Http, project: &str, compat: Option<Compat<'_>>) -> Result<Vec<FileRef>> {
     let mut url = format!("{API}/project/{}/version", enc(project));
-    if let Some(i) = inst {
-        url.push_str(&format!("?game_versions={}", enc(&format!(r#"["{}"]"#, i.minecraft))));
+    if let Some(c) = compat {
+        url.push_str(&format!("?game_versions={}", enc(&format!(r#"["{}"]"#, c.minecraft))));
         // Quilt can run Fabric mods.
-        let loaders = match i.loader.kind {
-            LoaderKind::Quilt => r#"["quilt","fabric"]"#.to_string(),
-            LoaderKind::Vanilla => String::new(),
-            k => format!(r#"["{}"]"#, loader_slug(k).unwrap()),
+        let loaders = match c.loader {
+            Some(LoaderKind::Quilt) => r#"["quilt","fabric"]"#.to_string(),
+            Some(k) => loader_slug(k).map(|l| format!(r#"["{l}"]"#)).unwrap_or_default(),
+            None => String::new(),
         };
         if !loaders.is_empty() { url.push_str(&format!("&loaders={}", enc(&loaders))); }
     }
     let vs: Vec<Version> = http.get_json(&url).await?;
-    Ok(vs.into_iter().filter_map(|v| {
-        let f = v.files.iter().find(|f| f.primary).or(v.files.first())?;
-        Some(FileRef {
-            source: Source::Modrinth, project_id: v.project_id.clone(), version_id: v.id.clone(), version_name: v.version_number.clone(),
-            filename: f.filename.clone(), url: Some(f.url.clone()), sha1: f.hashes.sha1.clone(), size: Some(f.size),
-            required_deps: v.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect(),
-            page: format!("https://modrinth.com/project/{}", v.project_id),
-        })
-    }).collect())
+    Ok(vs.into_iter().filter_map(file_ref).collect())
+}
+
+/// One version by id.
+pub async fn version(http: &Http, id: &str) -> Result<FileRef> {
+    let v: Version = http.get_json(&format!("{API}/version/{}", enc(id))).await?;
+    file_ref(v).ok_or_else(|| crate::Error::Other("That version has no files to download.".into()))
+}
+
+fn file_ref(v: Version) -> Option<FileRef> {
+    let f = v.files.iter().find(|f| f.primary).or(v.files.first())?;
+    Some(FileRef {
+        source: Source::Modrinth, project_id: v.project_id.clone(), version_id: v.id.clone(), version_name: v.version_number.clone(),
+        filename: f.filename.clone(), url: Some(f.url.clone()), sha1: f.hashes.sha1.clone(), size: Some(f.size),
+        required_deps: v.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect(),
+        page: format!("https://modrinth.com/project/{}", v.project_id),
+        published: v.date_published, game_versions: v.game_versions, loaders: v.loaders,
+    })
 }
 
 pub async fn title(http: &Http, project: &str) -> Result<String> {
