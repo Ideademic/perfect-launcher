@@ -423,7 +423,11 @@ fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
     #[cfg(unix)]
     { std::process::Command::new("kill").arg(pid.to_string()).status().map_err(e)?; }
     #[cfg(windows)]
-    { std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status().map_err(e)?; }
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(launcher_core::platform::CREATE_NO_WINDOW).status().map_err(e)?;
+    }
     Ok(())
 }
 

@@ -25,3 +25,21 @@ jobs:
       - run: pnpm --dir ui exec svelte-check --tsconfig ./tsconfig.app.json
       - run: pnpm --dir ui build
       - run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The shell embeds the built UI, so build it first.
+      - run: pnpm --dir ui install --frozen-lockfile && pnpm --dir ui build
+      - run: cargo test --workspace

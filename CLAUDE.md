@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Perfect Launcher is a Minecraft: Java Edition launcher: a Tauri 2 desktop app with a Rust engine and a Svelte 5 UI built on Material 3 Expressive web components (`@m3e/web`). macOS first, Windows planned.
+Perfect Launcher is a Minecraft: Java Edition launcher: a Tauri 2 desktop app with a Rust engine and a Svelte 5 UI built on Material 3 Expressive web components (`@m3e/web`). macOS and Windows 10/11 x64 (NSIS installer).
 
 ## Commands
 
@@ -32,7 +32,7 @@ cargo run -p launcher-core --example smoke -- 1.21.4 fabric [loader-version]   #
 cargo run -p launcher-core --example content [-- <curseforge-key>]            # search both sites, install mods + a modpack
 ```
 
-Releases: pushing a `v*` tag runs `.github/workflows/release.yml`, which builds a universal macOS `.dmg` with `tauri-action`. Apple signing/notarization secrets are optional; without them the app is ad-hoc signed.
+Releases: `.github/workflows/release.yml` runs on a pushed `v*` tag, or by hand (workflow_dispatch with a `version` input, which creates the tag). It creates a draft GitHub Release, builds a universal macOS `.dmg` and a Windows x64 NSIS `-setup.exe` with `tauri-action` into it, then publishes it. Tags containing `-` become pre-releases. Apple signing/notarization secrets are optional; without them the app is ad-hoc signed. CI also runs `cargo test` on `windows-latest`, the only place Windows compilation is checked. Child processes on Windows get `platform::CREATE_NO_WINDOW` so no console windows flash.
 
 ## Architecture
 
@@ -66,6 +66,7 @@ Cargo workspace with two crates plus the UI:
 - `ui/src/lib/state.svelte.ts` holds the global `$state` store (current view, settings, instances, accounts, progress, logs, toast) and the actions that call the API.
 - Views in `ui/src/views/`, shared pieces in `ui/src/components/`. The whole app sits inside `<m3e-theme>` (seed color and scheme from settings, expressive motion). `@m3e/web` components are imported individually in `main.ts`, so add an import there before using a new `m3e-*` element. Icons are Material Symbols Rounded.
 - `Instance.icon` is a string: `null` (loader badge), `symbol:<shape>:<#rrggbb>:<symbol>`, or `image:<file>` (a PNG in the instance folder). See `ui/src/lib/icons.ts`.
+- `src-tauri/capabilities/default.json`: `opener:allow-open-path` is scoped to `$DATA/Perfect Launcher/**` (the data dir); opening a path outside it from JS fails with "not allowed by ACL".
 - The CSP in `src-tauri/tauri.conf.json` allows images from any `https:` origin but no remote `connect-src`; all network access goes through Rust commands.
 
 ## Conventions

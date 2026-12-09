@@ -6,7 +6,7 @@
 
 **A Minecraft: Java Edition launcher that just works.**
 
-Modrinth *and* CurseForge · Fabric, Quilt, Forge, NeoForge · Material 3 Expressive · macOS first, Windows next
+Modrinth *and* CurseForge · Fabric, Quilt, Forge, NeoForge · Material 3 Expressive · macOS and Windows
 
 [Download](https://github.com/LazerThings/perfect-launcher/releases/latest)
 
@@ -30,13 +30,16 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 
 ## Install
 
-Download the latest `.dmg` from [Releases](https://github.com/LazerThings/perfect-launcher/releases/latest) and drag Perfect Launcher to Applications.
+Download the latest build from [Releases](https://github.com/LazerThings/perfect-launcher/releases/latest):
+
+- **macOS 11+:** the `.dmg`. Drag Perfect Launcher to Applications.
+- **Windows 10 and 11 (64-bit):** the `-setup.exe`. It installs for your user only, no admin prompt. If SmartScreen warns about an unknown publisher, choose **More info → Run anyway**.
 
 > **First launch on macOS:** until releases are notarized by Apple, macOS asks you to confirm once. Open the app, then go to **System Settings → Privacy & Security** and click **Open Anyway**. You never need Terminal or `xattr`.
 
 ## Status
 
-Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Azure registration, which has been submitted; every new launcher goes through this. Windows builds are planned.
+Perfect Launcher is new. Installing and launching vanilla and modded Minecraft works. Microsoft sign-in is built and waiting on Mojang's approval of the app's Azure registration, which has been submitted; every new launcher goes through this.
 
 ## Build it yourself
 
@@ -47,7 +50,8 @@ pnpm install && pnpm --dir ui install
 pnpm tauri dev                    # run in development
 pnpm tauri build --bundles app    # build the .app
 
-# Releases: push a tag like v0.1.0 and GitHub Actions builds and publishes the .dmg.
+# Releases: push a tag like v0.2.0, or run the Release workflow by hand with a version.
+# GitHub Actions builds the macOS .dmg and the Windows installer and publishes one Release.
 ```
 
 Perfect Launcher ships with its own Azure client ID. Forks should register their own and set `PERFECT_LAUNCHER_CLIENT_ID` at build time. A CurseForge API key goes in **Settings → Advanced**.
@@ -64,7 +68,7 @@ Perfect Launcher ships with its own Azure client ID. Forks should register their
 
 ## Privacy
 
-Your Microsoft tokens are stored in the macOS Keychain. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth and CurseForge. No analytics.
+Your Microsoft tokens are stored in the macOS Keychain or Windows Credential Manager. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth and CurseForge. No analytics.
 
 ## License
 

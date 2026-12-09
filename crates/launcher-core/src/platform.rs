@@ -1,5 +1,9 @@
 //! What computer are we on, in Mojang's vocabulary.
 
+/// `CreateProcess` flag that keeps a child (Java, installers) from opening a console window.
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os { MacOs, Windows, Linux }
 

@@ -42,7 +42,10 @@ pub async fn install(http: &Http, paths: &Paths, java: &std::path::Path, flavor:
     let profiles = paths.root.join("launcher_profiles.json");
     if !profiles.exists() { std::fs::write(&profiles, br#"{"profiles":{}}"#).at(&profiles)?; }
 
-    let out = tokio::process::Command::new(java)
+    let mut cmd = tokio::process::Command::new(java);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::platform::CREATE_NO_WINDOW);
+    let out = cmd
         .arg("-Djava.awt.headless=true")
         .arg("-jar").arg(&jar)
         .arg("--installClient").arg(&paths.root)

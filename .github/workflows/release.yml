@@ -1,19 +1,82 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the macOS app and publish a GitHub Release.
+# Two ways to publish a GitHub Release with the macOS .dmg and the Windows installer:
+# - push a tag like v0.2.0 (a tag with a "-", like v0.2.0-beta.1, becomes a pre-release), or
+# - run this workflow by hand (Actions → Release → Run workflow) with a version: it creates the tag for you.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.2.0 or 0.2.0-beta.1 (the tag gets a leading v)"
+        required: true
+      prerelease:
+        description: "Mark as a pre-release (versions with a '-' always are)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  macos:
-    runs-on: macos-latest
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+      - id: tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="v${INPUT_VERSION#v}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # When run by hand, tag this commit (a tag pushed with GITHUB_TOKEN doesn't re-trigger
+      # this workflow). The release starts as a draft and is published once both builds uploaded.
+      - id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          [ "$PRERELEASE" = "true" ] && flags="--prerelease"
+          printf '%s\n\n%s\n' \
+            '**macOS:** download the `.dmg` and drag Perfect Launcher into Applications. First launch: open it, then System Settings → Privacy & Security → Open Anyway.' \
+            '**Windows 10 and 11 (64-bit):** download the `-setup.exe` and run it. If SmartScreen warns, choose More info → Run anyway.' > notes.md
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag $flags --title "Perfect Launcher $TAG" --notes-file notes.md
+          fi
+          echo "id=$(gh release view "$TAG" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          - os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -26,13 +89,14 @@ jobs:
             ui/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile
       # Optional: set these secrets to sign with a Developer ID and notarize.
       # Without them the app is ad-hoc signed (macOS asks once: System Settings → Open Anyway).
       # Only secrets that are set are passed on: an empty APPLE_CERTIFICATE makes the bundler fail.
       - name: Apple signing secrets (optional)
+        if: runner.os == 'macOS'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -53,11 +117,14 @@ jobs:
           # Azure app client ID approved for Minecraft (a repository variable, not a secret).
           PERFECT_LAUNCHER_CLIENT_ID: ${{ vars.PERFECT_LAUNCHER_CLIENT_ID }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: Perfect Launcher ${{ github.ref_name }}
-          releaseBody: |
-            Download the `.dmg` below and drag Perfect Launcher into Applications.
-            First launch: open it, then System Settings → Privacy & Security → Open Anyway.
-          releaseDraft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          args: --target universal-apple-darwin
+          releaseId: ${{ needs.release.outputs.id }}
+          args: ${{ matrix.args }}
+
+  publish:
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

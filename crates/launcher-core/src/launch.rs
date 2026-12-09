@@ -173,6 +173,8 @@ pub fn spawn(program: &Path, args: &[String], game_dir: &Path, rosetta: bool) ->
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(false);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::platform::CREATE_NO_WINDOW);
     cmd.spawn()
 }
 

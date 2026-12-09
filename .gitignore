@@ -6,3 +6,4 @@ smoke-data/
 *.part
 .incoming/
 src-tauri/gen/schemas/*-schema.json
+.claude/worktrees/
