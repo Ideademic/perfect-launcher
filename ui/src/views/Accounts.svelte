@@ -13,7 +13,9 @@
       const dc = await api.beginSignIn();
       code = dc;
       await navigator.clipboard.writeText(dc.user_code).then(() => (copied = true)).catch(() => {});
-      await openUrl(`${dc.verification_uri}?otc=${encodeURIComponent(dc.user_code)}`);
+      // Open the plain page, not ?otc=CODE: Microsoft refuses the prefilled
+      // link with a "first party application" consent error.
+      await openUrl(dc.verification_uri);
       app.accounts = await api.finishSignIn(dc);
       toast("Signed in");
     } catch (e) {
@@ -34,10 +36,10 @@
       <div class="signin">
         <m3e-loading-indicator variant="contained"></m3e-loading-indicator>
         <h3>Finish signing in in your browser</h3>
-        <p>We opened microsoft.com/link. If it asks for a code, enter:</p>
+        <p>We opened microsoft.com/link. Paste this code there:</p>
         <button class="code" onclick={() => { navigator.clipboard.writeText(code!.user_code); copied = true; }}>{code.user_code}</button>
         <p class="muted">{copied ? "Copied to your clipboard." : "Click the code to copy it."} This window updates by itself when you're done.</p>
-        <m3e-button variant="text" onclick={() => openUrl(`${code!.verification_uri}?otc=${code!.user_code}`)}>Open the page again</m3e-button>
+        <m3e-button variant="text" onclick={() => openUrl(code!.verification_uri)}>Open the page again</m3e-button>
       </div>
     {/if}
 
