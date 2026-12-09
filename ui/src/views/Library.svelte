@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, launch, timeAgo, stageLabel } from "../lib/state.svelte";
   import { api, loaderLabel, type Instance } from "../lib/api";
-  import LoaderBadge from "../components/LoaderBadge.svelte";
+  import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
   import InstanceDetail from "./InstanceDetail.svelte";
 
@@ -47,7 +47,7 @@
           {@const running = app.running.includes(inst.id)}
           <div class="row" class:active={app.selected === inst.id}>
             <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={`Open ${inst.name}`}></button>
-            <LoaderBadge instance={inst} />
+            <InstanceIcon instance={inst} />
             <div class="text">
               <div class="name">{inst.name}</div>
               <div class="sub">

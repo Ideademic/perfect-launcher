@@ -10,7 +10,7 @@ let settings = {
 const now = Date.now();
 let instances: any[] = [
   { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: new Date(now - 3600e3).toISOString(), source: null },
-  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: null, created: null, last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763" },
+  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: null, last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763" },
   { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: null },
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
 ];
@@ -33,6 +33,7 @@ const fakeHits = [
 ];
 
 let javaInstalled = false;
+const images: Record<string, string> = {};
 const handlers: Record<string, (a: any) => unknown> = {
   get_settings: () => structuredClone(settings),
   list_system_javas: () => [
@@ -53,6 +54,11 @@ const handlers: Record<string, (a: any) => unknown> = {
   update_instance: ({ instance }) => { instances = instances.map((i) => (i.id === instance.id ? instance : i)); },
   delete_instance: ({ id }) => { instances = instances.filter((i) => i.id !== id); },
   instance_folder: ({ id }) => `/instances/${id}/minecraft`,
+  set_instance_image: ({ id, pngBase64 }) => {
+    const inst = instances.find((i) => i.id === id); images[id] = `data:image/png;base64,${pngBase64}`;
+    inst.icon = `image:icon-${Date.now()}.png`; return structuredClone(inst);
+  },
+  instance_image: ({ id }) => images[id] ?? null,
   list_accounts: () => structuredClone(accounts),
   begin_sign_in: () => ({ device_code: "x", user_code: "F7QK-2MZP", verification_uri: "https://www.microsoft.com/link", expires_in: 900, interval: 5, message: null }),
   finish_sign_in: async () => { await new Promise((r) => setTimeout(r, 4000)); accounts.accounts.push({ uuid: "a2", name: "Alex", skin_url: null }); accounts.active = "a2"; return structuredClone(accounts); },

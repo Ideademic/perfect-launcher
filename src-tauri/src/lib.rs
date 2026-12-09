@@ -74,7 +74,59 @@ fn create_instance(s: State<'_, Arc<AppState>>, name: String, minecraft: String,
 }
 
 #[tauri::command]
-fn update_instance(s: State<'_, Arc<AppState>>, instance: Instance) -> Res<()> { instance.save(&s.paths).map_err(e) }
+fn update_instance(s: State<'_, Arc<AppState>>, instance: Instance) -> Res<()> {
+    instance.save(&s.paths).map_err(e)?;
+    clean_icon_images(&s.paths, &instance);
+    Ok(())
+}
+
+// ---------- instance icons ----------
+// `Instance::icon` is None (loader badge), "symbol:<shape>:<#rrggbb>:<name>"
+// (drawn by the UI), or "image:<file>" for a picture stored in the instance folder.
+
+use base64::Engine as _;
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+fn icon_file(inst: &Instance) -> Option<&str> {
+    inst.icon.as_deref()?.strip_prefix("image:")
+        .filter(|f| f.starts_with("icon-") && f.ends_with(".png") && !f.contains(['/', '\\']) && !f.contains(".."))
+}
+
+/// Delete stored icon pictures the instance no longer uses.
+fn clean_icon_images(paths: &Paths, inst: &Instance) {
+    let keep = icon_file(inst);
+    let Ok(rd) = std::fs::read_dir(paths.instance_dir(&inst.id)) else { return };
+    for f in rd.flatten() {
+        let name = f.file_name().to_string_lossy().to_string();
+        if name.starts_with("icon-") && name.ends_with(".png") && Some(name.as_str()) != keep {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+/// Store a PNG (already cropped to a square by the UI) as the instance's icon.
+#[tauri::command]
+fn set_instance_image(s: State<'_, Arc<AppState>>, id: String, png_base64: String) -> Res<Instance> {
+    let mut inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let bytes = B64.decode(png_base64.trim()).map_err(|_| "That picture couldn't be read.")?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("That picture couldn't be read.".into()); }
+    if bytes.len() > 4 << 20 { return Err("That picture is too large.".into()); }
+    let name = format!("icon-{}.png", chrono::Utc::now().timestamp_millis());
+    std::fs::write(s.paths.instance_dir(&inst.id).join(&name), bytes).map_err(e)?;
+    inst.icon = Some(format!("image:{name}"));
+    inst.save(&s.paths).map_err(e)?;
+    clean_icon_images(&s.paths, &inst);
+    Ok(inst)
+}
+
+/// The instance's icon picture as a data URL, if it uses one.
+#[tauri::command]
+fn instance_image(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let Some(file) = icon_file(&inst) else { return Ok(None) };
+    let bytes = std::fs::read(s.paths.instance_dir(&inst.id).join(file)).map_err(e)?;
+    Ok(Some(format!("data:image/png;base64,{}", B64.encode(bytes))))
+}
 
 #[tauri::command]
 fn delete_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
@@ -355,7 +407,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, data_dir,
             list_versions, loader_versions,
-            list_instances, create_instance, update_instance, delete_instance, instance_folder,
+            list_instances, create_instance, update_instance, delete_instance, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, install_content, remove_content, install_modpack, import_modpack_file,

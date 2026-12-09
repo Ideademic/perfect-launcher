@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, loaderLabel, openPath, type Instance, type InstalledItem } from "../lib/api";
   import { app, refreshInstances, toast, launch } from "../lib/state.svelte";
-  import LoaderBadge from "../components/LoaderBadge.svelte";
+  import InstanceIcon from "../components/InstanceIcon.svelte";
+  import IconPicker from "../components/IconPicker.svelte";
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
 
@@ -18,6 +19,7 @@
   let logs = $derived(app.logs[instance.id] ?? []);
   let running = $derived(app.running.includes(instance.id));
   let confirmDelete = $state(false);
+  let pickingIcon = $state(false);
 
   let name = $state(""), memory = $state(0), useDefaultMemory = $state(true), jvm = $state("");
   $effect(() => {
@@ -50,7 +52,10 @@
 
 <section class="detail">
   <header>
-    <LoaderBadge {instance} size={72} />
+    <button class="icon-btn" onclick={() => (pickingIcon = true)} aria-label="Change icon" title="Change icon">
+      <InstanceIcon {instance} size={72} />
+      <span class="edit"><m3e-icon variant="rounded" name="edit" filled></m3e-icon></span>
+    </button>
     <div class="title">
       <h2>{instance.name}</h2>
       <div class="chips">
@@ -101,6 +106,8 @@
   {:else}
     <div class="form">
       <Field label="Name"><input bind:value={name} /></Field>
+      <div class="row"><span>Icon</span>
+        <m3e-button variant="tonal" size="small" onclick={() => (pickingIcon = true)}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>Change icon</m3e-button></div>
       <label class="row"><span>Use default memory ({app.settings?.memory_mb} MB)</span>
         <input type="checkbox" class="switch" bind:checked={useDefaultMemory} /></label>
       {#if !useDefaultMemory}
@@ -124,6 +131,10 @@
   {/if}
 </section>
 
+{#if pickingIcon}
+  <IconPicker {instance} onclose={() => (pickingIcon = false)} />
+{/if}
+
 <style>
   .detail {
     margin: 12px; border-radius: 28px; padding: 24px; min-width: 0; overflow: hidden;
@@ -133,6 +144,14 @@
   @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
   header { display: flex; gap: 16px; align-items: center; }
   .title { flex: 1; min-width: 0; }
+  .icon-btn { position: relative; border: 0; padding: 0; background: none; cursor: pointer; border-radius: 24px; color: inherit; flex: none; }
+  .edit {
+    position: absolute; right: -4px; bottom: -4px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); --m3e-icon-size: 16px;
+    box-shadow: 0 0 0 3px var(--md-sys-color-surface-container-low);
+    opacity: 0; transform: scale(.6); transition: opacity 150ms, transform 350ms cubic-bezier(.2, 1.4, .4, 1);
+  }
+  .icon-btn:hover .edit, .icon-btn:focus-visible .edit { opacity: 1; transform: none; }
   h2 { margin: 0 0 6px; font-size: 26px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chips { display: flex; gap: 6px; }
   .chip { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
