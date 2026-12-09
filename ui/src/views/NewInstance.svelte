@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, loaderLabel, type LoaderKind, type VersionItem } from "../lib/api";
+  import { randomIcon } from "../lib/icons";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
@@ -43,7 +44,7 @@
   async function create() {
     busy = true;
     try {
-      const inst = await api.createInstance(name.trim() || `Minecraft ${minecraft}`, minecraft, { kind, version: kind === "vanilla" ? null : loaderVersion });
+      const inst = await api.createInstance(name.trim() || `Minecraft ${minecraft}`, minecraft, { kind, version: kind === "vanilla" ? null : loaderVersion }, randomIcon());
       await refreshInstances();
       app.selected = inst.id;
       onclose();

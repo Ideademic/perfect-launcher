@@ -67,8 +67,10 @@ async fn loader_versions(s: State<'_, Arc<AppState>>, kind: LoaderKind, minecraf
 fn list_instances(s: State<'_, Arc<AppState>>) -> Vec<Instance> { Instance::list(&s.paths) }
 
 #[tauri::command]
-fn create_instance(s: State<'_, Arc<AppState>>, name: String, minecraft: String, loader: Loader) -> Res<Instance> {
-    let inst = Instance::new(&s.paths, &name, &minecraft, loader);
+fn create_instance(s: State<'_, Arc<AppState>>, name: String, minecraft: String, loader: Loader, icon: Option<String>) -> Res<Instance> {
+    let mut inst = Instance::new(&s.paths, &name, &minecraft, loader);
+    // Only a symbol icon makes sense before the instance exists (pictures live in its folder).
+    inst.icon = icon.filter(|i| i.starts_with("symbol:"));
     inst.save(&s.paths).map_err(e)?;
     Ok(inst)
 }
@@ -196,10 +198,39 @@ async fn search_content(s: State<'_, Arc<AppState>>, query: SearchQuery) -> Res<
     Ok(content_api(&s).search(&query).await)
 }
 
+#[derive(Serialize)]
+struct ContentList { items: Vec<content::Installed>, local: Vec<content::LocalFile> }
+
 #[tauri::command]
-fn list_content(s: State<'_, Arc<AppState>>, id: String) -> Res<content::Manifest> {
+fn list_content(s: State<'_, Arc<AppState>>, id: String) -> Res<ContentList> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    Ok(content::Manifest::load(&s.paths, &inst))
+    let m = content::Manifest::load(&s.paths, &inst);
+    let local = m.local_files(&s.paths, &inst);
+    Ok(ContentList { items: m.items, local })
+}
+
+#[tauri::command]
+async fn check_updates(s: State<'_, Arc<AppState>>, id: String) -> Res<content::UpdateCheck> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    Ok(content_api(&s).check_updates(&s.paths, &inst).await)
+}
+
+#[derive(Serialize)]
+struct UpdateResult { updated: Vec<content::Update>, notices: Vec<String>, manual: Vec<ManualDownload> }
+
+/// Update one project (`source` and `project` given) or everything not locked.
+#[tauri::command]
+async fn update_content(s: State<'_, Arc<AppState>>, id: String, source: Option<Source>, project: Option<String>) -> Res<UpdateResult> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let only = source.zip(project.as_deref());
+    let (updated, notices, manual) = content_api(&s).update(&s.paths, &inst, only).await.map_err(e)?;
+    Ok(UpdateResult { updated, notices, manual: manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect() })
+}
+
+#[tauri::command]
+fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, locked: bool) -> Res<()> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content::Manifest::set_locked(&s.paths, &inst, source, &project, locked).map_err(e)
 }
 
 #[derive(Serialize)]
@@ -410,7 +441,7 @@ pub fn run() {
             list_instances, create_instance, update_instance, delete_instance, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
-            search_content, list_content, install_content, remove_content, install_modpack, import_modpack_file,
+            search_content, list_content, check_updates, update_content, set_content_locked, install_content, remove_content, install_modpack, import_modpack_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

@@ -42,6 +42,12 @@ export const SUGGESTED = [
   "rocket", "planet", "smart_toy", "token", "deployed_code", "extension", "palette", "music_note",
 ];
 
+const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
+/** A random symbol on a random shape and color, for new instances. */
+export function randomIcon(): string {
+  return symbolIcon(pick(Object.keys(SHAPES)), pick(SWATCHES), pick(SUGGESTED));
+}
+
 let names: Promise<string[]> | null = null;
 /** Every Material Symbol name, read from the font package's type list. */
 export function allSymbols(): Promise<string[]> {

@@ -15,11 +15,15 @@ let instances: any[] = [
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: null }] };
+const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }] };
+/** Mock: a newer version for anything whose version_id is still "v". */
+const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
+  .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
 const running = new Set<string>();
 const content: Record<string, any[]> = { survival: [
-  { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false },
-  { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false },
-  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false },
+  { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false, locked: false },
+  { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false, locked: true },
+  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false, locked: false },
 ] };
 const fakeHits = [
   ["modrinth", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6],
@@ -47,8 +51,8 @@ const handlers: Record<string, (a: any) => unknown> = {
     .map((id) => ({ id, kind: "release", release_time: "" })).concat([{ id: "25w02a", kind: "snapshot", release_time: "" }]),
   loader_versions: ({ kind }) => kind === "vanilla" ? [] : kind === "fabric" ? ["0.16.14", "0.16.10", "0.15.11"] : kind === "neoforge" ? ["21.1.77", "21.1.70"] : ["47.3.0", "47.2.0"],
   list_instances: () => structuredClone(instances),
-  create_instance: ({ name, minecraft, loader }) => {
-    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date().toISOString(), last_played: null, source: null };
+  create_instance: ({ name, minecraft, loader, icon }) => {
+    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: icon ?? null, created: new Date().toISOString(), last_played: null, source: null };
     instances.push(inst); return inst;
   },
   update_instance: ({ instance }) => { instances = instances.map((i) => (i.id === instance.id ? instance : i)); },
@@ -82,8 +86,16 @@ const handlers: Record<string, (a: any) => unknown> = {
       .map(([source, title, author, summary, downloads], i) => ({ source, id: String(i), slug: String(i), title, author, summary, downloads, icon: null, url: "#" })),
     total: 8, notices: [],
   }),
-  list_content: ({ id }) => ({ items: content[id] ?? [] }),
-  install_content: async ({ id, source, project, title, kind }) => { await new Promise((r) => setTimeout(r, 1200)); (content[id] ??= []).push({ source, project_id: project, version_id: "v", version_name: "latest", title, kind, path: "mods/x.jar", dependency: false }); return []; },
+  list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: localFiles[id] ?? [] }),
+  check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
+  update_content: async ({ id, source, project }) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    const updated = pendingUpdates(id).filter((u) => !project || (u.source === source && u.project_id === project));
+    for (const u of updated) { const c = content[id].find((c) => c.source === u.source && c.project_id === u.project_id); c.version_id = "v2"; c.version_name = u.latest; }
+    return { updated, notices: [], manual: [] };
+  },
+  set_content_locked: ({ id, source, project, locked }) => { const c = (content[id] ?? []).find((c) => c.source === source && c.project_id === project); if (c) c.locked = locked; },
+  install_content: async ({ id, source, project, title, kind }) => { await new Promise((r) => setTimeout(r, 1200)); (content[id] ??= []).push({ source, project_id: project, version_id: "v", version_name: "latest", title, kind, path: "mods/x.jar", dependency: false, locked: false }); return []; },
   remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
   import_modpack_file: async () => ({ instance: instances[0], manual: [] }),

@@ -32,8 +32,13 @@ export type Kind = "mod" | "modpack" | "resourcepack" | "shader";
 export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
 export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string }
 export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
-export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean }
+export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean }
+export interface LocalFile { name: string; kind: Kind; path: string }
+export interface ContentList { items: InstalledItem[]; local: LocalFile[] }
+export interface Update { source: Source; project_id: string; title: string; current: string; latest: string }
+export interface UpdateCheck { updates: Update[]; notices: string[] }
 export interface ManualDownload { name: string; url: string }
+export interface UpdateResult { updated: Update[]; notices: string[]; manual: ManualDownload[] }
 export interface ImportResult { instance: Instance; manual: ManualDownload[] }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -61,7 +66,7 @@ export const api = {
   listVersions: () => invoke<VersionItem[]>("list_versions"),
   loaderVersions: (kind: LoaderKind, minecraft: string) => invoke<string[]>("loader_versions", { kind, minecraft }),
   listInstances: () => invoke<Instance[]>("list_instances"),
-  createInstance: (name: string, minecraft: string, loader: Loader) => invoke<Instance>("create_instance", { name, minecraft, loader }),
+  createInstance: (name: string, minecraft: string, loader: Loader, icon: string | null = null) => invoke<Instance>("create_instance", { name, minecraft, loader, icon }),
   updateInstance: (instance: Instance) => invoke<void>("update_instance", { instance }),
   deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
   instanceFolder: (id: string) => invoke<string>("instance_folder", { id }),
@@ -78,7 +83,11 @@ export const api = {
   listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
   installJava: (instance: string, component: string, intel: boolean) => invoke<void>("install_java", { instance, component, intel }),
   search: (query: SearchQuery) => invoke<SearchResults>("search_content", { query }),
-  listContent: (id: string) => invoke<{ items: InstalledItem[] }>("list_content", { id }),
+  listContent: (id: string) => invoke<ContentList>("list_content", { id }),
+  checkUpdates: (id: string) => invoke<UpdateCheck>("check_updates", { id }),
+  /** Update one project, or everything not locked when `source`/`project` are left out. */
+  updateContent: (id: string, source: Source | null = null, project: string | null = null) => invoke<UpdateResult>("update_content", { id, source, project }),
+  setContentLocked: (id: string, source: Source, project: string, locked: boolean) => invoke<void>("set_content_locked", { id, source, project, locked }),
   installContent: (id: string, source: Source, project: string, title: string, kind: Kind) =>
     invoke<ManualDownload[]>("install_content", { id, source, project, title, kind }),
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),

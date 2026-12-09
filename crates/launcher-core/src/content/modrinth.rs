@@ -78,3 +78,35 @@ pub async fn title(http: &Http, project: &str) -> Result<String> {
     let p: P = http.get_json(&format!("{API}/project/{}", enc(project))).await?;
     Ok(p.title)
 }
+
+/// A file Modrinth recognises by its hash.
+pub struct Known { pub project_id: String, pub version_id: String, pub version_name: String, pub title: String }
+
+/// Look up files by SHA-1, so pack files can be tied back to their projects.
+/// Returns hash → what it is; unknown hashes are left out.
+pub async fn identify(http: &Http, sha1s: &[String]) -> Result<std::collections::HashMap<String, Known>> {
+    use std::collections::HashMap;
+    let mut out = HashMap::new();
+    if sha1s.is_empty() { return Ok(out); }
+    let url = format!("{API}/version_files");
+    let mut versions: HashMap<String, Version> = HashMap::new();
+    for chunk in sha1s.chunks(500) {
+        let resp = http.client.post(&url).json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
+            .send().await.map_err(|e| crate::http::net_err(&url, e))?;
+        let r: HashMap<String, Version> = Http::check(&url, resp).await?.json().await.map_err(|e| crate::http::net_err(&url, e))?;
+        versions.extend(r);
+    }
+    #[derive(Deserialize)] struct P { id: String, title: String }
+    let mut ids: Vec<&str> = versions.values().map(|v| v.project_id.as_str()).collect();
+    ids.sort(); ids.dedup();
+    let mut titles = HashMap::new();
+    for chunk in ids.chunks(200) {
+        let ps: Vec<P> = http.get_json(&format!("{API}/projects?ids={}", enc(&serde_json::to_string(chunk).unwrap()))).await?;
+        titles.extend(ps.into_iter().map(|p| (p.id, p.title)));
+    }
+    for (hash, v) in versions {
+        let title = titles.get(&v.project_id).cloned().unwrap_or_default();
+        out.insert(hash.to_lowercase(), Known { project_id: v.project_id, version_id: v.id, version_name: v.version_number, title });
+    }
+    Ok(out)
+}
