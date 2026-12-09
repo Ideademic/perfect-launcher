@@ -2,6 +2,7 @@
 //! behind one set of types so the UI shows a single combined list.
 
 pub mod curseforge;
+pub mod export;
 pub mod modpack;
 pub mod modrinth;
 

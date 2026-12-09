@@ -1,6 +1,6 @@
 // Thin typed wrapper around Tauri commands. In a plain browser (vite dev
 // without Tauri) a mock backend is used so the UI can be developed alone.
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import { mock } from "./mock";
 
@@ -40,10 +40,19 @@ export interface UpdateCheck { updates: Update[]; notices: string[] }
 export interface ManualDownload { name: string; url: string }
 export interface UpdateResult { updated: Update[]; notices: string[]; manual: ManualDownload[] }
 export interface ImportResult { instance: Instance; manual: ManualDownload[] }
+/** A config or other file in the game folder that can go into an exported pack. */
+export interface ExportFile { path: string; size: number; selected: boolean }
+/** A file the launcher didn't install; exported in overrides unless turned off. */
+export interface ExportLocal { name: string; kind: Kind; path: string; selected: boolean }
+export interface ExportOptions { name: string; version: string; files: ExportFile[]; local: ExportLocal[] }
+export interface ExportSelection { name: string; version: string; files: string[]; local: string[] }
+/** Left out of an exported pack (e.g. the CurseForge author blocks other apps). */
+export interface Skipped { title: string; reason: string; url: string | null }
+export interface Exported { path: string; size: number; skipped: Skipped[] }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
   return inTauri ? tauriInvoke<T>(cmd, args) : mock.invoke<T>(cmd, args);
 }
 
@@ -57,6 +66,20 @@ export async function openUrl(url: string) {
 }
 export async function openPath(path: string) {
   if (inTauri) { const { openPath } = await import("@tauri-apps/plugin-opener"); await openPath(path); }
+}
+
+/** Ask where to save a pack. Null if cancelled. */
+export async function pickSavePath(defaultName: string): Promise<string | null> {
+  if (!inTauri) return `~/Downloads/${defaultName}`;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ defaultPath: defaultName, filters: [{ name: "Modrinth modpack", extensions: ["mrpack"] }] });
+}
+/** Ask for a modpack file to import. Null if cancelled. */
+export async function pickPackFile(): Promise<string | null> {
+  if (!inTauri) return "~/Downloads/Some Pack.mrpack";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, directory: false, filters: [{ name: "Modpack", extensions: ["mrpack", "zip"] }] });
+  return typeof r === "string" ? r : null;
 }
 
 export const api = {
@@ -93,6 +116,13 @@ export const api = {
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
   installModpack: (source: Source, project: string) => invoke<ImportResult>("install_modpack", { source, project }),
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
+  exportOptions: (id: string) => invoke<ExportOptions>("export_options", { id }),
+  /** Build a .mrpack at `path`; with no path it's kept for `exportBytes` (P2P). */
+  exportMrpack: (id: string, selection: ExportSelection, path: string | null = null) => invoke<Exported>("export_mrpack", { id, selection, path }),
+  /** The pack built by `exportMrpack(id, selection, null)`, as raw bytes. */
+  exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
+  /** Import a pack from its bytes (received over P2P). */
+  importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */

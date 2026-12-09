@@ -21,7 +21,9 @@
   "dependencies": {
     "@m3e/web": "~2.13.9",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "material-symbols": "^0.50.0"
+    "material-symbols": "^0.50.0",
+    "trystero": "^0.27.0"
   }
 }

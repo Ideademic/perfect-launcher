@@ -1,11 +1,29 @@
 <script lang="ts">
   import { app, launch, timeAgo, stageLabel } from "../lib/state.svelte";
-  import { api, loaderLabel, type Instance } from "../lib/api";
+  import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
+  import { refreshInstances, toast } from "../lib/state.svelte";
+  import ReceiveDialog from "../components/ReceiveDialog.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
   import InstanceDetail from "./InstanceDetail.svelte";
 
   let creating = $state(false);
+  let receiving = $state(false);
+  let importing = $state(false);
+
+  async function importFile() {
+    const path = await pickPackFile();
+    if (!path) return;
+    importing = true;
+    toast("Importing modpack…");
+    try {
+      const r = await api.importModpackFile(path);
+      await refreshInstances();
+      app.selected = r.instance.id;
+      toast(r.manual.length ? `${r.instance.name} imported. ${r.manual.length} file(s) must be downloaded from CurseForge's site.` : `${r.instance.name} imported`);
+    } catch (e) { toast(String(e), true); }
+    finally { importing = false; }
+  }
   let query = $state("");
   let filtered = $derived(app.instances.filter((i) => i.name.toLowerCase().includes(query.toLowerCase())));
   let selected = $derived(app.instances.find((i) => i.id === app.selected) ?? null);
@@ -28,6 +46,13 @@
         <m3e-icon variant="rounded" name="search"></m3e-icon>
         <input placeholder="Search instances" bind:value={query} />
       </div>
+      <m3e-button variant="tonal" size="medium" disabled={importing}>
+        <m3e-menu-trigger for="import-menu"><m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>Import</m3e-menu-trigger>
+      </m3e-button>
+      <m3e-menu id="import-menu">
+        <m3e-menu-item onclick={importFile}><m3e-icon variant="rounded" slot="icon" name="folder_zip"></m3e-icon>Import from .mrpack</m3e-menu-item>
+        <m3e-menu-item onclick={() => (receiving = true)}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Import from P2P</m3e-menu-item>
+      </m3e-menu>
       <m3e-button variant="filled" size="medium" onclick={() => (creating = true)}>
         <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>New instance
       </m3e-button>
@@ -85,6 +110,9 @@
 
 {#if creating}
   <NewInstance onclose={() => (creating = false)} />
+{/if}
+{#if receiving}
+  <ReceiveDialog onclose={() => (receiving = false)} />
 {/if}
 
 <style>

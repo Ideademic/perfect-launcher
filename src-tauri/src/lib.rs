@@ -266,6 +266,54 @@ async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<I
     content::modpack::import_file(&content_api(&s), &s.paths, std::path::Path::new(&path)).await.map(import_result).map_err(e)
 }
 
+// ---------- export ----------
+
+use content::export::{ExportOptions, ExportSelection, Exported};
+
+/// Where a pack built for sending over P2P waits until the UI reads it.
+fn p2p_export_file(paths: &Paths, id: &str) -> std::path::PathBuf { paths.cache().join("exports").join(format!("{id}.mrpack")) }
+
+#[tauri::command]
+fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    Ok(content::export::options(&s.paths, &inst))
+}
+
+/// Build a .mrpack at `path`, or (no path) in the cache for `export_bytes` to hand to the UI.
+#[tauri::command]
+async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: ExportSelection, path: Option<String>) -> Res<Exported> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let dest = match path {
+        Some(p) if p.to_lowercase().ends_with(".mrpack") => std::path::PathBuf::from(p),
+        Some(p) => std::path::PathBuf::from(format!("{p}.mrpack")),
+        None => p2p_export_file(&s.paths, &inst.id),
+    };
+    content::export::export_mrpack(&content_api(&s), &s.paths, &inst, &selection, &dest).await.map_err(e)
+}
+
+/// The pack `export_mrpack` built for P2P, as raw bytes (not a JSON array). The cached file is removed.
+#[tauri::command]
+fn export_bytes(s: State<'_, Arc<AppState>>, id: String) -> Res<tauri::ipc::Response> {
+    let f = p2p_export_file(&s.paths, &id);
+    let bytes = std::fs::read(&f).map_err(|_| "The exported pack is gone. Try exporting again.".to_string())?;
+    let _ = std::fs::remove_file(&f);
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Import a pack received over P2P. The request body is the raw pack bytes.
+#[tauri::command]
+async fn import_modpack_bytes(s: State<'_, Arc<AppState>>, request: tauri::ipc::Request<'_>) -> Res<ImportResult> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("The received pack couldn't be read.".into()) };
+    if bytes.is_empty() { return Err("The received pack is empty.".into()); }
+    let dir = s.paths.cache().join("imports");
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    let file = dir.join(format!("{}.mrpack", chrono::Utc::now().timestamp_millis()));
+    std::fs::write(&file, bytes).map_err(e)?;
+    let r = content::modpack::import_file(&content_api(&s), &s.paths, &file).await;
+    let _ = std::fs::remove_file(&file);
+    r.map(import_result).map_err(e)
+}
+
 // ---------- launch ----------
 
 #[derive(Clone, Serialize)]
@@ -434,6 +482,7 @@ pub fn run() {
     let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()) });
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, data_dir,
@@ -442,6 +491,7 @@ pub fn run() {
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, install_content, remove_content, install_modpack, import_modpack_file,
+            export_options, export_mrpack, export_bytes, import_modpack_bytes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

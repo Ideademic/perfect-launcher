@@ -66,7 +66,8 @@ Cargo workspace with two crates plus the UI:
 - `ui/src/lib/state.svelte.ts` holds the global `$state` store (current view, settings, instances, accounts, progress, logs, toast) and the actions that call the API.
 - Views in `ui/src/views/`, shared pieces in `ui/src/components/`. The whole app sits inside `<m3e-theme>` (seed color and scheme from settings, expressive motion). `@m3e/web` components are imported individually in `main.ts`, so add an import there before using a new `m3e-*` element. Icons are Material Symbols Rounded.
 - `Instance.icon` is a string: `null` (loader badge), `symbol:<shape>:<#rrggbb>:<symbol>`, or `image:<file>` (a PNG in the instance folder). See `ui/src/lib/icons.ts`.
-- The CSP in `src-tauri/tauri.conf.json` allows images from any `https:` origin but no remote `connect-src`; all network access goes through Rust commands.
+- The CSP in `src-tauri/tauri.conf.json` allows images from any `https:` origin. `connect-src` allows only IPC plus `wss:`, which Trystero (P2P instance sharing, `ui/src/lib/p2p.ts`) needs for its Nostr signaling relays; all other network access goes through Rust commands.
+- Instance export (`content/export.rs`) remembers selections in `instances/<id>/.perfectlauncher/export.json`, outside the game dir so it's never exported.
 
 ## Conventions
 
