@@ -1,4 +1,4 @@
-import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
+import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
   view: "library" as "library" | "browse" | "skins" | "accounts" | "settings",
@@ -11,6 +11,9 @@ export const app = $state({
   logs: {} as Record<string, string[]>,
   toast: null as { text: string; error?: boolean; action?: ToastAction } | null,
   needsJava: null as NeedsJava | null,
+  /** Last crash per instance, and whether its panel is showing. */
+  crashes: {} as Record<string, CrashInfo | undefined>,
+  crashOpen: {} as Record<string, boolean>,
 });
 
 /** A button on a toast, e.g. "Show" after creating a shortcut. */
@@ -18,7 +21,7 @@ export interface ToastAction { label: string; run: () => void }
 
 export function toast(text: string, error = false, action?: ToastAction) {
   app.toast = { text, error, action };
-  setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, error || action ? 8000 : 4000);
+  setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, action ? 15000 : error ? 8000 : 4000);
 }
 
 export async function refreshInstances() { app.instances = await api.listInstances(); }
@@ -81,11 +84,14 @@ export async function init() {
   // Shortcuts start (or reach) the app with `--launch <id>`; play it as if Play was clicked.
   listen("launch-request", () => handleLaunchRequests());
   handleLaunchRequests();
-  listen<{ instance: string; code: number | null; crashed: boolean }>("game-exit", ({ instance, crashed, code }) => {
+  listen<GameExit>("game-exit", ({ instance, crashed, code, crash }) => {
     app.running = app.running.filter((i) => i !== instance);
     if (crashed) {
       const name = app.instances.find((i) => i.id === instance)?.name ?? instance;
-      toast(`${name} crashed (exit code ${code}). Open it to see the log.`, true);
+      if (crash) { app.crashes[instance] = crash; app.crashOpen[instance] = true; }
+      const open = () => { app.view = "library"; app.selected = instance; if (crash) app.crashOpen[instance] = true; };
+      toast(crash?.suspects.length ? `${name} crashed. It looks like ${crash.suspects[0].title} caused it.`
+        : `${name} crashed${code !== null ? ` (exit code ${code})` : ""}.`, true, { label: "View", run: open });
     }
   });
 }
@@ -101,6 +107,16 @@ async function handleLaunchRequests() {
     else if (app.progress[id]) toast(`${inst.name} is already starting.`);
     else launch(id);
   }
+}
+
+/** Show the last crash of an instance: the one seen this run, or a fresh look at its crash files. */
+export async function showLastCrash(id: string) {
+  try {
+    const c = app.crashes[id] ?? (await api.lastCrash(id)) ?? (await api.analyzeLastCrash(id));
+    if (!c) { toast("No crash found for this instance."); return; }
+    app.crashes[id] = c;
+    app.crashOpen[id] = true;
+  } catch (e) { toast(String(e), true); }
 }
 
 export function timeAgo(iso: string | null): string {

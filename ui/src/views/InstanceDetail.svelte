@@ -12,6 +12,7 @@
   import WorldsTab from "./instance/WorldsTab.svelte";
   import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
   import { addShortcut, shortcutOptions } from "../lib/shortcuts";
+  import CrashPanel from "./instance/CrashPanel.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "worlds" | "screenshots" | "logs" | "settings">("content");
@@ -88,6 +89,10 @@
       {/each}
     </m3e-menu>
   </div>
+
+  {#if app.crashOpen[instance.id] && app.crashes[instance.id]}
+    <CrashPanel {instance} crash={app.crashes[instance.id]!} onchange={() => { if (tab === "content") reload++; }} />
+  {/if}
 
   <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "worlds", label: "Worlds" }, { value: "screenshots", label: "Screenshots" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 

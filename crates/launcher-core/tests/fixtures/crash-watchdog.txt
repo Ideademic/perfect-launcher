@@ -1,0 +1,104 @@
+---- Minecraft Crash Report ----
+// I bet Cylons wouldn't have this problem.
+
+Time: 2026-12-08 15:35:05
+Description: Client shutdown from post-main
+
+java.lang.Error: Watchdog (Client shutdown from post-main)
+	at knot//net.minecraft.server.dedicated.ServerWatchdog.createWatchdogCrashReport(ServerWatchdog.java:83)
+	at knot//com.mojang.blaze3d.platform.ClientShutdownWatchdog.lambda$startShutdownWatchdog$0(ClientShutdownWatchdog.java:44)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Client shutdown watchdog #1
+Stacktrace:
+	at knot//net.minecraft.server.dedicated.ServerWatchdog.createWatchdogCrashReport(ServerWatchdog.java:83)
+
+-- Thread trace dump (obtained on a best-effort basis) --
+Details:
+Stacktrace:
+	at knot//net.minecraft.server.dedicated.ServerWatchdog.createWatchdogCrashReport(ServerWatchdog.java:83)
+	at knot//com.mojang.blaze3d.platform.ClientShutdownWatchdog.lambda$startShutdownWatchdog$0(ClientShutdownWatchdog.java:44)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+-- Thread Dump --
+Details:
+	Threads: 
+"AWT-EventQueue-0" prio=6 Id=112 RUNNABLE (in native)
+	at knot//org.cef.CefApp.N_Shutdown(Native Method)
+	at knot//org.cef.CefApp.access$600(CefApp.java:25)
+	at knot//org.cef.CefApp$5.run(CefApp.java:479)
+	at java.desktop@25.0.5/java.awt.event.InvocationEvent.dispatch(InvocationEvent.java:323)
+	at java.desktop@25.0.5/java.awt.EventQueue.dispatchEventImpl(EventQueue.java:723)
+	at java.desktop@25.0.5/java.awt.EventQueue.dispatchEvent(EventQueue.java:702)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.pumpOneEventForFilters(EventDispatchThread.java:203)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.pumpEventsForFilter(EventDispatchThread.java:124)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.pumpEventsForHierarchy(EventDispatchThread.java:113)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.pumpEvents(EventDispatchThread.java:109)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.pumpEvents(EventDispatchThread.java:101)
+	at java.desktop@25.0.5/java.awt.EventDispatchThread.run(EventDispatchThread.java:90)
+
+
+"DestroyJavaVM" prio=5 Id=213 RUNNABLE
+
+
+"AWT-Shutdown" prio=5 Id=113 WAITING on java.lang.Object@52055099
+	at java.base@25.0.5/java.lang.Object.wait0(Native Method)
+	-  waiting on java.lang.Object@52055099
+	at java.base@25.0.5/java.lang.Object.wait(Object.java:389)
+	at java.base@25.0.5/java.lang.Object.wait(Object.java:351)
+	at java.desktop@25.0.5/sun.awt.AWTAutoShutdown.run(AWTAutoShutdown.java:289)
+	at java.base@25.0.5/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.5/java.lang.Thread.run(Thread.java:1474)
+
+
+"Client shutdown watchdog #1" daemon prio=10 Id=211 RUNNABLE
+	at java.management@25.0.5/sun.management.ThreadImpl.dumpThreads0(Native Method)
+	at java.management@25.0.5/sun.management.ThreadImpl.dumpAllThreads(ThreadImpl.java:505)
+	at java.management@25.0.5/sun.management.ThreadImpl.dumpAllThreads(ThreadImpl.java:493)
+	at knot//net.minecraft.util.Util.dumpThreadInfo(Util.java:500)
+	at knot//net.minecraft.server.dedicated.ServerWatchdog.createWatchdogCrashReport(ServerWatchdog.java:79)
+	at knot//com.mojang.blaze3d.platform.ClientShutdownWatchdog.lambda$startShutdownWatchdog$0(ClientShutdownWatchdog.java:44)
+	at knot//com.mojang.blaze3d.platform.ClientShutdownWatchdog$$Lambda/0x000001ff02ac59e8.run(Unknown Source)
+	at java.base@25.0.5/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.5/java.lang.Thread.run(Thread.java:1474)
+
+
+"HttpClient-1-SelectorManager" daemon prio=5 Id=78 RUNNABLE (in native)
+	at java.base@25.0.5/sun.nio.ch.KQueue.poll(Native Method)
+	at java.base@25.0.5/sun.nio.ch.KQueueSelectorImpl.doSelect(KQueueSelectorImpl.java:121)
+	at java.base@25.0.5/sun.nio.ch.SelectorImpl.lockAndDoSelect(SelectorImpl.java:130)
+	-  locked sun.nio.ch.Util$2@6f108e5b
+	-  locked sun.nio.ch.KQueueSelectorImpl@174f63eb
+	at java.base@25.0.5/sun.nio.ch.SelectorImpl.select(SelectorImpl.java:142)
+	at platform/java.net.http@25.0.5/jdk.internal.net.http.HttpClientImpl$SelectorManager.run(HttpClientImpl.java:1338)
+
+
+"Notification Thread" daemon prio=9 Id=23 RUNNABLE
+
+
+"Reference Handler" daemon prio=10 Id=14 RUNNABLE
+	at java.base@25.0.5/java.lang.ref.Reference.waitForReferencePendingList(Native Method)
+	at java.base@25.0.5/java.lang.ref.Reference.processPendingReferences(Reference.java:246)
+	at java.base@25.0.5/java.lang.ref.Reference$ReferenceHandler.run(Reference.java:208)
+
+
+"Signal Dispatcher" daemon prio=9 Id=16 RUNNABLE
+
+
+"VirtualThread-unblocker" daemon prio=5 Id=75 RUNNABLE
+	at java.base@25.0.5/java.lang.VirtualThread.takeVirtualThreadListToUnblock(Native Method)
+	at java.base@25.0.5/java.lang.VirtualThread.unblockVirtualThreads(VirtualThread.java:1519)
+	at java.base@25.0.5/java.lang.VirtualThread$$Lambda/0x000001ff02179398.run(Unknown Source)
+	at java.base@25.0.5/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.5/java.lang.Thread.run(Thread.java:1474)
+	at java.base@25.0.5/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)
+
+
+-- System Details --
+Details:
+	Minecraft Version: 26.3

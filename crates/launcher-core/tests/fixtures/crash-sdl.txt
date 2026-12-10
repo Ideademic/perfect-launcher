@@ -1,0 +1,31 @@
+---- Minecraft Crash Report ----
+// I'm sorry, Dave.
+
+Time: 2026-12-06 17:05:45
+Description: Initializing game
+
+java.lang.IllegalStateException: Unable to initialize SDL: No available video device
+	at knot//com.mojang.blaze3d.systems.RenderSystem.initBackendSystem(RenderSystem.java:236)
+	at knot//net.minecraft.client.Minecraft.<init>(Minecraft.java:498)
+	at knot//net.minecraft.client.main.Main.main(Main.java:278)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at knot//com.mojang.blaze3d.systems.RenderSystem.initBackendSystem(RenderSystem.java:236)
+	at knot//net.minecraft.client.Minecraft.<init>(Minecraft.java:498)
+
+-- Initialization --
+Details:
+	Modules: 
+Stacktrace:
+	at knot//net.minecraft.client.main.Main.main(Main.java:278)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)

@@ -1,0 +1,35 @@
+---- Minecraft Crash Report ----
+// My bad.
+
+Time: 2026-12-08 16:43:21
+Description: Exception in server tick loop
+
+java.lang.IllegalArgumentException: 4.0 > -4.0
+	at java.base/java.lang.Math.clamp(Math.java:2280)
+	at knot//dev.cubism.cube.CubePlanetMath.roundedCubeSurfacePoint(CubePlanetMath.java:142)
+	at knot//dev.cubism.worldgen.CubeDensityFunctions$CubeSurfaceNoiseFunction$1.sampleValue(CubeDensityFunctions.java:315)
+	at knot//dev.cubism.worldgen.SeamDensity$Sampler.sampleValue(SeamDensity.java:209)
+	at knot//net.minecraft.world.level.levelgen.densityfunction.SamplerContext.sampleValueCached(SamplerContext.java:104)
+	at knot//net.minecraft.world.level.levelgen.densityfunction.CachingDensitySampler.sampleValue(CachingDensitySampler.java:14)
+	at knot//net.minecraft.world.level.levelgen.RandomState$2.sampleValue(RandomState.java:113)
+	at knot//net.minecraft.world.level.levelgen.SpawnTargetPoint.sampleFitness(SpawnTargetPoint.java:24)
+	at knot//net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator.wrapOperation$zma000$cubism$spawnOnTopFace(NoiseBasedChunkGenerator.java:953)
+	at knot//net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator.getOrigin(NoiseBasedChunkGenerator.java:131)
+	at knot//net.minecraft.world.level.chunk.ChunkGenerator.createState(ChunkGenerator.java:122)
+	at knot//dev.cubism.universe.CubeSystemGenerator.bind(CubeSystemGenerator.java:262)
+	at knot//net.minecraft.server.level.ChunkMap.handler$zgg000$cubism$bindSystem(ChunkMap.java:1410)
+	at knot//net.minecraft.server.level.ChunkMap.<init>(ChunkMap.java:203)
+	at knot//net.minecraft.server.level.ServerChunkCache.<init>(ServerChunkCache.java:99)
+	at knot//net.minecraft.server.level.ServerLevel.<init>(ServerLevel.java:264)
+	at knot//net.minecraft.server.MinecraftServer.createLevels(MinecraftServer.java:443)
+	at knot//net.minecraft.server.MinecraftServer.loadLevel(MinecraftServer.java:408)
+	at knot//net.minecraft.client.server.IntegratedServer.initServer(IntegratedServer.java:90)
+	at knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:720)
+	at knot//net.minecraft.server.MinecraftServer.lambda$spin$0(MinecraftServer.java:310)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- System Details --

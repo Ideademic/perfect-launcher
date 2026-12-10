@@ -1,0 +1,64 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x000000023e511904, pid=12345, tid=259
+#
+# JRE version: OpenJDK Runtime Environment Temurin-25.0.5+8 (25.0.5+8) (build 25.0.5+8-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (25.0.5+8-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
+# Problematic frame:
+# C  [libGLProgrammability.dylib+0x80904]  glpLLVMGetFunctionGlobalVariableUse+0x1f4
+#
+# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/adoptium/adoptium-support/issues
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x0000000102ddd960):  JavaThread "Render thread"        [_thread_in_native, id=259, stack(0x000000016ce34000,0x000000016d630000) (8176K)]
+
+Stack: [0x000000016ce34000,0x000000016d630000],  sp=0x000000016d6270d0,  free space=8140k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [libGLProgrammability.dylib+0x80904]  glpLLVMGetFunctionGlobalVariableUse+0x1f4
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x809a0]  glpLLVMGetFunctionGlobalVariableUse+0x290
+C  [libGLProgrammability.dylib+0x7f2a0]  glpLLVMCGFindSamplersAndBuffers+0x4a8
+C  [libGLProgrammability.dylib+0x7e1b4]  glpLLVMCGTopLevel+0xb24
+C  [libGLProgrammability.dylib+0xa6ce0]  glpLinkProgram+0x27fc
+C  [libGLProgrammability.dylib+0xbf9c8]  ShLink+0xd8
+C  [GLEngine+0xfb800]  gleLinkProgram+0x498
+C  [GLEngine+0x760e0]  glLinkProgramARB_Exec+0xb4
+J 16573  org.lwjgl.opengl.GL20C.glLinkProgram(I)V (0 bytes) @ 0x000000011a3b0160 [0x000000011a3b00c0+0x00000000000000a0]
+j  com.mojang.renderpearl.backend.opengl.GlStateManager.glLinkProgram(I)V+4
+j  net.irisshaders.iris.gl.shader.ProgramCreator.create(Ljava/lang/String;[Lnet/irisshaders/iris/gl/shader/GlShader;)I+111
+j  net.irisshaders.iris.gl.program.ProgramBuilder.begin(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcom/google/common/collect/ImmutableSet;)Lnet/irisshaders/iris/gl/program/ProgramBuilder;+106
+j  net.irisshaders.iris.pipeline.CompositeRenderer.createProgram(Lnet/irisshaders/iris/shaderpack/programs/ProgramSource;Lcom/google/common/collect/ImmutableSet;Lcom/google/common/collect/ImmutableSet;Ljava/util/function/Supplier;)Lnet/irisshaders/iris/gl/program/Program;+154
+j  net.irisshaders.iris.pipeline.CompositeRenderer.<init>(Lnet/irisshaders/iris/pipeline/WorldRenderingPipeline;Lnet/irisshaders/iris/pipeline/CompositePass;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;[Lnet/irisshaders/iris/shaderpack/programs/ProgramSource;[[Lnet/irisshaders/iris/shaderpack/programs/ComputeSource;Lnet/irisshaders/iris/targets/RenderTargets;Lnet/irisshaders/iris/gl/buffer/ShaderStorageBufferHolder;Lnet/irisshaders/iris/gl/texture/TextureAccess;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;Lnet/irisshaders/iris/pathways/CenterDepthSampler;Lnet/irisshaders/iris/targets/BufferFlipper;Ljava/util/function/Supplier;Lnet/irisshaders/iris/shaderpack/texture/TextureStage;Lit/unimi/dsi/fastutil/objects/Object2ObjectMap;Lit/unimi/dsi/fastutil/objects/Object2ObjectMap;Ljava/util/Set;Lcom/google/common/collect/ImmutableMap;Lnet/irisshaders/iris/uniforms/custom/CustomUniforms;)V+306
+j  net.irisshaders.iris.pipeline.IrisRenderingPipeline.<init>(Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;)V+1484
+j  net.irisshaders.iris.Iris.createPipeline(Lnet/irisshaders/iris/shaderpack/materialmap/NamespacedId;)Lnet/irisshaders/iris/pipeline/WorldRenderingPipeline;+33
+j  net.irisshaders.iris.Iris$$Lambda+0x00000ffc021b34c8.apply(Ljava/lang/Object;)Ljava/lang/Object;+4
+j  net.irisshaders.iris.pipeline.PipelineManager.preparePipeline(Lnet/irisshaders/iris/shaderpack/materialmap/NamespacedId;)Lnet/irisshaders/iris/pipeline/WorldRenderingPipeline;+47
+j  net.minecraft.client.renderer.LevelRenderer.handler$cbk000$iris$setupPipeline(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZLorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V+155
+j  net.minecraft.client.renderer.LevelRenderer.render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZ)V+61
+j  net.minecraft.client.renderer.GameRenderer.mixinextras$bridge$render$85([Ljava/lang/Object;)Ljava/lang/Void;+84
+j  net.minecraft.client.renderer.GameRenderer$$Lambda+0x00000ffc02c50c50.call([Ljava/lang/Object;)Ljava/lang/Object;+1
+j  net.minecraft.client.renderer.GameRenderer.wrapOperation$ccb000$iris$renderLevel(Lnet/minecraft/client/renderer/LevelRenderer;Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZLcom/llamalad7/mixinextras/injector/wrapoperation/Operation;)V+75
+j  net.minecraft.client.renderer.GameRenderer.renderLevel()V+542
+j  net.minecraft.client.renderer.GameRenderer.render()V+315
+J 39263 c1 net.minecraft.client.Minecraft.renderFrame(Z)V (932 bytes) @ 0x000000011361805c [0x0000000113615200+0x0000000000002e5c]
+j  net.minecraft.client.Minecraft.runTick(Z)V+457
+j  net.minecraft.client.Minecraft.run()V+105
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1636
+j  java.lang.invoke.LambdaForm$DMH+0x00000ffc01098400.invokeStaticInit(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@25.0.5
+j  java.lang.invoke.LambdaForm$MH+0x00000ffc01260800.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V+19 java.base@25.0.5
+j  net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(Ljava/lang/ClassLoader;)V+74
+j  net.fabricmc.loader.impl.launch.knot.Knot.launch([Ljava/lang/String;Lnet/fabricmc/api/EnvType;)V+40
+j  net.fabricmc.loader.impl.launch.knot.KnotClient.main([Ljava/lang/String;)V+4

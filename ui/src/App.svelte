@@ -99,8 +99,8 @@
     <div class="toast" class:error={app.toast.error} class:raised={bannerShown()} role="status">
       <span>{app.toast.text}</span>
       {#if app.toast.action}
-        {@const action = app.toast.action}
-        <button class="toast-action" onclick={() => { action.run(); app.toast = null; }}>{action.label}</button>
+        {@const a = app.toast.action}
+        <m3e-button variant="text" size="small" class="toast-action" onclick={() => { const run = a.run; app.toast = null; run(); }}>{a.label}</m3e-button>
       {/if}
       <m3e-icon-button onclick={() => (app.toast = null)} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
     </div>
@@ -142,12 +142,8 @@
     animation: pop 350ms cubic-bezier(.2,1.4,.4,1);
     --m3e-icon-button-icon-color: var(--md-sys-color-inverse-on-surface);
   }
-  .toast-action {
-    font: inherit; font-weight: 600; font-size: 14px; border: 0; background: none; cursor: pointer; white-space: nowrap;
-    color: var(--md-sys-color-inverse-primary); padding: 8px 10px; border-radius: 12px;
-  }
-  .toast-action:hover { background: color-mix(in srgb, var(--md-sys-color-inverse-primary) 12%, transparent); }
-  .toast.error .toast-action { color: inherit; }
+  .toast-action { --m3e-text-button-label-text-color: var(--md-sys-color-inverse-primary); --m3e-text-button-hover-label-text-color: var(--md-sys-color-inverse-primary); --m3e-text-button-focus-label-text-color: var(--md-sys-color-inverse-primary); flex: none; }
+  .toast.error .toast-action { --m3e-text-button-label-text-color: currentColor; --m3e-text-button-hover-label-text-color: currentColor; --m3e-text-button-focus-label-text-color: currentColor; }
   .toast.raised { bottom: 108px; }
   .toast.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
   .drop {

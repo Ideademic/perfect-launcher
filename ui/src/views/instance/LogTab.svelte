@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Instance } from "../../lib/api";
-  import { app, toast } from "../../lib/state.svelte";
+  import { app, toast, showLastCrash } from "../../lib/state.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let logEl = $state<HTMLElement>();
@@ -16,7 +16,12 @@
       {#each logs as line}<div class:err={line.includes("ERROR") || line.startsWith("[stderr]")} class:warn={line.includes("WARN")}>{line}</div>{/each}
     {/if}
   </div>
-  {#if logs.length}<div class="logbar"><m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button></div>{/if}
+<div class="logbar">
+  {#if !app.crashOpen[instance.id]}
+    <m3e-button variant="text" size="small" onclick={() => showLastCrash(instance.id)}><m3e-icon variant="rounded" slot="icon" name="bug_report"></m3e-icon>Last crash</m3e-button>
+  {/if}
+  {#if logs.length}<m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button>{/if}
+</div>
 
 <style>
   .log {

@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod content;
+pub mod crash;
 pub mod download;
 pub mod error;
 pub mod http;
