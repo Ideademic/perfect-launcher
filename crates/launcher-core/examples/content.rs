@@ -8,7 +8,7 @@ use launcher_core::*;
 #[tokio::main]
 async fn main() -> Result<()> {
     let paths = paths::Paths::new(std::env::current_dir().unwrap().join("smoke-data"));
-    let c = Content { http: http::Http::new(), curseforge_key: std::env::args().nth(1) };
+    let c = Content::new(http::Http::new(), std::env::args().nth(1));
 
     let q = SearchQuery { text: "sodium".into(), kind: Kind::Mod, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 5, sort: None };
     let r = c.search(&q).await;
@@ -28,20 +28,20 @@ async fn main() -> Result<()> {
     inst.save(&paths)?;
     // Versions from both sites when Sodium was found on both (needs a CurseForge key).
     if let Some(h) = r.hits.iter().find(|h| !h.others.is_empty()).or(r.hits.first()) {
-        let refs: Vec<ProjectRef> = std::iter::once(ProjectRef { source: h.source, id: h.id.clone() })
-            .chain(h.others.iter().map(|o| ProjectRef { source: o.source, id: o.id.clone() })).collect();
+        let refs: Vec<ProjectRef> = std::iter::once(ProjectRef { source: h.source.clone(), id: h.id.clone() })
+            .chain(h.others.iter().map(|o| ProjectRef { source: o.source.clone(), id: o.id.clone() })).collect();
         let v = c.project_versions(&refs, Some(&inst), Kind::Mod).await;
         println!("{} versions for 1.21.4 fabric: {} notices={:?}", h.title, v.versions.len(), v.notices);
         for f in v.versions.iter().take(6) { println!("  [{:?}] {} {} {:?} {:?}", f.source, f.published, f.version_name, f.game_versions, f.loaders); }
     }
     // Iris requires Sodium: exercises dependency resolution.
-    let manual = c.install(&paths, &inst, Source::Modrinth, "YL57xq9U", "Iris", Kind::Mod).await?;
+    let manual = c.install(&paths, &inst, &Source::Modrinth, "YL57xq9U", "Iris", Kind::Mod).await?;
     println!("installed Iris; manual={manual:?}");
     for i in Manifest::load(&paths, &inst).items { println!("  {} {} -> {} (dep={})", i.title, i.version_name, i.path, i.dependency); }
 
     let pack = c.search(&SearchQuery { text: "fabulously optimized".into(), kind: Kind::Modpack, minecraft: None, loader: None, offset: 0, limit: 1, sort: None }).await;
     if let Some(h) = pack.hits.iter().find(|h| h.source == Source::Modrinth) {
-        let imp = modpack::install_from(&c, &paths, Source::Modrinth, &h.id).await?;
+        let imp = modpack::install_from(&c, &paths, &Source::Modrinth, &h.id).await?;
         let mods = std::fs::read_dir(imp.instance.game_dir(&paths).join("mods")).map(|d| d.count()).unwrap_or(0);
         println!("imported {} -> MC {} {:?} {:?}, {mods} mods", imp.instance.name, imp.instance.minecraft, imp.instance.loader.kind, imp.instance.loader.version);
     }

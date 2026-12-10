@@ -20,18 +20,29 @@ impl Content {
     /// Project icons are remembered in the manifest after the first lookup.
     pub async fn icons(&self, paths: &Paths, inst: &Instance) -> HashMap<String, String> {
         let mut manifest = Manifest::load(paths, inst);
-        let missing = |src: Source, m: &Manifest| -> Vec<String> {
-            let mut ids: Vec<String> = m.items.iter().filter(|i| i.source == src && i.icon.is_none() && !i.project_id.is_empty())
+        let missing = |src: &Source, m: &Manifest| -> Vec<String> {
+            let mut ids: Vec<String> = m.items.iter().filter(|i| &i.source == src && i.icon.is_none() && !i.project_id.is_empty())
                 .map(|i| i.project_id.clone()).collect();
             ids.sort(); ids.dedup(); ids
         };
-        let mr_ids = missing(Source::Modrinth, &manifest);
-        let cf_ids = if self.cf().is_ok() { missing(Source::CurseForge, &manifest) } else { vec![] };
+        let mr_ids = missing(&Source::Modrinth, &manifest);
+        let cf_ids = if self.cf().is_ok() { missing(&Source::CurseForge, &manifest) } else { vec![] };
         let (mr, cf) = futures::join!(modrinth_icons(&self.http, &mr_ids), async {
             match self.cf() { Ok(c) if !cf_ids.is_empty() => curseforge_icons(&c, &cf_ids).await, _ => None }
         });
+        // Custom sources: from their cached files, not remembered in the manifest
+        // (a repository icon is inlined as a data: URL and could be large).
+        let mut custom_icons: HashMap<String, String> = HashMap::new();
+        let mut customs: Vec<Source> = manifest.items.iter().filter(|i| matches!(i.source, Source::Custom(_))).map(|i| i.source.clone()).collect();
+        customs.sort(); customs.dedup();
+        for src in customs {
+            let Ok(s) = self.snapshot(src.id()).await else { continue };
+            for i in manifest.items.iter().filter(|i| i.source == src && !i.project_id.is_empty()) {
+                if let Some(u) = s.icon_of(&i.project_id) { custom_icons.insert(i.path.clone(), u); }
+            }
+        }
         let mut changed = false;
-        for (src, ids, found) in [(Source::Modrinth, &mr_ids, mr), (Source::CurseForge, &cf_ids, cf)] {
+        for (src, ids, found) in [(Source::Modrinth, mr_ids, mr), (Source::CurseForge, cf_ids, cf)] {
             // A failed lookup stays unknown (tried again next time); a project without an icon becomes "".
             let Some(found) = found else { continue };
             for i in manifest.items.iter_mut().filter(|i| i.source == src && ids.contains(&i.project_id)) {
@@ -45,7 +56,7 @@ impl Content {
         let mut out = HashMap::new();
         let mut embedded = vec![];
         for i in &manifest.items {
-            match i.icon.as_deref() {
+            match i.icon.as_deref().or(custom_icons.get(&i.path).map(String::as_str)) {
                 Some(u) if !u.is_empty() => { out.insert(i.path.clone(), u.to_string()); }
                 _ => embedded.push((i.path.clone(), i.kind)),
             }
@@ -134,7 +145,7 @@ fn icon_field(v: &serde_json::Value) -> Vec<String> {
     }
 }
 
-fn data_url(name: &str, data: &[u8]) -> String {
+pub(crate) fn data_url(name: &str, data: &[u8]) -> String {
     let lower = name.to_lowercase();
     let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { "image/jpeg" }
         else if lower.ends_with(".gif") { "image/gif" } else if lower.ends_with(".webp") { "image/webp" } else { "image/png" };

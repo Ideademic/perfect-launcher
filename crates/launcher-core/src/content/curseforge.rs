@@ -180,6 +180,6 @@ fn file_ref(f: File, page: &str) -> FileRef {
         filename: f.file_name, url: f.download_url.filter(|u| !u.is_empty()),
         sha1: f.hashes.iter().find(|h| h.algo == 1).map(|h| h.value.clone()), size: Some(f.file_length),
         required_deps: f.dependencies.iter().filter(|d| d.relation_type == 3).map(|d| d.mod_id.to_string()).collect(),
-        page: page.to_string(),
+        page: page.to_string(), sha512: None, external_deps: vec![],
     }
 }

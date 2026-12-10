@@ -7,8 +7,9 @@
 //! SHA-1 as written. An update uses that to tell the pack's files from the
 //! person's own, and to see which config files they changed.
 
+use super::export::{PackMeta, PackSource, META_FILE};
 use super::{curseforge, is_disabled, modrinth, Content, FileRef, Installed, Kind, Manifest, Source};
-use crate::download::{download_all, Job};
+use crate::download::{download_all, download_each, Job};
 use crate::error::IoCtx;
 use crate::instance::{Instance, Loader, LoaderKind};
 use crate::paths::{ensure_parent, Paths};
@@ -23,6 +24,66 @@ pub struct Imported {
     pub instance: Instance,
     /// Files the pack needs that the author only allows from their site: (name, page).
     pub manual: Vec<(String, String)>,
+    /// Files that couldn't be downloaded (a private source without a key, a dead link).
+    /// The instance is made anyway; these wait in `.perfectlauncher/pending.json`.
+    pub pending: Vec<Pending>,
+    /// Custom sources the pack's files come from that aren't in Settings → Sources.
+    pub missing_sources: Vec<PackSource>,
+}
+
+/// A pack file that couldn't be downloaded during an import, kept so it can
+/// be tried again (after adding its source or an API key) or removed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Pending {
+    /// Game-dir relative.
+    pub path: String,
+    pub urls: Vec<String>,
+    #[serde(default)]
+    pub sha1: Option<String>,
+    #[serde(default)]
+    pub sha512: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    /// The custom source the pack says the file is from.
+    #[serde(default)]
+    pub source: Option<PackSource>,
+    /// Why the download failed, as a sentence.
+    pub error: String,
+}
+
+/// `instances/<id>/.perfectlauncher/pending.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PendingList { pub items: Vec<Pending> }
+
+impl PendingList {
+    fn file(paths: &Paths, inst: &Instance) -> PathBuf { paths.instance_dir(&inst.id).join(".perfectlauncher").join("pending.json") }
+    pub fn load(paths: &Paths, inst: &Instance) -> Self {
+        std::fs::read(Self::file(paths, inst)).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+    }
+    pub fn save(&self, paths: &Paths, inst: &Instance) -> Result<()> {
+        let f = Self::file(paths, inst);
+        if self.items.is_empty() { let _ = std::fs::remove_file(&f); return Ok(()); }
+        ensure_parent(&f).at(&f)?;
+        std::fs::write(&f, serde_json::to_vec_pretty(self).unwrap()).at(&f)
+    }
+    /// Forget a pending file (the person gave up on it).
+    pub fn remove(paths: &Paths, inst: &Instance, path: &str) -> Result<()> {
+        let mut l = Self::load(paths, inst);
+        l.items.retain(|p| p.path != path);
+        l.save(paths, inst)
+    }
+}
+
+/// Why a pack file didn't download, as a sentence.
+fn download_problem(e: &Error, from: Option<&PackSource>) -> String {
+    let src = from.map(|s| format!(" from {}", s.name)).unwrap_or_default();
+    match e {
+        Error::Status { status: 401 | 403, .. } => format!("The download{src} was refused. It may need an API key."),
+        Error::Status { status: 404, .. } if from.is_some() => format!("The file{src} wasn't found. If the source is private, it needs an API key."),
+        Error::Status { status: 404, .. } => "The file isn't at its download link any more.".into(),
+        Error::Checksum { .. } => "The downloaded file isn't the one the pack lists (its checksum differs).".into(),
+        e => format!("Couldn't download it{src}: {e}"),
+    }
 }
 
 type Zip = zip::ZipArchive<std::fs::File>;
@@ -73,6 +134,10 @@ pub struct PackEntry {
     /// The file's project on the pack's platform, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Where `project` is, when it isn't the record's `files_source`
+    /// (a custom source's file in a Modrinth pack).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
 /// `instances/<id>/.perfectlauncher/pack.json`.
@@ -112,16 +177,23 @@ impl PackRecord {
 pub struct Origin { pub source: Source, pub project: String, pub version_id: String, pub version_name: String }
 
 impl Origin {
-    /// `Instance::source`: "modrinth:<project>:<version>" or "curseforge:<project>:<file>".
-    fn tag(&self) -> String { format!("{}:{}:{}", site_slug(self.source), self.project, self.version_id) }
+    /// `Instance::source`: "modrinth:<project>:<version>", "curseforge:<project>:<file>"
+    /// or "custom:<source id>:<project>:<version>".
+    fn tag(&self) -> String { format!("{}:{}:{}", self.source.key(), self.project, self.version_id) }
 }
 
-fn site_slug(s: Source) -> &'static str { match s { Source::Modrinth => "modrinth", Source::CurseForge => "curseforge" } }
-
-/// Read `Instance::source`: (platform, project, version if recorded).
+/// Read `Instance::source`: (source, project, version if recorded).
 pub fn parse_source(s: &str) -> Option<(Source, String, Option<String>)> {
-    let mut it = s.splitn(3, ':');
-    let source = match it.next()? { "modrinth" => Source::Modrinth, "curseforge" => Source::CurseForge, _ => return None };
+    let (source, rest) = match s.split_once(':')? {
+        ("modrinth", rest) => (Source::Modrinth, rest),
+        ("curseforge", rest) => (Source::CurseForge, rest),
+        ("custom", rest) => {
+            let (id, rest) = rest.split_once(':')?;
+            (Source::parse(&format!("custom:{id}"))?, rest)
+        }
+        _ => return None,
+    };
+    let mut it = rest.splitn(2, ':');
     let project = it.next().filter(|p| !p.is_empty())?.to_string();
     let version = it.next().filter(|v| !v.is_empty()).map(String::from);
     Some((source, project, version))
@@ -129,7 +201,11 @@ pub fn parse_source(s: &str) -> Option<(Source, String, Option<String>)> {
 
 // ---------- reading a pack ----------
 
-struct PackFile { path: String, url: Option<String>, sha1: Option<String>, size: Option<u64>, page: String, item: Installed }
+struct PackFile {
+    path: String, url: Option<String>, urls: Vec<String>, sha1: Option<String>, sha512: Option<String>, size: Option<u64>, page: String, item: Installed,
+    /// The custom source the pack says it's from (perfectlauncher.json).
+    from: Option<PackSource>,
+}
 struct Override { path: String, index: usize, sha1: String }
 struct Parsed {
     name: String,
@@ -138,22 +214,25 @@ struct Parsed {
     files_source: Source,
     files: Vec<PackFile>,
     overrides: Vec<Override>,
+    /// Custom sources the pack names (perfectlauncher.json).
+    sources: Vec<PackSource>,
 }
 
 impl Parsed {
     fn entries(&self) -> Vec<PackEntry> {
         self.files.iter().map(|f| PackEntry {
             path: f.path.clone(), sha1: f.sha1.clone(), project: Some(f.item.project_id.clone()).filter(|p| !p.is_empty()),
+            source: Some(f.item.source.clone()).filter(|s| s != &self.files_source && !f.item.project_id.is_empty()),
         }).collect()
     }
     fn override_entries(&self) -> Vec<PackEntry> {
-        self.overrides.iter().map(|o| PackEntry { path: o.path.clone(), sha1: Some(o.sha1.clone()), project: None }).collect()
+        self.overrides.iter().map(|o| PackEntry { path: o.path.clone(), sha1: Some(o.sha1.clone()), project: None, source: None }).collect()
     }
     fn record(&self, origin: Option<&Origin>) -> PackRecord {
         PackRecord {
-            source: origin.map(|o| o.source), project: origin.map(|o| o.project.clone()),
+            source: origin.map(|o| o.source.clone()), project: origin.map(|o| o.project.clone()),
             version_id: origin.map(|o| o.version_id.clone()), version_name: origin.map(|o| o.version_name.clone()),
-            files_source: self.files_source, files: self.entries(), overrides: self.override_entries(),
+            files_source: self.files_source.clone(), files: self.entries(), overrides: self.override_entries(),
         }
     }
 }
@@ -218,32 +297,59 @@ async fn parse_mrpack(c: &Content, z: &mut Zip, file: &Path) -> Result<Parsed> {
         else if let Some(v) = d.get("fabric-loader") { Loader { kind: LoaderKind::Fabric, version: Some(v.clone()) } }
         else { Loader { kind: LoaderKind::Vanilla, version: None } };
 
+    // Perfect Launcher's metadata says which files come from custom sources.
+    let sources = read_entry(z, META_FILE, file).ok().and_then(|b| serde_json::from_slice::<PackMeta>(&b).ok()).map(|m| m.sources).unwrap_or_default();
+    let from_of = |path: &str| sources.iter().find(|s| s.files.iter().any(|f| f == path)).cloned();
     let mut files = vec![];
     for f in &index.files {
         if f.env.as_ref().and_then(|e| e.client.as_deref()) == Some("unsupported") { continue; }
         if !safe_rel(&f.path) { continue; }
         let Some(url) = f.downloads.first() else { continue };
         files.push(PackFile {
-            path: f.path.clone(), url: Some(url.clone()), sha1: f.hashes.get("sha1").map(|h| h.to_lowercase()), size: f.file_size,
-            page: String::new(), item: blank_item(Source::Modrinth, &f.path),
+            path: f.path.clone(), url: Some(url.clone()), urls: f.downloads.clone(), sha1: f.hashes.get("sha1").map(|h| h.to_lowercase()),
+            sha512: f.hashes.get("sha512").map(|h| h.to_lowercase()), size: f.file_size,
+            page: String::new(), item: blank_item(Source::Modrinth, &f.path), from: from_of(&f.path),
         });
     }
-    // Tie the pack's files to their Modrinth projects (best effort), so they
-    // can be updated and recognised across pack versions.
+    identify_pack_files(c, &mut files).await;
+    let overrides = list_overrides(z, &["overrides", "client-overrides"], file)?;
+    Ok(Parsed { name: index.name, minecraft, loader, files_source: Source::Modrinth, files, overrides, sources })
+}
+
+/// Tie a pack's files to their projects (best effort), so they can be
+/// updated and recognised across pack versions: each file is looked up on
+/// the source the pack names for it first, then on every enabled source in
+/// priority order (Modrinth by SHA-1, custom sources by their cached hashes).
+async fn identify_pack_files(c: &Content, files: &mut [PackFile]) {
     let hashes: Vec<String> = files.iter().filter_map(|f| f.sha1.clone()).collect();
-    if let Ok(known) = modrinth::identify(&c.http, &hashes).await {
-        let mut seen = HashSet::new();
-        for f in &mut files {
-            let Some(k) = f.sha1.as_ref().and_then(|h| known.get(h)) else { continue };
+    let mr = if c.enabled(&Source::Modrinth) { modrinth::identify(&c.http, &hashes).await.ok() } else { None };
+    let mut snaps = vec![];
+    for cs in c.enabled_custom() {
+        if let Ok(s) = c.snapshot(&cs.config.id).await { let ix = s.hashes(); snaps.push((cs.config.source(), s, ix)); }
+    }
+    let mut seen = HashSet::new();
+    for f in files.iter_mut() {
+        let mut order: Vec<Source> = c.order.clone();
+        if let Some(h) = f.from.as_ref().and_then(|p| c.source_for(p)) { order.retain(|s| s != &h); order.insert(0, h); }
+        for src in order {
+            let k = match &src {
+                Source::Modrinth => f.sha1.as_ref().and_then(|h| mr.as_ref()?.get(h)).map(|k| modrinth::Known {
+                    project_id: k.project_id.clone(), version_id: k.version_id.clone(), version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone(),
+                }),
+                Source::CurseForge => None,
+                Source::Custom(_) => snaps.iter().find(|(s, ..)| s == &src)
+                    .and_then(|(_, s, ix)| s.known(ix, &[f.sha1.as_deref().unwrap_or(""), f.sha512.as_deref().unwrap_or("")].into_iter().filter(|h| !h.is_empty()).collect::<Vec<_>>())),
+            };
+            let Some(k) = k else { continue };
             // A pack can list the same project twice; keep one entry per project.
-            if !seen.insert(k.project_id.clone()) { continue; }
+            if !seen.insert((src.clone(), k.project_id.clone())) { break; }
             let i = &mut f.item;
-            (i.project_id, i.version_id, i.version_name, i.requires) = (k.project_id.clone(), k.version_id.clone(), k.version_name.clone(), k.requires.clone());
-            if !k.title.is_empty() { i.title = k.title.clone(); }
+            (i.project_id, i.version_id, i.version_name, i.requires) = (k.project_id, k.version_id, k.version_name, k.requires);
+            if !k.title.is_empty() { i.title = k.title; }
+            i.source = src;
+            break;
         }
     }
-    let overrides = list_overrides(z, &["overrides", "client-overrides"], file)?;
-    Ok(Parsed { name: index.name, minecraft, loader, files_source: Source::Modrinth, files, overrides })
 }
 
 #[derive(Deserialize)]
@@ -290,11 +396,11 @@ async fn parse_curseforge(c: &Content, z: &mut Zip, file: &Path) -> Result<Parse
             item: Installed { source: Source::CurseForge, project_id: f.project_id.clone(), version_id: f.version_id.clone(),
                 version_name: f.version_name.clone(), title: f.version_name.clone(), kind, path: path.clone(), dependency: false,
                 locked: false, icon: None, requires: f.required_deps.clone() },
-            path, url: f.url, sha1: f.sha1.map(|h| h.to_lowercase()), size: f.size, page: f.page,
+            urls: f.url.iter().cloned().collect(), path, url: f.url, sha1: f.sha1.map(|h| h.to_lowercase()), sha512: None, size: f.size, page: f.page, from: None,
         }
     }).collect();
     let overrides = list_overrides(z, &[m.overrides.as_deref().unwrap_or("overrides")], file)?;
-    Ok(Parsed { name: m.name, minecraft: m.minecraft.version, loader, files_source: Source::CurseForge, files, overrides })
+    Ok(Parsed { name: m.name, minecraft: m.minecraft.version, loader, files_source: Source::CurseForge, files, overrides, sources: vec![] })
 }
 
 async fn class_lookup(client: &curseforge::Client<'_>, ids: &[u64]) -> Result<HashMap<String, u32>> {
@@ -316,18 +422,30 @@ async fn parse(c: &Content, file: &Path) -> Result<(Parsed, Zip)> {
     Ok((p, z))
 }
 
-/// CurseForge's CDN wants the API key on downloads too.
-fn pack_job(c: &Content, f: &PackFile, url: &str, dest: PathBuf) -> Job {
-    let mut j = Job::new(url, dest).sha1(f.sha1.clone()).size(f.size);
+/// A download of a pack file: a custom source's key goes to its own host
+/// (the source the pack names first), and CurseForge's CDN wants its key too.
+async fn pack_job(c: &Content, f: &PackFile, url: &str, dest: PathBuf) -> Result<Job> {
+    let hint = f.from.as_ref().and_then(|p| c.source_for(p)).unwrap_or_else(|| f.item.source.clone());
+    let (url, headers) = c.authorize(url, Some(&hint)).await?;
+    let mut j = Job::new(url.clone(), dest).sha1(f.sha1.clone()).sha512(f.sha512.clone()).size(f.size);
+    j.headers = headers;
     if f.item.source == Source::CurseForge && url.contains("forgecdn.net")
         && let Some(k) = &c.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
-    j
+    Ok(j)
 }
 
 fn file_name(path: &str) -> String { path.rsplit('/').next().unwrap_or(path).to_string() }
 
+fn pending_of(f: &PackFile, e: &Error) -> Pending {
+    Pending { path: f.path.clone(), urls: f.urls.clone(), sha1: f.sha1.clone(), sha512: f.sha512.clone(), size: f.size, source: f.from.clone(), error: download_problem(e, f.from.as_ref()) }
+}
+
 // ---------- import ----------
 
+/// Make an instance from a parsed pack. From a site (`origin`), any failed
+/// download undoes the import. From a file (or P2P), the instance is made
+/// anyway: files that didn't download wait in `pending.json`, so the person
+/// can add the source or an API key and try again.
 async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: &Path, origin: Option<&Origin>) -> Result<Imported> {
     let mut inst = Instance::new(paths, &p.name, &p.minecraft, p.loader.clone());
     inst.source = origin.map(Origin::tag);
@@ -335,31 +453,91 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
     inst.save(paths)?;
     // A pack exported by Perfect Launcher brings its icon (packs from the sites keep the loader badge).
     if origin.is_none() && restore_icon(&mut z, paths, &mut inst) { inst.save(paths)?; }
+    let lenient = origin.is_none();
     let r = async {
         let game = inst.game_dir(paths);
         let mut jobs = vec![];
+        let mut job_files = vec![];
         let mut manual = vec![];
-        let mut manifest = Manifest::default();
+        let mut pending = vec![];
         for f in &p.files {
             match &f.url {
-                Some(url) => jobs.push(pack_job(c, f, url, game.join(&f.path))),
+                Some(url) => match pack_job(c, f, url, game.join(&f.path)).await {
+                    Ok(j) => { jobs.push(j); job_files.push(f); }
+                    Err(e) if lenient => pending.push(pending_of(f, &e)),
+                    Err(e) => return Err(e),
+                },
                 None => manual.push((file_name(&f.path), f.page.clone())),
             }
-            manifest.items.push(f.item.clone());
         }
-        download_all(&c.http, jobs, 12, None).await?;
+        if lenient {
+            for (n, e) in download_each(&c.http, &jobs, 12).await { pending.push(pending_of(job_files[n], &e)); }
+        } else {
+            download_all(&c.http, jobs, 12, None).await?;
+        }
+        let waiting: HashSet<&str> = pending.iter().map(|p: &Pending| p.path.as_str()).collect();
+        let manifest = Manifest { items: p.files.iter().filter(|f| !waiting.contains(f.path.as_str())).map(|f| f.item.clone()).collect() };
         for o in &p.overrides { write_override(&mut z, o, &game, file)?; }
         manifest.save(paths, &inst)?;
         p.record(origin).save(paths, &inst)?;
-        Ok(manual)
+        PendingList { items: pending.clone() }.save(paths, &inst)?;
+        Ok((manual, pending))
     }.await;
     match r {
-        Ok(manual) => Ok(Imported { instance: inst, manual }),
+        Ok((manual, pending)) => {
+            // Files in overrides (a custom source's mods embedded in the pack) are recognised
+            // by their hashes, like the person's own files. Best effort.
+            if lenient { let _ = c.identify_local(paths, &inst, false).await; }
+            let missing_sources = p.sources.iter().filter(|s| c.source_for(s).is_none()).cloned().collect();
+            Ok(Imported { instance: inst, manual, pending, missing_sources })
+        }
         Err(err) => {
             let _ = std::fs::remove_dir_all(paths.instance_dir(&inst.id));
             Err(err)
         }
     }
+}
+
+/// Try the pending downloads of `inst` again (all, or the ones at `only`),
+/// e.g. after adding their source or an API key. Downloaded files are
+/// tracked (recognised by hash on the enabled sources) and leave the list;
+/// returns what's still pending.
+pub async fn retry_pending(c: &Content, paths: &Paths, inst: &Instance, only: Option<&[String]>) -> Result<Vec<Pending>> {
+    let mut list = PendingList::load(paths, inst);
+    let game = inst.game_dir(paths);
+    let staging = paths.instance_dir(&inst.id).join(".perfectlauncher").join("staging").join(format!("retry-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()));
+    let mut jobs = vec![];
+    let mut tried = vec![];
+    for (n, p) in list.items.iter_mut().enumerate() {
+        if only.is_some_and(|o| !o.contains(&p.path)) || !safe_rel(&p.path) { continue; }
+        let f = PackFile { path: p.path.clone(), url: p.urls.first().cloned(), urls: p.urls.clone(), sha1: p.sha1.clone(), sha512: p.sha512.clone(),
+            size: p.size, page: String::new(), item: blank_item(Source::Modrinth, &p.path), from: p.source.clone() };
+        let Some(url) = f.url.clone() else { continue };
+        match pack_job(c, &f, &url, staging.join(format!("{n}-{}", file_name(&p.path)))).await {
+            Ok(j) => { jobs.push(j); tried.push(n); }
+            Err(e) => p.error = download_problem(&e, p.source.as_ref()),
+        }
+    }
+    let failed: HashMap<usize, Error> = download_each(&c.http, &jobs, 8).await.into_iter().collect();
+    let mut done = HashSet::new();
+    for (j, n) in tried.iter().enumerate() {
+        let p = &mut list.items[*n];
+        if let Some(e) = failed.get(&j) { p.error = download_problem(e, p.source.as_ref()); continue; }
+        let dest = game.join(&p.path);
+        if ensure_parent(&dest).is_err() { continue; }
+        if dest.is_file() { let _ = std::fs::remove_file(&dest); }
+        match std::fs::rename(&jobs[j].dest, &dest) {
+            Ok(()) => { done.insert(p.path.clone()); }
+            Err(e) => p.error = format!("Couldn't put the file in place: {e}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Some(parent) = staging.parent() { let _ = std::fs::remove_dir(parent); }
+    list.items.retain(|p| !done.contains(&p.path));
+    list.save(paths, inst)?;
+    // What came in is tracked like any file the person added: identified by hash.
+    if !done.is_empty() { let _ = c.identify_local(paths, inst, true).await; }
+    Ok(list.items)
 }
 
 /// Set `inst`'s icons from a pack's root. Perfect Launcher's metadata
@@ -369,7 +547,6 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
 /// `client-overrides/icon.png` becomes a picture (what Modrinth App reads).
 /// Returns whether anything changed.
 fn restore_icon(z: &mut Zip, paths: &Paths, inst: &mut Instance) -> bool {
-    use super::export::{PackMeta, META_FILE};
     use crate::instance::is_symbol_icon;
     let mut entry = |name: &str| -> Option<Vec<u8>> {
         let mut e = z.by_name(name).ok()?;
@@ -406,24 +583,24 @@ fn restore_icon(z: &mut Zip, paths: &Paths, inst: &mut Instance) -> bool {
 async fn download_pack(c: &Content, paths: &Paths, f: &FileRef) -> Result<PathBuf> {
     let url = f.url.clone().ok_or_else(|| Error::Other(format!("The author only allows downloading this pack from {}", f.page)))?;
     let dest = paths.cache().join("modpacks").join(&f.filename);
-    download_all(&c.http, vec![c.job(&url, dest.clone(), f)], 1, None).await?;
+    download_all(&c.http, vec![c.job(&url, dest.clone(), f).await?], 1, None).await?;
     Ok(dest)
 }
 
 /// Install the newest version of a modpack from either site.
-pub async fn install_from(c: &Content, paths: &Paths, source: Source, project: &str) -> Result<Imported> {
+pub async fn install_from(c: &Content, paths: &Paths, source: &Source, project: &str) -> Result<Imported> {
     install_version_from(c, paths, source, project, None).await
 }
 
 /// Install a specific version of a modpack (the newest when None).
-pub async fn install_version_from(c: &Content, paths: &Paths, source: Source, project: &str, version: Option<&str>) -> Result<Imported> {
+pub async fn install_version_from(c: &Content, paths: &Paths, source: &Source, project: &str, version: Option<&str>) -> Result<Imported> {
     let f = match version {
         Some(v) => c.version_file(source, project, v).await?,
         None => c.versions(source, project, None, Kind::Modpack).await?.into_iter().next()
             .ok_or_else(|| Error::Other("This modpack has no downloadable versions.".into()))?,
     };
     let dest = download_pack(c, paths, &f).await?;
-    let origin = Origin { source, project: project.to_string(), version_id: f.version_id.clone(), version_name: f.version_name.clone() };
+    let origin = Origin { source: source.clone(), project: project.to_string(), version_id: f.version_id.clone(), version_name: f.version_name.clone() };
     let r = async {
         let (p, z) = parse(c, &dest).await?;
         import_parsed(c, paths, p, z, &dest, Some(&origin)).await
@@ -478,7 +655,7 @@ pub struct PackUpdated {
     pub manual: Vec<(String, String)>,
 }
 
-async fn project_meta(c: &Content, source: Source, project: &str) -> Result<(String, Option<String>, String)> {
+async fn project_meta(c: &Content, source: &Source, project: &str) -> Result<(String, Option<String>, String)> {
     match source {
         Source::Modrinth => {
             #[derive(Deserialize)] struct P { title: String, slug: String, icon_url: Option<String> }
@@ -490,6 +667,12 @@ async fn project_meta(c: &Content, source: Source, project: &str) -> Result<(Str
             let m = c.cf()?.get::<curseforge::Mod>(&format!("/mods/{project}")).await?.data;
             let url = m.links.and_then(|l| l.website_url).unwrap_or_else(|| format!("https://www.curseforge.com/projects/{project}"));
             Ok((m.name, m.logo.and_then(|l| l.thumbnail_url).filter(|u| !u.is_empty()), url))
+        }
+        Source::Custom(id) => {
+            let snap = c.snapshot(id).await?;
+            let hit = snap.project_hit(source, &c.custom_page(id), project)
+                .ok_or_else(|| Error::Other(format!("{} doesn't have this modpack any more.", c.name_of(source))))?;
+            Ok((hit.title, hit.icon, hit.url))
         }
     }
 }
@@ -506,7 +689,7 @@ fn newest_compatible<'a>(versions: &'a [FileRef], inst: &Instance, current: Opti
     None
 }
 
-async fn pack_versions(c: &Content, source: Source, project: &str) -> Result<Vec<FileRef>> {
+async fn pack_versions(c: &Content, source: &Source, project: &str) -> Result<Vec<FileRef>> {
     let mut v = c.versions(source, project, None, Kind::Modpack).await?;
     super::sort_newest_first(&mut v);
     Ok(v)
@@ -517,7 +700,7 @@ async fn pack_versions(c: &Content, source: Source, project: &str) -> Result<Vec
 pub async fn pack_status(c: &Content, paths: &Paths, inst: &Instance) -> Result<Option<PackStatus>> {
     let Some((source, project, current_id)) = inst.source.as_deref().and_then(parse_source) else { return Ok(None) };
     let record = PackRecord::load(paths, inst);
-    let (meta, versions) = futures::join!(project_meta(c, source, &project), pack_versions(c, source, &project));
+    let (meta, versions) = futures::join!(project_meta(c, &source, &project), pack_versions(c, &source, &project));
     let versions = versions?;
     let (title, icon, url) = meta.unwrap_or_else(|_| (inst.name.clone(), None, String::new()));
     let current = record.as_ref().and_then(|r| r.version_name.clone())
@@ -529,7 +712,7 @@ pub async fn pack_status(c: &Content, paths: &Paths, inst: &Instance) -> Result<
 
 /// A content file in the new pack version.
 #[derive(Debug, Clone)]
-pub(crate) struct NewFile { pub path: String, pub sha1: Option<String>, pub project: Option<String> }
+pub(crate) struct NewFile { pub path: String, pub sha1: Option<String>, pub project: Option<String>, pub source: Option<Source> }
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct FilePlan {
@@ -547,13 +730,14 @@ pub(crate) struct FilePlan {
 /// files to the `new` ones. `disk` gives a game-dir file's SHA-1, or None if
 /// it isn't there. Files the person added (not in `old`) are left alone;
 /// locked items keep their version; disabled pack items stay disabled.
-pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest, source: Source, disk: &dyn Fn(&str) -> Option<String>) -> FilePlan {
+pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest, source: &Source, disk: &dyn Fn(&str) -> Option<String>) -> FilePlan {
     // The installed item for a pack path: at that path (maybe disabled), else the same project.
-    let find = |path: &str, project: Option<&str>| -> Option<&Installed> {
+    let find = |path: &str, project: Option<&str>, src: Option<&Source>| -> Option<&Installed> {
+        let source = src.unwrap_or(source);
         let off = format!("{path}.disabled");
         manifest.items.iter().find(|i| i.path == path || i.path == off).or_else(|| {
             let p = project.filter(|p| !p.is_empty())?;
-            manifest.items.iter().find(|i| i.source == source && i.project_id == p && i.kind == Kind::of_path(path))
+            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(path))
         })
     };
     let mut plan = FilePlan::default();
@@ -563,7 +747,7 @@ pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest
         keep.insert(i.path.clone());
     };
     for (n, f) in new.iter().enumerate() {
-        let item = find(&f.path, f.project.as_deref());
+        let item = find(&f.path, f.project.as_deref(), f.source.as_ref());
         if let Some(i) = item.filter(|i| i.locked) { lock(&mut plan, &mut keep, i); continue; }
         let off = format!("{}.disabled", f.path);
         let disabled = match item {
@@ -580,7 +764,7 @@ pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest
     let new_projects: HashSet<&str> = new.iter().filter_map(|f| f.project.as_deref()).filter(|p| !p.is_empty()).collect();
     for o in old {
         if new_paths.contains(o.path.as_str()) || o.project.as_deref().is_some_and(|p| new_projects.contains(p)) { continue; }
-        let item = find(&o.path, o.project.as_deref());
+        let item = find(&o.path, o.project.as_deref(), o.source.as_ref());
         if let Some(i) = item.filter(|i| i.locked) { lock(&mut plan, &mut keep, i); continue; }
         let off = format!("{}.disabled", o.path);
         let cur = item.map(|i| i.path.clone()).or_else(|| [o.path.clone(), off].into_iter().find(|p| disk(p).is_some()));
@@ -628,7 +812,7 @@ pub(crate) fn plan_overrides(old: Option<&[PackEntry]>, new: &[PackEntry], disk:
 
 /// Pack files of an instance imported before pack.json existed, rebuilt from
 /// the version it was installed from.
-async fn rebuild_record(c: &Content, paths: &Paths, source: Source, project: &str, version: &str) -> Result<(Vec<PackEntry>, Vec<PackEntry>)> {
+async fn rebuild_record(c: &Content, paths: &Paths, source: &Source, project: &str, version: &str) -> Result<(Vec<PackEntry>, Vec<PackEntry>)> {
     let f = c.version_file(source, project, version).await?;
     let file = download_pack(c, paths, &f).await?;
     let r = parse(c, &file).await.map(|(p, _)| (p.entries(), p.override_entries()));
@@ -651,9 +835,9 @@ fn remove_any(game: &Path, rel: &str) {
 pub async fn update_pack(c: &Content, paths: &Paths, inst: &Instance, version: Option<&str>) -> Result<PackUpdated> {
     let (source, project, current_id) = inst.source.as_deref().and_then(parse_source)
         .ok_or_else(|| Error::Other("This instance wasn't installed from a modpack on Modrinth or CurseForge, so it can't be updated.".into()))?;
-    let versions = pack_versions(c, source, &project).await?;
+    let versions = pack_versions(c, &source, &project).await?;
     let target = match version {
-        Some(v) => match versions.iter().find(|f| f.version_id == v) { Some(f) => f.clone(), None => c.version_file(source, &project, v).await? },
+        Some(v) => match versions.iter().find(|f| f.version_id == v) { Some(f) => f.clone(), None => c.version_file(&source, &project, v).await? },
         None => newest_compatible(&versions, inst, current_id.as_deref()).cloned()
             .ok_or_else(|| Error::Other("This pack is already up to date.".into()))?,
     };
@@ -663,19 +847,19 @@ pub async fn update_pack(c: &Content, paths: &Paths, inst: &Instance, version: O
         .unwrap_or_else(|| "an unknown version".into());
 
     let zip = download_pack(c, paths, &target).await?;
-    let r = apply_update(c, paths, inst, &zip, record, source, &project, current_id.as_deref(), &target, from).await;
+    let r = apply_update(c, paths, inst, &zip, record, &source, &project, current_id.as_deref(), &target, from).await;
     let _ = std::fs::remove_file(&zip);
     r
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, record: Option<PackRecord>, source: Source, project: &str,
+async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, record: Option<PackRecord>, source: &Source, project: &str,
                       current_id: Option<&str>, target: &FileRef, from: String) -> Result<PackUpdated> {
     let (p, mut z) = parse(c, zip).await?;
     let mut notes = vec![];
     let manifest = Manifest::load(paths, inst);
     let new: Vec<NewFile> = p.files.iter().map(|f| NewFile {
-        path: f.path.clone(), sha1: f.sha1.clone(), project: Some(f.item.project_id.clone()).filter(|p| !p.is_empty()),
+        path: f.path.clone(), sha1: f.sha1.clone(), project: Some(f.item.project_id.clone()).filter(|p| !p.is_empty()), source: Some(f.item.source.clone()),
     }).collect();
 
     let (old_files, old_overrides) = match record {
@@ -694,7 +878,7 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
                     let projects_new: HashSet<&str> = new.iter().filter_map(|f| f.project.as_deref()).collect();
                     let files = manifest.items.iter()
                         .filter(|i| i.project_id.is_empty() || projects_new.contains(i.project_id.as_str()) || paths_new.contains(i.path.trim_end_matches(".disabled")))
-                        .map(|i| PackEntry { path: i.path.trim_end_matches(".disabled").to_string(), sha1: None, project: Some(i.project_id.clone()).filter(|p| !p.is_empty()) })
+                        .map(|i| PackEntry { path: i.path.trim_end_matches(".disabled").to_string(), sha1: None, project: Some(i.project_id.clone()).filter(|p| !p.is_empty()), source: Some(i.source.clone()) })
                         .collect();
                     (files, None)
                 }
@@ -704,7 +888,7 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
 
     let game = inst.game_dir(paths);
     let disk = |rel: &str| disk_sha1(&game, rel);
-    let plan = plan_files(&old_files, &new, &manifest, p.files_source, &disk);
+    let plan = plan_files(&old_files, &new, &manifest, &p.files_source, &disk);
     let new_overrides = p.override_entries();
     let oplan = plan_overrides(old_overrides.as_deref(), &new_overrides, &disk);
 
@@ -721,10 +905,10 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
             Some(url) => {
                 if std::fs::symlink_metadata(game.join(dest)).is_ok() {
                     let tmp = staging.join(format!("{}-{}", swaps.len(), file_name(dest)));
-                    jobs.push(pack_job(c, f, url, tmp.clone()));
+                    jobs.push(pack_job(c, f, url, tmp.clone()).await?);
                     swaps.push((tmp, dest.clone()));
                 } else {
-                    jobs.push(pack_job(c, f, url, game.join(dest)));
+                    jobs.push(pack_job(c, f, url, game.join(dest)).await?);
                 }
             }
             None => manual.push((file_name(&f.path), f.page.clone())),
@@ -748,13 +932,13 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     // The manifest: forget removed files, track the new ones (keeping icons).
     let mut m = manifest;
     let icons: HashMap<(Source, String), Option<String>> = m.items.iter().filter(|i| !i.project_id.is_empty())
-        .map(|i| ((i.source, i.project_id.clone()), i.icon.clone())).collect();
+        .map(|i| ((i.source.clone(), i.project_id.clone()), i.icon.clone())).collect();
     let gone: HashSet<&str> = plan.delete.iter().map(String::as_str).collect();
     m.items.retain(|i| !gone.contains(i.path.as_str()));
     for (n, dest) in &plan.download {
         let mut item = p.files[*n].item.clone();
         item.path = dest.clone();
-        item.icon = icons.get(&(item.source, item.project_id.clone())).cloned().flatten();
+        item.icon = icons.get(&(item.source.clone(), item.project_id.clone())).cloned().flatten();
         m.items.retain(|i| i.path != *dest);
         m.items.push(item);
     }
@@ -772,7 +956,7 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     if updated.minecraft != p.minecraft {
         notes.push(format!("Minecraft changes from {} to {}. Worlds opened in a newer version can't go back, so back them up before playing.", updated.minecraft, p.minecraft));
     }
-    let origin = Origin { source, project: project.to_string(), version_id: target.version_id.clone(), version_name: target.version_name.clone() };
+    let origin = Origin { source: source.clone(), project: project.to_string(), version_id: target.version_id.clone(), version_name: target.version_name.clone() };
     updated.source = Some(origin.tag());
     updated.minecraft = p.minecraft.clone();
     updated.loader = p.loader.clone();
@@ -812,10 +996,10 @@ mod tests {
         Installed { project_id: project.into(), version_id: "v".into(), title: project.to_uppercase(), locked, ..blank_item(Source::Modrinth, path) }
     }
     fn entry(path: &str, sha1: &str, project: &str) -> PackEntry {
-        PackEntry { path: path.into(), sha1: Some(sha1.into()), project: Some(project.into()).filter(|p: &String| !p.is_empty()) }
+        PackEntry { path: path.into(), sha1: Some(sha1.into()), project: Some(project.into()).filter(|p: &String| !p.is_empty()), source: None }
     }
     fn nf(path: &str, sha1: &str, project: &str) -> NewFile {
-        NewFile { path: path.into(), sha1: Some(sha1.into()), project: Some(project.into()).filter(|p: &String| !p.is_empty()) }
+        NewFile { path: path.into(), sha1: Some(sha1.into()), project: Some(project.into()).filter(|p: &String| !p.is_empty()), source: None }
     }
     fn disk_of(files: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let m: HashMap<String, String> = files.iter().map(|(p, h)| (p.to_string(), h.to_string())).collect();
@@ -854,7 +1038,7 @@ mod tests {
             nf("mods/same.jar", "same", "same"),      // untouched
             nf("mods/new.jar", "n1", "new"),          // added
         ];
-        let plan = plan_files(&old, &new, &manifest, Source::Modrinth, &disk);
+        let plan = plan_files(&old, &new, &manifest, &Source::Modrinth, &disk);
         assert_eq!(plan.download, [
             (0, "mods/sodium-2.jar".to_string()), (1, "mods/jei-1.jar".into()), (2, "mods/off-2.jar.disabled".into()), (5, "mods/new.jar".into()),
         ]);
@@ -867,7 +1051,7 @@ mod tests {
     fn pack_files_locked_item_dropped_from_pack_stays() {
         let old = [entry("mods/a.jar", "a", "a")];
         let manifest = Manifest { items: vec![item("mods/a.jar", "a", true)] };
-        let plan = plan_files(&old, &[], &manifest, Source::Modrinth, &disk_of(&[("mods/a.jar", "a")]));
+        let plan = plan_files(&old, &[], &manifest, &Source::Modrinth, &disk_of(&[("mods/a.jar", "a")]));
         assert!(plan.delete.is_empty());
         assert_eq!(plan.locked, ["A"]);
     }
@@ -878,7 +1062,7 @@ mod tests {
         let old = [entry("mods/x-1.jar", "x1", "x")];
         let manifest = Manifest { items: vec![item("mods/x-3.jar", "x", false)] };
         let disk = disk_of(&[("mods/x-3.jar", "x3")]);
-        let plan = plan_files(&old, &[nf("mods/x-2.jar", "x2", "x")], &manifest, Source::Modrinth, &disk);
+        let plan = plan_files(&old, &[nf("mods/x-2.jar", "x2", "x")], &manifest, &Source::Modrinth, &disk);
         assert_eq!(plan.download, [(0, "mods/x-2.jar".to_string())]);
         assert_eq!(plan.delete, ["mods/x-3.jar"]);
     }
@@ -943,7 +1127,7 @@ mod tests {
             &[("mods/a-2.jar", "a2", b"a two"), ("mods/b.jar", "b2", b"b two")],
             &[("config/x.toml", b"x2"), ("config/y.toml", b"y2"), ("config/z.toml", b"z")]);
 
-        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        let c = Content::new(crate::http::Http::new(), None);
         let mut inst = import_file(&c, &paths, &v1).await.unwrap().instance;
         inst.source = Some("modrinth:proj:v1".into());
         inst.save(&paths).unwrap();
@@ -955,8 +1139,8 @@ mod tests {
 
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
-            published: String::new(), game_versions: vec![], loaders: vec![] };
-        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Source::Modrinth, "proj", Some("v1"), &target, "1.0".into())
+            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
+        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), &Source::Modrinth, "proj", Some("v1"), &target, "1.0".into())
             .await.unwrap();
 
         let read = |p: &str| std::fs::read(game.join(p)).ok();
@@ -991,9 +1175,18 @@ mod tests {
         let base = serve(HashMap::from([("a1".to_string(), b"a one".to_vec()), ("b1".into(), b"b one".to_vec())]));
         // "missing" isn't served, so its checksum fails.
         let broken = make_pack(dir.path(), "broken", "1.21.1", &base, &[("mods/a.jar", "a1", b"a one"), ("mods/m.jar", "missing", b"m")], &[]);
-        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
-        assert!(import_file(&c, &paths, &broken).await.is_err());
-        assert!(Instance::list(&paths).is_empty(), "a failed import leaves no half instance");
+        let c = Content::new(crate::http::Http::new(), None);
+        // From a file, the instance is made anyway: the broken download waits to be tried again.
+        let imp = import_file(&c, &paths, &broken).await.unwrap();
+        assert_eq!(imp.pending.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["mods/m.jar"]);
+        assert!(imp.pending[0].error.contains("checksum"), "{}", imp.pending[0].error);
+        assert!(imp.instance.game_dir(&paths).join("mods/a.jar").exists() && !imp.instance.game_dir(&paths).join("mods/m.jar").exists());
+        let m = Manifest::load(&paths, &imp.instance);
+        assert_eq!(m.items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["mods/a.jar"]);
+        // Removing it forgets it.
+        PendingList::remove(&paths, &imp.instance, "mods/m.jar").unwrap();
+        assert!(PendingList::load(&paths, &imp.instance).items.is_empty());
+        std::fs::remove_dir_all(paths.instance_dir(&imp.instance.id)).unwrap();
 
         let v1 = make_pack(dir.path(), "v1", "1.21.1", &base, &[("mods/b.jar", "b1", b"b one")], &[]);
         let inst = import_file(&c, &paths, &v1).await.unwrap().instance;
@@ -1001,8 +1194,8 @@ mod tests {
         let v2 = make_pack(dir.path(), "v2", "1.21.1", &base, &[("mods/b.jar", "missing", b"b two")], &[]);
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
-            published: String::new(), game_versions: vec![], loaders: vec![] };
-        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Source::Modrinth, "proj", None, &target, "1.0".into()).await;
+            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
+        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), &Source::Modrinth, "proj", None, &target, "1.0".into()).await;
         assert!(r.is_err());
         assert_eq!(std::fs::read(inst.game_dir(&paths).join("mods/b.jar")).unwrap(), b"b one");
     }
@@ -1035,7 +1228,7 @@ mod tests {
             Some(_) => assert_eq!(root_icon.as_deref(), Some(&rendered[..])),
             None => assert!(root_icon.is_none()),
         }
-        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        let c = Content::new(crate::http::Http::new(), None);
         let b = import_file(&c, &paths, &pack).await.unwrap().instance;
         let b = Instance::load(&paths, &b.id).unwrap();
         (tmp, paths, b)
@@ -1077,7 +1270,7 @@ mod tests {
         let paths = Paths::new(dir.path().join("data"));
         let png: &[u8] = b"\x89PNG\r\n\x1a\nOVERRIDE";
         let pack = make_pack(dir.path(), "other", "1.21.1", "http://127.0.0.1:9", &[], &[("icon.png", png)]);
-        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        let c = Content::new(crate::http::Http::new(), None);
         let b = import_file(&c, &paths, &pack).await.unwrap().instance;
         let b = Instance::load(&paths, &b.id).unwrap();
         let file = crate::instance::icon_picture_file(b.icon.as_deref().unwrap()).unwrap();
@@ -1092,7 +1285,7 @@ mod tests {
         let inst = Instance::new(&paths, "P", "1.20.1", Loader { kind: LoaderKind::Forge, version: None });
         let f = |id: &str, loaders: &[&str]| FileRef { source: Source::Modrinth, project_id: "p".into(), version_id: id.into(), version_name: id.into(),
             filename: String::new(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(), published: String::new(),
-            game_versions: vec![], loaders: loaders.iter().map(|s| s.to_string()).collect() };
+            game_versions: vec![], loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![] };
         let vs = [f("4", &["neoforge"]), f("3", &["forge"]), f("2", &["forge"]), f("1", &[])];
         assert_eq!(newest_compatible(&vs, &inst, Some("2")).map(|f| f.version_id.as_str()), Some("3"));
         assert!(newest_compatible(&vs, &inst, Some("3")).is_none());

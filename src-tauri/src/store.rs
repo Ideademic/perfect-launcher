@@ -22,7 +22,11 @@ pub struct Settings {
     pub resolution: Option<(u32, u32)>,
     /// Advanced override for the Azure app client ID. Empty or None uses the built-in one.
     pub client_id: Option<String>,
+    /// Before Settings → Sources: the CurseForge key. Read once and moved to the keychain.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub curseforge_key: Option<String>,
+    /// Settings → Sources, in priority order (API keys are in the keychain).
+    pub sources: Vec<launcher_core::content::custom::SourceConfig>,
     /// Look for a new Perfect Launcher version on startup.
     pub auto_check_updates: bool,
 }
@@ -42,6 +46,7 @@ impl Default for Settings {
             resolution: None,
             client_id: None,
             curseforge_key: None,
+            sources: launcher_core::content::custom::builtins(),
             auto_check_updates: true,
         }
     }
@@ -49,9 +54,21 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(paths: &Paths) -> Self {
-        std::fs::read(paths.settings_file()).ok()
+        let mut s: Settings = std::fs::read(paths.settings_file()).ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Settings from before Sources have none: the built-ins in their usual order.
+        s.sources = launcher_core::content::custom::normalize(std::mem::take(&mut s.sources));
+        s
+    }
+
+    /// Move a CurseForge key from settings.json (where it was before Sources)
+    /// into the keychain. Keeps it in the file if the keychain can't take it.
+    pub fn migrate_curseforge_key(&mut self, paths: &Paths) {
+        let Some(key) = self.curseforge_key.clone().filter(|k| !k.trim().is_empty()) else { return };
+        if load_source_key("curseforge").is_none() && save_source_key("curseforge", Some(key.trim())).is_err() { return; }
+        self.curseforge_key = None;
+        let _ = self.save(paths);
     }
     pub fn save(&self, paths: &Paths) -> Result<(), String> {
         std::fs::create_dir_all(&paths.root).map_err(|e| e.to_string())?;
@@ -123,4 +140,26 @@ pub fn load_secret(uuid: &str) -> Result<Account, String> {
     let entry = keyring::Entry::new(KEYCHAIN_SERVICE, uuid).map_err(|e| e.to_string())?;
     let s = entry.get_password().map_err(|_| "This account needs to sign in again.".to_string())?;
     serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+/// The keychain entry of a source's API key ("modrinth", "curseforge" or a custom id).
+fn source_entry(id: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, &format!("source-key:{id}")).map_err(|e| e.to_string())
+}
+
+/// A source's API key from the keychain, if it has one.
+pub fn load_source_key(id: &str) -> Option<String> {
+    source_entry(id).ok()?.get_password().ok().filter(|k| !k.is_empty())
+}
+
+/// Save (or with None / "", delete) a source's API key in the keychain.
+pub fn save_source_key(id: &str, key: Option<&str>) -> Result<(), String> {
+    let entry = source_entry(id)?;
+    match key.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => entry.set_password(k).map_err(|e| format!("Couldn't save the API key to the keychain: {e}")),
+        None => match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("Couldn't remove the API key from the keychain: {e}")),
+        },
+    }
 }

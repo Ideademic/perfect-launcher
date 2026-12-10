@@ -48,7 +48,7 @@ fn murmur2(data: &[u8], seed: u32) -> u32 {
 
 /// What's known about one file, keyed by path in the cache.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-struct Seen { size: u64, mtime: i64, sha1: String, fingerprint: u32, #[serde(default)] checked: bool }
+struct Seen { size: u64, mtime: i64, sha1: String, fingerprint: u32, #[serde(default)] checked: bool, #[serde(default)] sha512: String }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Cache { files: HashMap<String, Seen> }
@@ -75,6 +75,12 @@ pub struct Identified {
 /// A match on one site.
 struct Match { source: Source, project: String, version: String, version_name: String, title: String, requires: Vec<String> }
 
+impl Match {
+    fn of(source: &Source, k: &modrinth::Known) -> Match {
+        Match { source: source.clone(), project: k.project_id.clone(), version: k.version_id.clone(), version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone() }
+    }
+}
+
 impl Content {
     /// Identify untracked content files and unidentified pack files of `inst`.
     /// `force` looks again at files that weren't found before.
@@ -94,10 +100,14 @@ impl Content {
             let full = game.join(rel);
             let Some((size, mtime)) = stamp(&full) else { continue };
             let seen = match cache.files.get(rel) {
-                Some(s) if s.size == size && s.mtime == mtime => s.clone(),
-                _ => {
+                // (Caches from before custom sources have no SHA-512: hash those again.)
+                Some(s) if s.size == size && s.mtime == mtime && !s.sha512.is_empty() => s.clone(),
+                old => {
                     let Ok(bytes) = std::fs::read(&full) else { continue };
-                    Seen { size, mtime, sha1: crate::skins::sha1_hex(&bytes), fingerprint: curseforge_fingerprint(&bytes), checked: false }
+                    use sha2::Digest as _;
+                    let checked = old.is_some_and(|o| o.size == size && o.mtime == mtime && o.checked);
+                    Seen { size, mtime, sha1: crate::skins::sha1_hex(&bytes), fingerprint: curseforge_fingerprint(&bytes), checked,
+                           sha512: hex::encode(sha2::Sha512::digest(&bytes)) }
                 }
             };
             if force || !seen.checked { ask.push((rel.clone(), *kind, seen.clone())); }
@@ -107,31 +117,39 @@ impl Content {
         let mut out = Identified::default();
         if !ask.is_empty() {
             let mut found: HashMap<String, Match> = HashMap::new();
-            // Modrinth first.
-            let hashes: Vec<String> = ask.iter().map(|(_, _, s)| s.sha1.clone()).collect();
-            match modrinth::identify(&self.http, &hashes).await {
-                Ok(known) => for (rel, _, s) in &ask {
-                    if let Some(k) = known.get(&s.sha1) {
-                        found.insert(rel.clone(), Match { source: Source::Modrinth, project: k.project_id.clone(), version: k.version_id.clone(),
-                            version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone() });
-                    }
-                },
-                Err(e) => out.notices.push(super::prefixed("Modrinth", e)),
-            }
-            // CurseForge for the rest, when there's a key.
-            let rest: Vec<&(String, Kind, Seen)> = ask.iter().filter(|(r, ..)| !found.contains_key(r)).collect();
-            if !rest.is_empty() {
-                // No key: Modrinth alone is fine; nothing to report.
-                if let Ok(cf) = self.cf() {
-                    match cf.fingerprints(&rest.iter().map(|(_, _, s)| s.fingerprint).collect::<Vec<_>>()).await {
+            // Each enabled source in priority order, asking only about files not found yet.
+            for src in &self.order {
+                let rest: Vec<&(String, Kind, Seen)> = ask.iter().filter(|(r, ..)| !found.contains_key(r)).collect();
+                if rest.is_empty() { break; }
+                match src {
+                    Source::Modrinth => match modrinth::identify(&self.http, &rest.iter().map(|(_, _, s)| s.sha1.clone()).collect::<Vec<_>>()).await {
                         Ok(known) => for (rel, _, s) in rest {
-                            if let Some(k) = known.get(&s.fingerprint) {
-                                found.insert(rel.clone(), Match { source: Source::CurseForge, project: k.project_id.clone(), version: k.version_id.clone(),
-                                    version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone() });
-                            }
+                            if let Some(k) = known.get(&s.sha1) { found.insert(rel.clone(), Match::of(src, k)); }
                         },
-                        Err(e) => out.notices.push(super::prefixed("CurseForge", e)),
-                    }
+                        Err(e) => out.notices.push(super::prefixed("Modrinth", e)),
+                    },
+                    // No key: the other sources are enough; nothing to report.
+                    Source::CurseForge => if let Ok(cf) = self.cf() {
+                        match cf.fingerprints(&rest.iter().map(|(_, _, s)| s.fingerprint).collect::<Vec<_>>()).await {
+                            Ok(known) => for (rel, _, s) in rest {
+                                if let Some(k) = known.get(&s.fingerprint) {
+                                    found.insert(rel.clone(), Match { source: Source::CurseForge, project: k.project_id.clone(), version: k.version_id.clone(),
+                                        version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone() });
+                                }
+                            },
+                            Err(e) => out.notices.push(super::prefixed("CurseForge", e)),
+                        }
+                    },
+                    // Custom sources: their cached files' hashes, no request per file.
+                    Source::Custom(id) => match self.snapshot(id).await {
+                        Ok(snap) => {
+                            let index = snap.hashes();
+                            for (rel, _, s) in rest {
+                                if let Some(k) = snap.known(&index, &[&s.sha1, &s.sha512]) { found.insert(rel.clone(), Match::of(src, &k)); }
+                            }
+                        }
+                        Err(e) => out.notices.push(super::prefixed(&self.name_of(src), e)),
+                    },
                 }
             }
             // Only mark files as looked up when the sites answered.

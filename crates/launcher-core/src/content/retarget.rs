@@ -7,7 +7,7 @@
 //! The loader profile itself is installed on the next launch
 //! (`loaders::ensure_profile`), so applying only rewrites `instance.json`.
 
-use super::{identify_modrinth, loader_slug, prefixed, site, Content, FileRef, Installed, Kind, LocalFile, Manifest, Root, Source};
+use super::{identify_modrinth, loader_slug, prefixed, Content, FileRef, Installed, Kind, LocalFile, Manifest, Root, Source};
 use crate::instance::{Instance, Loader, LoaderKind};
 use crate::paths::Paths;
 use crate::{install, java, Result};
@@ -145,7 +145,7 @@ pub fn classify(items: &[Installed], local: &[LocalFile], found: &Found, target:
     let mut out = vec![];
     for i in items {
         let mut p = PlanItem {
-            title: i.title.clone(), source: Some(i.source), project_id: i.project_id.clone(), kind: i.kind, path: i.path.clone(),
+            title: i.title.clone(), source: Some(i.source.clone()), project_id: i.project_id.clone(), kind: i.kind, path: i.path.clone(),
             current: if i.version_name.is_empty() { file_name(&i.path) } else { i.version_name.clone() },
             action: Action::Unknown, to_version_id: None, to_version: None,
             locked: i.locked, dependency: i.dependency, disabled: super::is_disabled(&i.path), note: None,
@@ -156,7 +156,7 @@ pub fn classify(items: &[Installed], local: &[LocalFile], found: &Found, target:
             p.action = Action::Disable;
             p.note = Some("Vanilla Minecraft can't load mods.".into());
         } else {
-            match found.get(&(i.source, i.project_id.clone())) {
+            match found.get(&(i.source.clone(), i.project_id.clone())) {
                 None => p.note = Some("Wasn't checked.".into()),
                 Some(Err(e)) => p.note = Some(format!("Couldn't check: {e}")),
                 Some(Ok(files)) => {
@@ -234,7 +234,7 @@ pub async fn plan(c: &Content, paths: &Paths, inst: &Instance, target: &Target, 
     let mut found = Found::new();
     for chunk in wanted.chunks(8) {
         let rs = futures::future::join_all(chunk.iter().map(|i| lookup(c, &tinst, i))).await;
-        for (i, r) in chunk.iter().zip(rs) { found.insert((i.source, i.project_id.clone()), r); }
+        for (i, r) in chunk.iter().zip(rs) { found.insert((i.source.clone(), i.project_id.clone()), r); }
     }
 
     let mut warnings = vec![];
@@ -252,12 +252,12 @@ pub async fn plan(c: &Content, paths: &Paths, inst: &Instance, target: &Target, 
 /// Target-compatible versions of one project. CurseForge tags Quilt files
 /// separately, so a Quilt target also looks at Fabric files there.
 async fn lookup(c: &Content, tinst: &Instance, i: &Installed) -> std::result::Result<Vec<FileRef>, String> {
-    let err = |e: crate::Error| prefixed(site(i.source), e);
-    let mut v = c.versions(i.source, &i.project_id, Some(tinst), i.kind).await.map_err(err)?;
+    let err = |e: crate::Error| prefixed(&c.name_of(&i.source), e);
+    let mut v = c.versions(&i.source, &i.project_id, Some(tinst), i.kind).await.map_err(err)?;
     if i.source == Source::CurseForge && i.kind == Kind::Mod && tinst.loader.kind == LoaderKind::Quilt {
         let mut fabric = tinst.clone();
         fabric.loader.kind = LoaderKind::Fabric;
-        if let Ok(more) = c.versions(i.source, &i.project_id, Some(&fabric), i.kind).await {
+        if let Ok(more) = c.versions(&i.source, &i.project_id, Some(&fabric), i.kind).await {
             v.extend(more.into_iter().filter(|f| !f.loaders.iter().any(|l| l == "quilt")));
         }
     }
@@ -286,23 +286,24 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
     let total = updates.len();
     let mut done = 0;
     // Grouped by kind too: install_many tells a data pack and a mod of the same project apart by kind.
-    let groups = [Source::Modrinth, Source::CurseForge].into_iter()
-        .flat_map(|s| [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack].into_iter().map(move |k| (s, k)));
+    let sources: std::collections::BTreeSet<Source> = updates.iter().filter_map(|p| p.source.clone()).collect();
+    let groups = sources.into_iter()
+        .flat_map(|s| [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack].into_iter().map(move |k| (s.clone(), k)));
     for (source, kind) in groups {
-        let mine: Vec<&PlanItem> = updates.iter().copied().filter(|p| p.source == Some(source) && p.kind == kind).collect();
+        let mine: Vec<&PlanItem> = updates.iter().copied().filter(|p| p.source.as_ref() == Some(&source) && p.kind == kind).collect();
         for chunk in mine.chunks(8) {
             progress("update", done, total);
             let root = |p: &PlanItem| -> Root { (p.project_id.clone(), p.title.clone(), p.dependency, p.to_version_id.clone()) };
             // A failed batch changes nothing, so each item can be tried again on its own.
             // Items whose new version must be downloaded by hand keep their old file: they're
             // listed under `manual`, not as updated.
-            match c.install_many(paths, &tinst, source, chunk.iter().map(|p| root(p)).collect(), kind, &[]).await {
+            match c.install_many(paths, &tinst, &source, chunk.iter().map(|p| root(p)).collect(), kind, &[]).await {
                 Ok(r) => {
                     out.updated.extend(chunk.iter().filter(|p| !r.not_installed.contains(&p.project_id)).map(|p| changed(p)));
                     out.manual.extend(r.manual);
                 }
                 Err(_) => for p in chunk {
-                    match c.install_many(paths, &tinst, source, vec![root(p)], kind, &[]).await {
+                    match c.install_many(paths, &tinst, &source, vec![root(p)], kind, &[]).await {
                         Ok(r) => {
                             if !r.not_installed.contains(&p.project_id) { out.updated.push(changed(p)); }
                             out.manual.extend(r.manual);
@@ -322,7 +323,7 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
         progress("disable", n, gone.len());
         // An update above may have renamed it (a dependency pulled in at a new version).
         let path = Manifest::load(paths, &work).items.iter()
-            .find(|i| Some(i.source) == p.source && i.project_id == p.project_id && i.kind == p.kind).map(|i| i.path.clone())
+            .find(|i| Some(&i.source) == p.source.as_ref() && i.project_id == p.project_id && i.kind == p.kind).map(|i| i.path.clone())
             .unwrap_or_else(|| p.path.clone());
         let r = if options.remove_incompatible {
             Manifest::remove_path(paths, &work, &path).map(|_| &mut out.removed)
@@ -374,7 +375,7 @@ mod tests {
         FileRef {
             source, project_id: id.into(), version_id: version.into(), version_name: format!("{id} {version}"), filename: format!("{id}-{version}.jar"),
             url: Some("https://x".into()), sha1: None, size: None, required_deps: vec![], page: String::new(), published: String::new(),
-            game_versions: mc.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(),
+            game_versions: mc.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![],
         }
     }
     fn by_id<'a>(plan: &'a [PlanItem], id: &str) -> &'a PlanItem { plan.iter().find(|p| p.project_id == id || p.path.ends_with(id)).unwrap() }
@@ -417,7 +418,7 @@ mod tests {
         assert_eq!(nokey.action, Action::Unknown);
         assert!(nokey.note.as_deref().unwrap().contains("API key"));
         let mine = by_id(&plan, "mine.jar");
-        assert_eq!((mine.action, mine.source, mine.title.as_str()), (Action::Unknown, None, "mine.jar"));
+        assert_eq!((mine.action, mine.source.clone(), mine.title.as_str()), (Action::Unknown, None, "mine.jar"));
         assert_eq!(plan.len(), 8);
     }
 

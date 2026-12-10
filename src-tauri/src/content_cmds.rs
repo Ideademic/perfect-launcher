@@ -36,7 +36,7 @@ pub fn content_deps(s: State<'_, Arc<AppState>>, id: String) -> Res<DepInfo> {
 pub fn content_orphans(s: State<'_, Arc<AppState>>, id: String, source: Source, requires: Vec<String>) -> Res<Vec<content::Installed>> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let m = content::Manifest::load(&s.paths, &inst);
-    Ok(m.orphans_of(source, &requires).into_iter().cloned().collect())
+    Ok(m.orphans_of(&source, &requires).into_iter().cloned().collect())
 }
 
 /// Delete several content files at once (e.g. unused libraries).

@@ -52,7 +52,7 @@ pub(crate) struct Version {
 #[derive(Deserialize)]
 pub(crate) struct VFile { pub url: String, pub filename: String, pub primary: bool, pub hashes: Hashes, pub size: u64 }
 #[derive(Deserialize)]
-pub(crate) struct Hashes { pub sha1: Option<String> }
+pub(crate) struct Hashes { pub sha1: Option<String>, #[serde(default)] pub sha512: Option<String> }
 #[derive(Deserialize)]
 pub(crate) struct Dep { pub project_id: Option<String>, pub dependency_type: String }
 
@@ -94,6 +94,7 @@ fn file_ref(v: Version, datapack: bool) -> Option<FileRef> {
         required_deps: v.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect(),
         page: format!("https://modrinth.com/project/{}", v.project_id),
         published: v.date_published, game_versions: v.game_versions, loaders: v.loaders,
+        sha512: f.hashes.sha512.clone(), external_deps: vec![],
     })
 }
 
@@ -128,7 +129,7 @@ pub async fn identify(http: &Http, sha1s: &[String]) -> Result<std::collections:
     let url = format!("{API}/version_files");
     let mut versions: HashMap<String, Version> = HashMap::new();
     for chunk in sha1s.chunks(500) {
-        let resp = http.client.post(&url).json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
+        let resp = http.post(&url).json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
             .send().await.map_err(|e| crate::http::net_err(&url, e))?;
         let r: HashMap<String, Version> = Http::check(&url, resp).await?.json().await.map_err(|e| crate::http::net_err(&url, e))?;
         versions.extend(r);

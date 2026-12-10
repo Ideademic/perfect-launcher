@@ -1,14 +1,20 @@
 //! Export an instance as a Modrinth `.mrpack`.
 //!
-//! Content the launcher installed goes into `modrinth.index.json` as
-//! downloads; config files and the person's own (local) mods go into
-//! `overrides/`. CurseForge files whose authors block third-party downloads
-//! are left out of the pack and reported back, never bundled.
+//! Content is grouped by where it came from. Modrinth and CurseForge items
+//! go into `modrinth.index.json` as download links (or are left out);
+//! custom source items as links too (public or private: other launchers may
+//! not manage private ones), or as files in `overrides/`, or are left out;
+//! the person's own (local) files go into `overrides/` or are left out.
+//! CurseForge files whose authors block third-party downloads are left out
+//! and reported back, never bundled. Custom sources that links point into
+//! are named in `perfectlauncher.json` (name and address, never a key) so
+//! Perfect Launcher can offer to add them on import.
 //!
 //! What to include is remembered per instance in
 //! `instances/<id>/.perfectlauncher/export.json`, outside the game directory,
 //! so it can never end up in a pack itself.
 
+use super::custom::host::HostKind;
 use super::{Content, Kind, LocalFile, Manifest, Source};
 use crate::error::IoCtx;
 use crate::http::Http;
@@ -34,17 +40,53 @@ const DEFAULT_ON: &[&str] = &["config", "defaultconfigs", "kubejs", "scripts", "
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportFile { pub path: String, pub size: u64, pub selected: bool }
 
-/// A file the launcher didn't install, included unless the person opts it out.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExportLocal { pub name: String, pub kind: Kind, pub path: String, pub selected: bool }
+/// What happens to a content item in the pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    /// A download link in `modrinth.index.json`.
+    Reference,
+    /// The file itself, in `overrides/`.
+    File,
+    /// Left out.
+    Skip,
+}
 
-/// What the export dialog shows: every candidate, ticked per the saved choices.
+/// The section key of the person's own files.
+pub const LOCAL: &str = "local";
+
+/// One section of the dialog: a source, or the person's own files.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportSection {
+    /// A source key ("modrinth", "custom:<id>", ...) or [`LOCAL`].
+    pub key: String,
+    pub name: String,
+    /// What the section's items get unless changed one by one.
+    pub choice: Choice,
+    /// The choices this section offers.
+    pub choices: Vec<Choice>,
+}
+
+/// A content file and what happens to it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportItem {
+    pub path: String,
+    pub title: String,
+    pub kind: Kind,
+    /// Its section's key.
+    pub section: String,
+    pub choice: Choice,
+}
+
+/// What the export dialog shows: every candidate, set per the saved choices.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportOptions {
     pub name: String,
     pub version: String,
     pub files: Vec<ExportFile>,
-    pub local: Vec<ExportLocal>,
+    /// In priority order, the person's own files last; only sections with items.
+    pub sections: Vec<ExportSection>,
+    pub items: Vec<ExportItem>,
 }
 
 /// What the person picked in the dialog.
@@ -54,7 +96,14 @@ pub struct ExportSelection {
     pub version: String,
     /// Selected override files (game-dir relative).
     pub files: Vec<String>,
-    /// Selected local files and folders (game-dir relative).
+    /// Section key → its choice.
+    #[serde(default)]
+    pub sections: HashMap<String, Choice>,
+    /// Content path → its choice.
+    #[serde(default)]
+    pub items: HashMap<String, Choice>,
+    /// Before sections: the local files to include (the rest were left out).
+    #[serde(default)]
     pub local: Vec<String>,
 }
 
@@ -72,6 +121,10 @@ struct Prefs {
     #[serde(default)] excluded: Vec<String>,
     #[serde(default)] included: Vec<String>,
     #[serde(default)] version: Option<String>,
+    /// Section choices that differ from the default.
+    #[serde(default)] sections: HashMap<String, Choice>,
+    /// Item choices that differ from their section's.
+    #[serde(default)] items: HashMap<String, Choice>,
 }
 
 fn prefs_file(paths: &Paths, inst: &Instance) -> PathBuf { paths.instance_dir(&inst.id).join(".perfectlauncher").join("export.json") }
@@ -126,7 +179,16 @@ fn override_candidates(game: &Path) -> Vec<(String, u64)> {
     out
 }
 
-pub fn options(paths: &Paths, inst: &Instance) -> ExportOptions {
+/// The choices a section offers and its default.
+fn section_choices(key: &str) -> (Vec<Choice>, Choice) {
+    match key {
+        LOCAL => (vec![Choice::File, Choice::Skip], Choice::File),
+        k if k.starts_with("custom:") => (vec![Choice::Reference, Choice::File, Choice::Skip], Choice::Reference),
+        _ => (vec![Choice::Reference, Choice::Skip], Choice::Reference),
+    }
+}
+
+pub fn options(c: &Content, paths: &Paths, inst: &Instance) -> ExportOptions {
     let prefs = Prefs::load(paths, inst);
     let excluded: HashSet<&str> = prefs.excluded.iter().map(String::as_str).collect();
     let included: HashSet<&str> = prefs.included.iter().map(String::as_str).collect();
@@ -134,21 +196,59 @@ pub fn options(paths: &Paths, inst: &Instance) -> ExportOptions {
     let game = inst.game_dir(paths);
     let files = override_candidates(&game).into_iter()
         .map(|(path, size)| ExportFile { selected: pick(&path, default_on(&path)), path, size }).collect();
-    let local = Manifest::load(paths, inst).local_files(paths, inst).into_iter()
-        .map(|LocalFile { name, kind, path }| ExportLocal { selected: pick(&path, true), name, kind, path }).collect();
-    ExportOptions { name: inst.name.clone(), version: prefs.version.unwrap_or_else(|| "1.0.0".into()), files, local }
+
+    let manifest = Manifest::load(paths, inst);
+    let mut raw: Vec<(String, String, Kind, String)> = manifest.items.iter()
+        .filter(|i| safe_rel(&i.path) && game.join(&i.path).exists())
+        .map(|i| (i.path.clone(), i.title.clone(), i.kind, i.source.key())).collect();
+    raw.extend(manifest.local_files(paths, inst).into_iter().map(|LocalFile { name, kind, path }| (path, name, kind, LOCAL.to_string())));
+
+    // Sections in priority order (sources turned off after), the person's own files last.
+    let mut keys: Vec<String> = raw.iter().map(|r| r.3.clone()).collect();
+    keys.sort_by_key(|k| (k == LOCAL, Source::parse(k).map(|s| c.priority(&s)).unwrap_or(usize::MAX), k.clone()));
+    keys.dedup();
+    let sections: Vec<ExportSection> = keys.into_iter().map(|key| {
+        let (choices, def) = section_choices(&key);
+        let choice = prefs.sections.get(&key).copied().filter(|c| choices.contains(c)).unwrap_or(def);
+        let name = if key == LOCAL { "Your own files".into() } else { Source::parse(&key).map(|s| c.name_of(&s)).unwrap_or_else(|| key.clone()) };
+        ExportSection { key, name, choice, choices }
+    }).collect();
+    let items = raw.into_iter().map(|(path, title, kind, section)| {
+        let s = sections.iter().find(|s| s.key == section).unwrap();
+        // Before sections, a local file left out was in `excluded`.
+        let legacy = (section == LOCAL && excluded.contains(path.as_str())).then_some(Choice::Skip);
+        let choice = prefs.items.get(&path).copied().or(legacy).filter(|c| s.choices.contains(c)).unwrap_or(s.choice);
+        ExportItem { path, title, kind, section, choice }
+    }).collect();
+    ExportOptions { name: inst.name.clone(), version: prefs.version.unwrap_or_else(|| "1.0.0".into()), files, sections, items }
+}
+
+/// Every item's choice for `sel`: its own, else its section's, else the saved one.
+fn item_choices(opts: &ExportOptions, sel: &ExportSelection) -> HashMap<String, Choice> {
+    let legacy = sel.items.is_empty() && sel.sections.is_empty();
+    let local: HashSet<&str> = sel.local.iter().map(String::as_str).collect();
+    opts.items.iter().map(|i| {
+        let s = opts.sections.iter().find(|s| s.key == i.section).unwrap();
+        let choice = if legacy && i.section == LOCAL {
+            if local.contains(i.path.as_str()) { Choice::File } else { Choice::Skip }
+        } else if legacy {
+            i.choice
+        } else {
+            sel.items.get(&i.path).copied().or_else(|| sel.sections.get(&i.section).copied()).unwrap_or(i.choice)
+        };
+        (i.path.clone(), Some(choice).filter(|c| s.choices.contains(c)).unwrap_or(i.choice))
+    }).collect()
 }
 
 /// Remember the selection as differences from the defaults. Choices about
 /// files that no longer exist are kept, in case they come back.
-fn remember(paths: &Paths, inst: &Instance, sel: &ExportSelection) -> Result<()> {
-    let opts = options(paths, inst);
+fn remember(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection) -> Result<()> {
+    let opts = options(c, paths, inst);
     let mut prefs = Prefs::load(paths, inst);
     let files: HashSet<&str> = sel.files.iter().map(String::as_str).collect();
-    let local: HashSet<&str> = sel.local.iter().map(String::as_str).collect();
-    let mut candidates: Vec<(&str, bool, bool)> = opts.files.iter().map(|f| (f.path.as_str(), default_on(&f.path), files.contains(f.path.as_str()))).collect();
-    candidates.extend(opts.local.iter().map(|l| (l.path.as_str(), true, local.contains(l.path.as_str()))));
-    let present: HashSet<&str> = candidates.iter().map(|c| c.0).collect();
+    let candidates: Vec<(&str, bool, bool)> = opts.files.iter().map(|f| (f.path.as_str(), default_on(&f.path), files.contains(f.path.as_str()))).collect();
+    // Content items are remembered below; drop their old include/exclude entries.
+    let present: HashSet<&str> = candidates.iter().map(|c| c.0).chain(opts.items.iter().map(|i| i.path.as_str())).collect();
     prefs.excluded.retain(|p| !present.contains(p.as_str()));
     prefs.included.retain(|p| !present.contains(p.as_str()));
     for (p, def, on) in candidates {
@@ -157,10 +257,26 @@ fn remember(paths: &Paths, inst: &Instance, sel: &ExportSelection) -> Result<()>
     }
     prefs.excluded.sort();
     prefs.included.sort();
+    let choices = item_choices(&opts, sel);
+    for s in &opts.sections {
+        let (_, def) = section_choices(&s.key);
+        match sel.sections.get(&s.key).copied().filter(|c| s.choices.contains(c)) {
+            Some(c) if c != def => { prefs.sections.insert(s.key.clone(), c); }
+            Some(_) => { prefs.sections.remove(&s.key); }
+            None => {}
+        }
+    }
+    for i in &opts.items {
+        let (_, def) = section_choices(&i.section);
+        let section = prefs.sections.get(&i.section).copied().unwrap_or(def);
+        match choices.get(&i.path) {
+            Some(c) if *c != section => { prefs.items.insert(i.path.clone(), *c); }
+            _ => { prefs.items.remove(&i.path); }
+        }
+    }
     prefs.version = Some(sel.version.clone());
     prefs.save(paths, inst)
 }
-
 // ---------- modrinth.index.json ----------
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,7 +334,7 @@ async fn modrinth_urls(http: &Http, sha1s: &[String]) -> Result<HashMap<String, 
     if sha1s.is_empty() { return Ok(out); }
     let url = "https://api.modrinth.com/v2/version_files";
     for chunk in sha1s.chunks(500) {
-        let resp = http.client.post(url).json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
+        let resp = http.post(url).json(&serde_json::json!({ "hashes": chunk, "algorithm": "sha1" }))
             .send().await.map_err(|e| crate::http::net_err(url, e))?;
         let r: HashMap<String, super::modrinth::Version> = Http::check(url, resp).await?.json().await.map_err(|e| crate::http::net_err(url, e))?;
         for (hash, v) in r {
@@ -232,20 +348,42 @@ async fn modrinth_urls(http: &Http, sha1s: &[String]) -> Result<HashMap<String, 
 
 pub(crate) fn safe_rel(p: &str) -> bool { super::modpack::safe_rel(p) }
 
-/// The pack's index entries for installed content, the installed files that
-/// must go into overrides instead (Modrinth doesn't know them), and what was
-/// left out.
-async fn plan(c: &Content, paths: &Paths, inst: &Instance) -> Result<(Vec<PackFile>, Vec<String>, Vec<Skipped>)> {
+/// What goes into the pack.
+pub(crate) struct Plan {
+    /// Index entries (links).
+    pub files: Vec<PackFile>,
+    /// Content files to put in `overrides/`.
+    pub overrides: Vec<String>,
+    pub skipped: Vec<Skipped>,
+    /// Custom sources that links point into, for [`META_FILE`].
+    pub sources: Vec<PackSource>,
+}
+
+/// Decide each content item's place in the pack from `choices` (path →
+/// choice; items not in it are left out).
+async fn plan(c: &Content, paths: &Paths, inst: &Instance, choices: &HashMap<String, Choice>) -> Result<Plan> {
     let game = inst.game_dir(paths);
     let manifest = Manifest::load(paths, inst);
     struct Item { path: String, title: String, kind: Kind, source: Source, version_id: String, sha1: String, sha512: String, size: u64 }
+    let mut out = Plan { files: vec![], overrides: vec![], skipped: vec![], sources: vec![] };
     let mut items = vec![];
     for i in &manifest.items {
         if !safe_rel(&i.path) { continue; }
+        match choices.get(&i.path) {
+            Some(Choice::Reference) => {}
+            Some(Choice::File) => { out.overrides.push(i.path.clone()); continue; }
+            _ => continue,
+        }
         let Ok((sha1, sha512, size)) = hashes(&game.join(&i.path)) else { continue }; // removed by hand
-        items.push(Item { path: i.path.clone(), title: i.title.clone(), kind: i.kind, source: i.source, version_id: i.version_id.clone(), sha1, sha512, size });
+        items.push(Item { path: i.path.clone(), title: i.title.clone(), kind: i.kind, source: i.source.clone(), version_id: i.version_id.clone(), sha1, sha512, size });
     }
-    let sha1s: Vec<String> = items.iter().map(|i| i.sha1.clone()).collect();
+    // The person's own files.
+    for l in manifest.local_files(paths, inst) {
+        if choices.get(&l.path) == Some(&Choice::File) { out.overrides.push(l.path); }
+    }
+
+    // Modrinth and CurseForge items: a Modrinth link when Modrinth has the file.
+    let sha1s: Vec<String> = items.iter().filter(|i| !matches!(i.source, Source::Custom(_))).map(|i| i.sha1.clone()).collect();
     let known = modrinth_urls(&c.http, &sha1s).await
         .map_err(|e| Error::Other(format!("Couldn't look the mods up on Modrinth, so the pack wasn't made: {e}")))?;
 
@@ -264,23 +402,44 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance) -> Result<(Vec<PackFi
         }
     }
 
-    let mut files = vec![];
-    let mut overrides = vec![];
-    let mut skipped = vec![];
     for i in items {
-        if let Some(url) = known.get(&i.sha1) {
-            files.push(pack_file(&i.path, i.kind, i.sha1, i.sha512, i.size, url.clone()));
-            continue;
-        }
-        match i.source {
+        match &i.source {
+            Source::Custom(id) => {
+                // The source's own link for this exact file (by hash, else by version).
+                let snap = c.snapshot(id).await.ok();
+                let url = snap.as_ref().and_then(|s| s.url_of(&i.sha1, &i.sha512).or_else(|| {
+                    s.version(&i.source, "", &i.version_id).ok().filter(|f| f.sha1.as_deref().is_none_or(|h| h.eq_ignore_ascii_case(&i.sha1))).and_then(|f| f.url)
+                }));
+                match url {
+                    Some(url) => {
+                        let cs = c.custom_source(id).ok();
+                        let ps = out.sources.iter_mut().find(|s| s.id == *id);
+                        match (ps, cs) {
+                            (Some(ps), _) => ps.files.push(i.path.clone()),
+                            (None, Some(cs)) => out.sources.push(PackSource {
+                                id: id.clone(), name: cs.config.name.clone(), url: cs.config.url.clone().unwrap_or_default(),
+                                git_ref: cs.config.git_ref.clone(), host: Some(cs.location.kind), files: vec![i.path.clone()],
+                            }),
+                            (None, None) => {}
+                        }
+                        out.files.push(pack_file(&i.path, i.kind, i.sha1, i.sha512, i.size, url));
+                    }
+                    // The source doesn't list this file (any more): ship the file itself.
+                    None => out.overrides.push(i.path),
+                }
+            }
+            _ if known.contains_key(&i.sha1) => {
+                let url = known[&i.sha1].clone();
+                out.files.push(pack_file(&i.path, i.kind, i.sha1, i.sha512, i.size, url));
+            }
             // Not on Modrinth under this hash (e.g. an unidentified modpack file): ship the file itself.
-            Source::Modrinth => overrides.push(i.path),
+            Source::Modrinth => out.overrides.push(i.path),
             Source::CurseForge => {
                 let page = format!("https://www.curseforge.com/projects/{}", manifest.items.iter().find(|m| m.path == i.path).map(|m| m.project_id.as_str()).unwrap_or(""));
                 match cf_urls.get(&i.version_id) {
-                    Some(Some(url)) => files.push(pack_file(&i.path, i.kind, i.sha1, i.sha512, i.size, url.clone())),
-                    Some(None) => skipped.push(Skipped { title: i.title, reason: "The author only allows downloads from CurseForge's website".into(), url: Some(page) }),
-                    None => skipped.push(Skipped {
+                    Some(Some(url)) => out.files.push(pack_file(&i.path, i.kind, i.sha1, i.sha512, i.size, url.clone())),
+                    Some(None) => out.skipped.push(Skipped { title: i.title, reason: "The author only allows downloads from CurseForge's website".into(), url: Some(page) }),
+                    None => out.skipped.push(Skipped {
                         title: i.title,
                         reason: cf_problem.clone().unwrap_or_else(|| "CurseForge doesn't list this file any more".into()),
                         url: Some(page),
@@ -289,7 +448,7 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance) -> Result<(Vec<PackFi
             }
         }
     }
-    Ok((files, overrides, skipped))
+    Ok(out)
 }
 
 /// Perfect Launcher's own metadata at the root of a pack (outside `overrides/`,
@@ -298,7 +457,25 @@ pub const META_FILE: &str = "perfectlauncher.json";
 /// The instance's picture icon in a pack, next to [`META_FILE`].
 pub const META_PICTURE: &str = "perfectlauncher-icon.png";
 
-/// What [`META_FILE`] says about the instance's icon.
+/// A custom source a pack's links point into: enough to add it on import.
+/// Never carries an API key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PackSource {
+    /// Its id where the pack was made (only to tell sources apart in this file).
+    pub id: String,
+    pub name: String,
+    /// The repository address.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostKind>,
+    /// Pack paths (`files[].path` in modrinth.index.json) that link into it.
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// What [`META_FILE`] says about the instance's icon and custom sources.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PackMeta {
     pub version: u32,
@@ -308,12 +485,20 @@ pub struct PackMeta {
     pub symbol: Option<String>,
     /// [`META_PICTURE`] when the instance has a picture icon, shown or not.
     pub picture: Option<String>,
+    /// Custom sources that files in the pack come from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<PackSource>,
 }
 
 /// The root files that carry an instance's icon: [`META_FILE`], the picture
 /// as [`META_PICTURE`], and `icon.png` for other launchers (the picture, or
 /// `symbol_png` — the symbol icon rendered by the UI — when a symbol is shown).
 pub fn icon_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
+    root_files(paths, inst, symbol_png, vec![])
+}
+
+/// [`icon_files`], with the custom sources the pack uses in [`META_FILE`].
+pub fn root_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>, sources: Vec<PackSource>) -> Vec<(String, Vec<u8>)> {
     use crate::instance::{icon_picture_file, is_symbol_icon};
     let mut i = inst.clone();
     i.remember_icon();
@@ -326,7 +511,7 @@ pub fn icon_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>) -> 
         Some(x) if icon_picture_file(x).is_some() && picture.is_some() => "picture",
         _ => "default",
     };
-    let meta = PackMeta { version: 1, icon: shown.into(), symbol, picture: picture.as_ref().map(|_| META_PICTURE.to_string()) };
+    let meta = PackMeta { version: 1, icon: shown.into(), symbol, picture: picture.as_ref().map(|_| META_PICTURE.to_string()), sources };
     let mut out = vec![(META_FILE.to_string(), serde_json::to_vec_pretty(&meta).unwrap())];
     if let Some(p) = &picture { out.push((META_PICTURE.to_string(), p.clone())); }
     match shown {
@@ -399,18 +584,20 @@ fn dependencies(inst: &Instance) -> Result<HashMap<String, String>> {
 /// Remember the selection, then build the pack at `dest`. `symbol_png` is the
 /// instance's symbol icon rendered as a PNG (for other launchers' `icon.png`).
 pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection, dest: &Path, symbol_png: Option<&[u8]>) -> Result<Exported> {
-    remember(paths, inst, sel)?;
+    let opts = options(c, paths, inst);
+    let choices = item_choices(&opts, sel);
+    remember(c, paths, inst, sel)?;
     let deps = dependencies(inst)?;
-    let (files, mut overrides, skipped) = plan(c, paths, inst).await?;
+    let plan = plan(c, paths, inst, &choices).await?;
     // Only paths that are still offered, so a crafted selection can't pull in saves or the launcher's files.
-    let opts = options(paths, inst);
-    let allowed: HashSet<&str> = opts.files.iter().map(|f| f.path.as_str()).chain(opts.local.iter().map(|l| l.path.as_str())).collect();
-    overrides.extend(sel.files.iter().chain(sel.local.iter()).filter(|p| allowed.contains(p.as_str())).cloned());
+    let allowed: HashSet<&str> = opts.files.iter().map(|f| f.path.as_str()).chain(opts.items.iter().map(|i| i.path.as_str())).collect();
+    let mut overrides: Vec<String> = plan.overrides.into_iter().filter(|p| allowed.contains(p.as_str())).collect();
+    overrides.extend(sel.files.iter().filter(|p| allowed.contains(p.as_str())).cloned());
     let name = if sel.name.trim().is_empty() { inst.name.clone() } else { sel.name.trim().to_string() };
     let version = if sel.version.trim().is_empty() { "1.0.0".to_string() } else { sel.version.trim().to_string() };
-    let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files, dependencies: deps };
-    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides, &icon_files(paths, inst, symbol_png))?;
-    Ok(Exported { path: dest.display().to_string(), size, skipped })
+    let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files: plan.files, dependencies: deps };
+    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides, &root_files(paths, inst, symbol_png, plan.sources))?;
+    Ok(Exported { path: dest.display().to_string(), size, skipped: plan.skipped })
 }
 
 #[cfg(test)]
@@ -435,24 +622,69 @@ mod tests {
                   "crash-reports/c.txt", "mods/mine.jar", ".fabric/x", "config/.hidden"] {
             put(&game, f, b"x");
         }
-        let o = options(&paths, &inst);
+        let c = Content::new(Http::new(), None);
+        let o = options(&c, &paths, &inst);
         let files: Vec<(&str, bool)> = o.files.iter().map(|f| (f.path.as_str(), f.selected)).collect();
         assert_eq!(files, [("config/a.toml", true), ("config/sub/b.json", true), ("options.txt", false)]);
-        assert_eq!(o.local.len(), 1);
-        assert!(o.local[0].selected);
+        assert_eq!(o.items.len(), 1);
+        assert_eq!((o.items[0].section.as_str(), o.items[0].choice), (LOCAL, Choice::File));
+        assert_eq!(o.sections.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), [LOCAL]);
 
-        // Exclude the local mod and a config, include options.txt.
-        let sel = ExportSelection { name: "Pack".into(), version: "2.0".into(), files: vec!["config/sub/b.json".into(), "options.txt".into()], local: vec![] };
-        remember(&paths, &inst, &sel).unwrap();
+        // Exclude the local mod (an old-style selection) and a config, include options.txt.
+        let sel = ExportSelection { name: "Pack".into(), version: "2.0".into(), files: vec!["config/sub/b.json".into(), "options.txt".into()],
+            local: vec![], sections: HashMap::new(), items: HashMap::new() };
+        remember(&c, &paths, &inst, &sel).unwrap();
         assert!(paths.instance_dir(&inst.id).join(".perfectlauncher/export.json").exists());
         put(&game, "mods/new.jar", b"y");
-        let o = options(&paths, &inst);
+        let o = options(&c, &paths, &inst);
         assert_eq!(o.version, "2.0");
         let files: Vec<(&str, bool)> = o.files.iter().map(|f| (f.path.as_str(), f.selected)).collect();
         assert_eq!(files, [("config/a.toml", false), ("config/sub/b.json", true), ("options.txt", true)]);
-        let local: Vec<(&str, bool)> = o.local.iter().map(|l| (l.path.as_str(), l.selected)).collect();
-        // A local mod added later defaults to included.
-        assert_eq!(local, [("mods/mine.jar", false), ("mods/new.jar", true)]);
+        let local: Vec<(&str, Choice)> = o.items.iter().map(|l| (l.path.as_str(), l.choice)).collect();
+        // A local mod added later gets the section's choice.
+        assert_eq!(local, [("mods/mine.jar", Choice::Skip), ("mods/new.jar", Choice::File)]);
+    }
+
+    #[test]
+    fn sections_follow_priority_and_remember_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "Pack", "1.21.4", Loader { kind: LoaderKind::Fabric, version: Some("0.16.14".into()) });
+        inst.save(&paths).unwrap();
+        let game = inst.game_dir(&paths);
+        for f in ["mods/mr.jar", "mods/cf.jar", "mods/friend.jar", "mods/friend2.jar", "mods/mine.jar"] { put(&game, f, b"x"); }
+        let item = |source: Source, path: &str| Installed { source, project_id: path.into(), version_id: "v".into(), version_name: "1".into(),
+            title: path.into(), kind: Kind::Mod, path: path.into(), dependency: false, locked: false, icon: None, requires: vec![] };
+        let friends = Source::Custom("friends".into());
+        Manifest { items: vec![item(Source::Modrinth, "mods/mr.jar"), item(Source::CurseForge, "mods/cf.jar"),
+            item(friends.clone(), "mods/friend.jar"), item(friends.clone(), "mods/friend2.jar")] }.save(&paths, &inst).unwrap();
+        // Priority: the custom source first, then CurseForge, then Modrinth.
+        let mut list = vec![crate::content::custom::SourceConfig { id: "friends".into(), name: "Friends' Mods".into(), color: "lavender".into(), enabled: true,
+            url: Some("https://github.com/me/friends".into()), git_ref: None, host: None }];
+        list.extend(crate::content::custom::builtins().into_iter().rev());
+        let c = Content::configured(Http::new(), &list, &HashMap::new(), None);
+        let o = options(&c, &paths, &inst);
+        let keys: Vec<(&str, &str, Choice)> = o.sections.iter().map(|s| (s.key.as_str(), s.name.as_str(), s.choice)).collect();
+        assert_eq!(keys, [("custom:friends", "Friends' Mods", Choice::Reference), ("curseforge", "CurseForge", Choice::Reference),
+            ("modrinth", "Modrinth", Choice::Reference), (LOCAL, "Your own files", Choice::File)]);
+        assert_eq!(o.sections[0].choices, [Choice::Reference, Choice::File, Choice::Skip]);
+        assert_eq!(o.sections[1].choices, [Choice::Reference, Choice::Skip]);
+
+        // Embed the custom source's files, but leave one out; skip CurseForge.
+        let sel = ExportSelection { name: "Pack".into(), version: "1".into(), files: vec![], local: vec![],
+            sections: HashMap::from([("custom:friends".into(), Choice::File), ("curseforge".into(), Choice::Skip)]),
+            items: HashMap::from([("mods/friend2.jar".into(), Choice::Skip), ("mods/mine.jar".into(), Choice::Skip)]) };
+        let choices = item_choices(&o, &sel);
+        assert_eq!((choices["mods/friend.jar"], choices["mods/friend2.jar"], choices["mods/cf.jar"], choices["mods/mr.jar"], choices["mods/mine.jar"]),
+            (Choice::File, Choice::Skip, Choice::Skip, Choice::Reference, Choice::Skip));
+        remember(&c, &paths, &inst, &sel).unwrap();
+        let o = options(&c, &paths, &inst);
+        let got: HashMap<&str, Choice> = o.items.iter().map(|i| (i.path.as_str(), i.choice)).collect();
+        assert_eq!(got, HashMap::from([("mods/friend.jar", Choice::File), ("mods/friend2.jar", Choice::Skip), ("mods/cf.jar", Choice::Skip),
+            ("mods/mr.jar", Choice::Reference), ("mods/mine.jar", Choice::Skip)]));
+        // A choice a section doesn't offer falls back to the section's.
+        let bad = ExportSelection { items: HashMap::from([("mods/mr.jar".into(), Choice::File)]), ..sel };
+        assert_eq!(item_choices(&o, &bad)["mods/mr.jar"], Choice::Reference);
     }
 
     /// Serve one file over HTTP on localhost, for the import side of the round trip.
@@ -504,12 +736,12 @@ mod tests {
         let pack = dir.path().join("out/rt.mrpack");
         let local: Vec<String> = Manifest::load(&paths, &inst).local_files(&paths, &inst).into_iter().map(|l| l.path).collect();
         assert_eq!(local, ["datapacks/dp.zip", "resourcepacks/Folder Pack", "mods/mine.jar", "datapacks/My DP"]);
-        assert!(!options(&paths, &inst).files.iter().any(|f| f.path.starts_with("datapacks/")), "data packs are offered as local items, not config");
+        assert!(!options(&Content::new(Http::new(), None), &paths, &inst).files.iter().any(|f| f.path.starts_with("datapacks/")), "data packs are offered as local items, not config");
         let mut overrides = vec!["config/sodium.json".to_string(), "options.txt".into()];
         overrides.extend(local);
         write_mrpack(&pack, &index, &game, &overrides, &[]).unwrap();
 
-        let c = Content { http: Http::new(), curseforge_key: None };
+        let c = Content::new(Http::new(), None);
         let r = crate::content::modpack::import_file(&c, &paths, &pack).await.unwrap();
         let new = r.instance;
         assert_ne!(new.id, inst.id);
