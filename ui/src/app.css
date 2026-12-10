@@ -17,3 +17,6 @@ input, textarea { user-select: text; }
 .logbar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: -8px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Dialogs take focus themselves (see lib/dialogKeys.ts) so Enter submits them; no ring for that. */
+[role="dialog"]:focus { outline: none; }

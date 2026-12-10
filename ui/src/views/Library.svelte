@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { app, launch, timeAgo, stageLabel, stopGame } from "../lib/state.svelte";
+  import { onMount, tick } from "svelte";
+  import { app, launch, timeAgo, stageLabel, stopGame, runningFor, refreshInstances, toast } from "../lib/state.svelte";
   import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
-  import { refreshInstances, toast } from "../lib/state.svelte";
+  import { duplicateInstance, openInstanceFolder, packReady, requestAction } from "../lib/instanceActions";
+  import { addShortcut, shortcutOptions } from "../lib/shortcuts";
   import ReceiveDialog from "../components/ReceiveDialog.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
@@ -20,12 +22,38 @@
       const r = await api.importModpackFile(path);
       await refreshInstances();
       app.selected = r.instance.id;
-      toast(r.manual.length ? `${r.instance.name} imported. ${r.manual.length} file(s) must be downloaded from CurseForge's site.` : `${r.instance.name} imported`);
+      packReady(r.instance, "is imported", r.manual.length, launch);
     } catch (e) { toast(String(e), true); }
     finally { importing = false; }
   }
+
+  // ---------- sorting and searching ----------
+  type SortBy = "played" | "name" | "version" | "created";
+  const sortLabels: Record<SortBy, string> = { played: "Recently played", name: "Name", version: "Minecraft version", created: "Date created" };
+  let sortBy = $state<SortBy>((localStorage.getItem("library-sort") as SortBy) || "played");
+  $effect(() => { localStorage.setItem("library-sort", sortBy); });
+  /** Newest Minecraft first: release numbers compared part by part, snapshots after releases. */
+  function versionKey(v: string): number[] {
+    const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(v);
+    return m ? [1, +m[1], +m[2], +(m[3] ?? 0)] : [0, 0, 0, 0];
+  }
+  const time = (s: string | null) => (s ? new Date(s).getTime() : 0);
+  function compare(a: Instance, b: Instance): number {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const byName = a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    switch (sortBy) {
+      case "name": return byName;
+      case "created": return time(b.created) - time(a.created) || byName;
+      case "version": {
+        const [x, y] = [versionKey(a.minecraft), versionKey(b.minecraft)];
+        for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return y[i] - x[i];
+        return b.minecraft.localeCompare(a.minecraft) || byName;
+      }
+      default: return time(b.last_played) - time(a.last_played) || byName;
+    }
+  }
   let query = $state("");
-  let filtered = $derived(app.instances.filter((i) => i.name.toLowerCase().includes(query.toLowerCase())));
+  let filtered = $derived(app.instances.filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase())).sort(compare));
   let selected = $derived(app.instances.find((i) => i.id === app.selected) ?? null);
 
   function subtitle(i: Instance) {
@@ -36,6 +64,32 @@
     const p = app.progress[id];
     return p && p.total > 0 ? Math.round((p.done / p.total) * 100) : null;
   }
+
+  // Update badges: every instance is checked at most once a day in the background.
+  onMount(() => {
+    api.updateCounts().then((c) => { for (const [id, n] of Object.entries(c)) app.updateCounts[id] ??= n; }).catch(() => {});
+  });
+
+  async function togglePin(inst: Instance) {
+    try { await api.updateInstance({ ...($state.snapshot(inst) as Instance), pinned: !inst.pinned }); await refreshInstances(); }
+    catch (e) { toast(String(e), true); }
+  }
+
+  // ---------- right-click menu ----------
+  let ctx = $state<Instance | null>(null);
+  let anchor = $state<HTMLElement>();
+  let ctxMenu = $state<HTMLElement & { show: (t: HTMLElement) => Promise<void> }>();
+  let shortcutDests = $state<{ id: string; label: string }[]>([]);
+  shortcutOptions().then((o) => (shortcutDests = o.destinations));
+  async function openContext(e: MouseEvent, inst: Instance) {
+    e.preventDefault();
+    ctx = inst;
+    if (!anchor || !ctxMenu) return;
+    anchor.style.left = `${e.clientX}px`;
+    anchor.style.top = `${e.clientY}px`;
+    await tick();
+    ctxMenu.show(anchor);
+  }
 </script>
 
 <div class="page" class:split={selected}>
@@ -45,7 +99,18 @@
       <div class="search">
         <m3e-icon variant="rounded" name="search"></m3e-icon>
         <input placeholder="Search instances" bind:value={query} />
+        {#if query}<button class="clear" onclick={() => (query = "")} aria-label="Clear search"><m3e-icon variant="rounded" name="close"></m3e-icon></button>{/if}
       </div>
+      <m3e-icon-button aria-label="Sort: {sortLabels[sortBy]}" title="Sort: {sortLabels[sortBy]}">
+        <m3e-menu-trigger for="sort-menu"><m3e-icon variant="rounded" name="sort"></m3e-icon></m3e-menu-trigger>
+      </m3e-icon-button>
+      <m3e-menu id="sort-menu">
+        {#each Object.entries(sortLabels) as [k, label] (k)}
+          <m3e-menu-item onclick={() => (sortBy = k as SortBy)} checked={sortBy === k || undefined}>
+            {label}{#if sortBy === k}<m3e-icon variant="rounded" slot="trailing-icon" name="check"></m3e-icon>{/if}
+          </m3e-menu-item>
+        {/each}
+      </m3e-menu>
       <m3e-button variant="tonal" size="medium" disabled={importing}>
         <m3e-menu-trigger for="import-menu"><m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>Import</m3e-menu-trigger>
       </m3e-button>
@@ -62,24 +127,36 @@
       <div class="empty">
         <m3e-icon variant="rounded" name="deployed_code" class="big"></m3e-icon>
         <m3e-heading variant="title" size="large">No instances yet</m3e-heading>
-        <p>Create one to pick a Minecraft version and mod loader, or install a modpack from Browse.</p>
+        <p>Create one to pick a Minecraft version and mod loader, install a modpack from Browse, or drop a modpack file here.</p>
         <m3e-button variant="tonal" onclick={() => (creating = true)}>Create your first instance</m3e-button>
+      </div>
+    {:else if filtered.length === 0}
+      <div class="empty">
+        <m3e-icon variant="rounded" name="search_off" class="big"></m3e-icon>
+        <m3e-heading variant="title" size="large">No instances match “{query.trim()}”</m3e-heading>
+        <m3e-button variant="text" onclick={() => (query = "")}>Clear search</m3e-button>
       </div>
     {:else}
       <div class="items">
         {#each filtered as inst (inst.id)}
           {@const progress = app.progress[inst.id]}
           {@const running = app.running.includes(inst.id)}
-          <div class="row" class:active={app.selected === inst.id}>
+          {@const ups = app.updateCounts[inst.id] ?? 0}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="row" class:active={app.selected === inst.id} class:drop-target={app.dropTarget === inst.id} data-instance={inst.id} oncontextmenu={(e) => openContext(e, inst)}>
             <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={`Open ${inst.name}`}></button>
             <InstanceIcon instance={inst} />
             <div class="text">
-              <div class="name">{inst.name}</div>
+              <div class="name">
+                <span class="nm">{inst.name}</span>
+                {#if inst.pinned}<m3e-icon variant="rounded" name="keep" filled class="pin" title="Pinned"></m3e-icon>{/if}
+                {#if ups && !progress && !running}<span class="badge" title="Content updates are available">{ups === 1 ? "1 update" : `${ups} updates`}</span>{/if}
+              </div>
               <div class="sub">
                 {#if progress}
                   {stageLabel[progress.stage] ?? progress.stage}{pct(inst.id) !== null ? ` · ${pct(inst.id)}%` : "…"}
                 {:else if running}
-                  <span class="live"></span> Running
+                  <span class="live"></span> Running{runningFor(inst.id) ? ` · ${runningFor(inst.id)}` : ""}
                 {:else}
                   {subtitle(inst)} · {timeAgo(inst.last_played)}
                 {/if}
@@ -108,6 +185,45 @@
   {/if}
 </div>
 
+<div class="anchor" bind:this={anchor}></div>
+<m3e-menu id="row-menu" bind:this={ctxMenu}>
+  {#if ctx}
+    {@const c = ctx}
+    {@const running = app.running.includes(c.id)}
+    {#if running}
+      <m3e-menu-item onclick={() => stopGame(c.id)}><m3e-icon variant="rounded" slot="icon" name="stop"></m3e-icon>{app.stopping[c.id] ? "Force quit" : "Stop"}</m3e-menu-item>
+    {:else}
+      <m3e-menu-item disabled={!!app.progress[c.id]} onclick={() => launch(c.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>Play</m3e-menu-item>
+    {/if}
+    <m3e-menu-item onclick={() => openInstanceFolder(c)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Open folder</m3e-menu-item>
+    <m3e-menu-item onclick={() => togglePin(c)}><m3e-icon variant="rounded" slot="icon" name="keep"></m3e-icon>{c.pinned ? "Unpin" : "Pin to top"}</m3e-menu-item>
+    <m3e-menu-item onclick={() => duplicateInstance(c)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "retarget")}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
+    {#if shortcutDests.length}
+      <m3e-menu-item>
+        <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
+        <m3e-menu-trigger for="row-shortcut-menu">Add shortcut</m3e-menu-trigger>
+      </m3e-menu-item>
+    {/if}
+    <m3e-menu-item>
+      <m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>
+      <m3e-menu-trigger for="row-export-menu">Export</m3e-menu-trigger>
+    </m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete…</m3e-menu-item>
+  {/if}
+</m3e-menu>
+<m3e-menu id="row-shortcut-menu">
+  {#each shortcutDests as d (d.id)}
+    <m3e-menu-item onclick={() => ctx && addShortcut(ctx, d.id)}>
+      <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{d.label}
+    </m3e-menu-item>
+  {/each}
+</m3e-menu>
+<m3e-menu id="row-export-menu">
+  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
+  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
+</m3e-menu>
+
 {#if creating}
   <NewInstance onclose={() => (creating = false)} />
 {/if}
@@ -119,30 +235,37 @@
   .page { display: grid; grid-template-columns: 1fr; height: 100%; }
   .page.split { grid-template-columns: minmax(360px, 1fr) minmax(380px, 1.1fr); }
   .list-pane { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-  header { display: flex; align-items: center; gap: 16px; padding: 28px 28px 12px; flex-wrap: wrap; }
+  header { display: flex; align-items: center; gap: 12px; padding: 28px 28px 12px; flex-wrap: wrap; }
   header m3e-heading { flex: 1 0 auto; }
   .search {
-    display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; border-radius: 24px;
+    display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 8px 0 16px; border-radius: 24px;
     background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant);
     min-width: 200px; flex: 0 1 260px;
   }
   .search input { border: 0; outline: 0; background: transparent; color: var(--md-sys-color-on-surface); font: inherit; width: 100%; }
+  .clear { border: 0; background: none; color: inherit; cursor: pointer; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 16px; flex: none; }
+  .clear:hover { background: var(--md-sys-color-surface-container-highest); }
   .items { overflow: auto; padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 4px; }
   .row {
     position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 16px 12px 12px;
-    border-radius: 20px; transition: background 200ms, border-radius 300ms;
+    border-radius: 20px; transition: background 200ms, border-radius 300ms, box-shadow 200ms;
   }
   .row:hover { background: var(--md-sys-color-surface-container-low); }
   .row.active { background: var(--md-sys-color-secondary-container); border-radius: 28px; }
+  .row.drop-target { box-shadow: inset 0 0 0 3px var(--md-sys-color-primary); background: var(--md-sys-color-primary-container); border-radius: 28px; }
   .hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; border-radius: inherit; }
   .row > :not(.hit) { position: relative; pointer-events: none; }
   .row > m3e-button { pointer-events: auto; }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .name { font-size: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name { font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pin { --m3e-icon-size: 16px; color: var(--md-sys-color-primary); flex: none; }
+  .badge { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .sub { font-size: 14px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 6px; }
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--md-sys-color-primary); animation: pulse 1.4s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 32px; color: var(--md-sys-color-on-surface-variant); }
   .empty p { max-width: 360px; margin: 0 0 8px; }
   .empty .big { --m3e-icon-size: 64px; color: var(--md-sys-color-primary); }
+  .anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; }
 </style>

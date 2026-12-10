@@ -24,7 +24,7 @@ pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
     }
     let url = format!("{API}/search?query={}&facets={}&limit={}&offset={}&index={}",
         enc(&q.text), enc(&format!("[{}]", facets.join(","))), q.limit.clamp(1, 100), q.offset,
-        if q.text.trim().is_empty() { "downloads" } else { "relevance" });
+        match q.sort() { super::Sort::Downloads => "downloads", super::Sort::Updated => "updated", super::Sort::Relevance => "relevance" });
     let r: SearchResp = http.get_json(&url).await?;
     Ok((r.hits.into_iter().map(|h| Hit {
         source: Source::Modrinth,

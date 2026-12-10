@@ -13,6 +13,9 @@
   import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
   import { addShortcut, shortcutOptions } from "../lib/shortcuts";
   import CrashPanel from "./instance/CrashPanel.svelte";
+  import DeleteInstanceDialog from "../components/DeleteInstanceDialog.svelte";
+  import { duplicateInstance, openInstanceFolder } from "../lib/instanceActions";
+  import { showInFiles } from "../lib/platform";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   type Tab = "content" | "worlds" | "screenshots" | "logs" | "settings";
@@ -33,17 +36,20 @@
   let exporting = $state<"mrpack" | "p2p" | null>(null);
   let retargeting = $state(false);
   let reload = $state(0); // bumps to remount the tabs after a version change
-  async function duplicate() {
-    try {
-      const copy = await api.duplicateInstance(instance.id);
-      await refreshInstances();
-      app.selected = copy.id;
-      toast(`Made ${copy.name}`);
-    } catch (e) { toast(String(e), true); }
-  }
-  async function folder() {
-    try { await openPath(await api.instanceFolder(instance.id)); } catch (e) { toast(String(e), true); }
-  }
+  const duplicate = () => duplicateInstance(instance);
+  const folder = () => openInstanceFolder(instance);
+  let deleting = $state(false);
+  // Dialogs asked for elsewhere (the Library's right-click menu, the Settings tab).
+  $effect(() => {
+    const a = app.instanceAction;
+    if (!a || a.id !== instance.id) return;
+    app.instanceAction = null;
+    if (a.action === "retarget") retargeting = true;
+    else if (a.action === "export-mrpack") exporting = "mrpack";
+    else if (a.action === "export-p2p") exporting = "p2p";
+    else if (a.action === "delete") deleting = true;
+    else if (a.action === "icon") pickingIcon = true;
+  });
   let shortcutDests = $state<{ id: string; label: string }[]>([]);
   shortcutOptions().then((o) => (shortcutDests = o.destinations));
 </script>
@@ -75,7 +81,7 @@
     {:else}
       <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play</m3e-button>
     {/if}
-    <m3e-button variant="outlined" size="medium" onclick={folder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
+    <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
     <m3e-button variant="outlined" size="medium">
       <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>Export</m3e-menu-trigger>
     </m3e-button>
@@ -89,6 +95,7 @@
     <m3e-menu id="instance-menu">
       <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
       <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
+      <m3e-menu-item onclick={() => (deleting = true)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete…</m3e-menu-item>
       {#if shortcutDests.length}
         <m3e-menu-item>
           <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
@@ -126,6 +133,9 @@
   {/key}
 </section>
 
+{#if deleting}
+  {#key instance.id}<DeleteInstanceDialog {instance} onclose={() => (deleting = false)} />{/key}
+{/if}
 {#if pickingIcon}
   <IconPicker {instance} onclose={() => (pickingIcon = false)} />
 {/if}

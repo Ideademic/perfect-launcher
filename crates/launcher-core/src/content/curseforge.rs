@@ -52,7 +52,8 @@ impl<'a> Client<'a> {
     pub async fn search(&self, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
         let mut path = format!("/mods/search?gameId={MINECRAFT}&classId={}&searchFilter={}&sortField={}&sortOrder=desc&pageSize={}&index={}",
             class_id(q.kind), url::form_urlencoded::byte_serialize(q.text.as_bytes()).collect::<String>(),
-            if q.text.trim().is_empty() { 6 } else { 1 }, q.limit.clamp(1, 50), q.offset);
+            // 1 relevance ("featured"), 3 last updated, 6 total downloads.
+            match q.sort() { super::Sort::Downloads => 6, super::Sort::Updated => 3, super::Sort::Relevance => 1 }, q.limit.clamp(1, 50), q.offset);
         if let Some(mc) = &q.minecraft { path.push_str(&format!("&gameVersion={mc}")); }
         if matches!(q.kind, Kind::Mod | Kind::Modpack) {
             if let Some(t) = q.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
@@ -107,6 +108,51 @@ impl<'a> Client<'a> {
         };
         Ok(super::ProjectInfo { title: r.data.name, slug: r.data.slug, kind })
     }
+}
+
+/// A file CurseForge recognised by its fingerprint.
+pub struct KnownFile { pub project_id: String, pub version_id: String, pub version_name: String, pub title: String, pub requires: Vec<String> }
+
+/// Look up files by fingerprint (see `identify::curseforge_fingerprint`). Unknown ones are left out.
+pub(crate) async fn fingerprints(c: &Client<'_>, fps: &[u32]) -> Result<std::collections::HashMap<u32, KnownFile>> {
+    use std::collections::HashMap;
+    #[derive(Deserialize)] #[serde(rename_all = "camelCase")]
+    struct Res { #[serde(default)] exact_matches: Vec<Exact> }
+    #[derive(Deserialize)]
+    struct Exact { file: File }
+    #[derive(Deserialize)] #[serde(rename_all = "camelCase")]
+    struct FileFp { file_fingerprint: u32 }
+    let mut out = HashMap::new();
+    if fps.is_empty() { return Ok(out); }
+    let mut files = vec![];
+    let url = format!("{API}/fingerprints/{MINECRAFT}");
+    for chunk in fps.chunks(500) {
+        let resp = c.http.client.post(&url).header("x-api-key", c.key).header("Accept", "application/json")
+            .json(&serde_json::json!({ "fingerprints": chunk })).send().await.map_err(|e| net_err(&url, e))?;
+        if matches!(resp.status().as_u16(), 401 | 403) { return Err(Error::Other("CurseForge rejected the API key.".into())); }
+        // Each match's file carries its fingerprint; read it alongside the regular fields.
+        let v: serde_json::Value = Http::check(&url, resp).await?.json().await.map_err(|e| net_err(&url, e))?;
+        let r: Data<Res> = serde_json::from_value(v.clone()).map_err(|e| Error::Json { what: url.clone(), source: e })?;
+        let fps: Vec<u32> = v["data"]["exactMatches"].as_array().into_iter().flatten()
+            .map(|m| serde_json::from_value::<FileFp>(m["file"].clone()).map(|f| f.file_fingerprint).unwrap_or(0)).collect();
+        files.extend(r.data.exact_matches.into_iter().zip(fps).map(|(m, fp)| (fp, m.file)));
+    }
+    // Project names, in one request.
+    let mut ids: Vec<u64> = files.iter().map(|(_, f)| f.mod_id).collect();
+    ids.sort(); ids.dedup();
+    let murl = format!("{API}/mods");
+    let resp = c.http.client.post(&murl).header("x-api-key", c.key).header("Accept", "application/json")
+        .json(&serde_json::json!({ "modIds": ids })).send().await.map_err(|e| net_err(&murl, e))?;
+    let mods: Data<Vec<Mod>> = Http::check(&murl, resp).await?.json().await.map_err(|e| net_err(&murl, e))?;
+    let names: HashMap<u64, String> = mods.data.into_iter().map(|m| (m.id, m.name)).collect();
+    for (fp, f) in files {
+        out.insert(fp, KnownFile {
+            project_id: f.mod_id.to_string(), version_id: f.id.to_string(), version_name: f.display_name.clone(),
+            title: names.get(&f.mod_id).cloned().unwrap_or_default(),
+            requires: f.dependencies.iter().filter(|d| d.relation_type == 3).map(|d| d.mod_id.to_string()).collect(),
+        });
+    }
+    Ok(out)
 }
 
 fn hit(m: Mod) -> Hit {

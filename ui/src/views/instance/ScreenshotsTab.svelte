@@ -113,7 +113,7 @@
 
 {#if confirmDelete}
   {@const s = confirmDelete}
-  <Modal title="Delete screenshot?" onclose={() => !deleting && (confirmDelete = null)} busy={deleting}>
+  <Modal title="Delete screenshot?" onclose={() => !deleting && (confirmDelete = null)} busy={deleting} onsubmit={() => remove(s)}>
     <p class="text">{s.name} moves to the {trashName}.</p>
     {#snippet actions()}
       <m3e-button variant="text" disabled={deleting} onclick={() => (confirmDelete = null)}>Cancel</m3e-button>

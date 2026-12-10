@@ -2,8 +2,10 @@
 //! behind one set of types so the UI shows a single combined list.
 
 pub mod curseforge;
+pub mod dropped;
 pub mod export;
 pub mod icons;
+pub mod identify;
 pub mod modpack;
 pub mod modrinth;
 pub mod retarget;
@@ -54,6 +56,25 @@ pub struct SearchQuery {
     pub loader: Option<LoaderKind>,
     pub offset: u32,
     pub limit: u32,
+    /// "relevance" (the default), "downloads" or "updated".
+    #[serde(default)]
+    pub sort: Option<String>,
+}
+
+/// How a search is ordered on both sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort { Relevance, Downloads, Updated }
+
+impl SearchQuery {
+    pub fn sort(&self) -> Sort {
+        match self.sort.as_deref() {
+            Some("downloads") => Sort::Downloads,
+            Some("updated") => Sort::Updated,
+            // Without words to match, relevance means popular.
+            _ if self.text.trim().is_empty() => Sort::Downloads,
+            _ => Sort::Relevance,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -498,6 +519,8 @@ impl Content {
         let max = lists.iter().map(Vec::len).max().unwrap_or(0);
         for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
         out.hits = group_hits(out.hits);
+        // Both sites sorted by downloads: one list by downloads too (stable, so ties keep the interleave).
+        if q.sort() == Sort::Downloads { out.hits.sort_by(|a, b| b.downloads.cmp(&a.downloads)); }
         out
     }
 

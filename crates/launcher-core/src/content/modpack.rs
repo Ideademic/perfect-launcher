@@ -363,9 +363,12 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
     }
 }
 
-/// Set `inst`'s icons from a pack's root: Perfect Launcher's metadata
-/// (`perfectlauncher.json`, with the picture beside it), else another
-/// launcher's `icon.png` as a picture. Returns whether anything changed.
+/// Set `inst`'s icons from a pack's root. Perfect Launcher's metadata
+/// (`perfectlauncher.json`, with the picture beside it) is the only source
+/// when it's there: the root `icon.png` may just be a rendered symbol for other
+/// launchers. Without it, the first of `icon.png`, `overrides/icon.png`,
+/// `client-overrides/icon.png` becomes a picture (what Modrinth App reads).
+/// Returns whether anything changed.
 fn restore_icon(z: &mut Zip, paths: &Paths, inst: &mut Instance) -> bool {
     use super::export::{PackMeta, META_FILE};
     use crate::instance::is_symbol_icon;
@@ -379,7 +382,8 @@ fn restore_icon(z: &mut Zip, paths: &Paths, inst: &mut Instance) -> bool {
     let meta: Option<PackMeta> = entry(META_FILE).and_then(|b| serde_json::from_slice(&b).ok());
     let picture_bytes = match &meta {
         Some(m) => m.picture.as_deref().filter(|p| !p.contains(['/', '\\']) && !p.contains("..")).and_then(&mut entry),
-        None => entry("icon.png"),
+        // Like Modrinth App: the first of these is the pack's icon.
+        None => ["icon.png", "overrides/icon.png", "client-overrides/icon.png"].into_iter().find_map(&mut entry),
     }.filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"));
     let picture = picture_bytes.and_then(|b| {
         let name = format!("icon-{}.png", chrono::Utc::now().timestamp_millis());
@@ -1044,9 +1048,13 @@ mod tests {
         // No icon, no symbol: the loader badge.
         let (_t, _, b) = icon_round_trip(None, None, false).await;
         assert_eq!((b.icon, b.symbol_icon, b.picture_icon), (None, None, None));
-        // A symbol, no picture: that exact symbol.
-        let (_t, _, b) = icon_round_trip(Some(SYM), Some(SYM), false).await;
+        // A symbol, no picture: that exact symbol. Our metadata is the only source: the
+        // root icon.png (the symbol rendered for other launchers) never becomes a picture.
+        let (_t, paths, b) = icon_round_trip(Some(SYM), Some(SYM), false).await;
         assert_eq!((b.icon.as_deref(), b.symbol_icon.as_deref(), b.picture_icon), (Some(SYM), Some(SYM), None));
+        let pictures: Vec<_> = std::fs::read_dir(paths.instance_dir(&b.id)).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("icon-")).collect();
+        assert!(pictures.is_empty(), "no picture file from the rendered symbol");
         // A picture, no symbol: the picture, with its bytes.
         let (_t, paths, b) = icon_round_trip(Some("image:icon-1.png"), None, true).await;
         let pic = b.picture_icon.clone().unwrap();
@@ -1062,6 +1070,20 @@ mod tests {
         let (_t, _, b) = icon_round_trip(Some(SYM), Some(SYM), true).await;
         assert_eq!(b.icon.as_deref(), Some(SYM));
         assert!(b.picture_icon.is_some());
+    }
+
+    #[tokio::test]
+    async fn other_launchers_icons_become_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("data"));
+        let png: &[u8] = b"\x89PNG\r\n\x1a\nOVERRIDE";
+        let pack = make_pack(dir.path(), "other", "1.21.1", "http://127.0.0.1:9", &[], &[("icon.png", png)]);
+        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        let b = import_file(&c, &paths, &pack).await.unwrap().instance;
+        let b = Instance::load(&paths, &b.id).unwrap();
+        let file = crate::instance::icon_picture_file(b.icon.as_deref().unwrap()).unwrap();
+        assert_eq!(std::fs::read(paths.instance_dir(&b.id).join(file)).unwrap(), png);
+        assert_eq!(b.symbol_icon, None);
     }
 
     #[test]

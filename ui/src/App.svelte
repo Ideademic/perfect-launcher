@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { app, init, refreshInstances, toast } from "./lib/state.svelte";
-  import { api, inTauri } from "./lib/api";
+  import { app, init, launch, refreshInstances, toast } from "./lib/state.svelte";
+  import { api, inTauri, type Dropped, type Kind } from "./lib/api";
+  import { packReady } from "./lib/instanceActions";
+  import DropDialog from "./components/DropDialog.svelte";
   import Library from "./views/Library.svelte";
   import Settings from "./views/Settings.svelte";
   import Browse from "./views/Browse.svelte";
@@ -17,27 +19,69 @@
   onMount(async () => {
     await init(); ready = true;
     startupCheck();
-    // Drop a .mrpack or CurseForge .zip anywhere on the window to import it.
     if (inTauri) {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
-      getCurrentWebview().onDragDropEvent(async (ev) => {
-        if (ev.payload.type === "over") dropping = true;
-        else if (ev.payload.type === "leave") dropping = false;
-        else if (ev.payload.type === "drop") {
-          dropping = false;
-          for (const path of ev.payload.paths.filter((p) => /\.(mrpack|zip)$/i.test(p))) {
-            toast("Importing modpack…");
-            try {
-              const r = await api.importModpackFile(path);
-              await refreshInstances();
-              app.view = "library"; app.selected = r.instance.id;
-              toast(r.manual.length ? `${r.instance.name} imported. ${r.manual.length} file(s) must be downloaded from CurseForge's site.` : `${r.instance.name} imported`);
-            } catch (e) { toast(String(e), true); }
-          }
+      getCurrentWebview().onDragDropEvent((ev) => {
+        const p = ev.payload;
+        if (p.type === "enter" || p.type === "over") { dropping = true; app.dropTarget = rowAt(p.position.x, p.position.y); }
+        else if (p.type === "leave") { dropping = false; app.dropTarget = null; }
+        else if (p.type === "drop") {
+          const target = rowAt(p.position.x, p.position.y);
+          dropping = false; app.dropTarget = null;
+          handleDrop(p.paths, target);
         }
       });
+    } else {
+      // Browser (mock): try it from the console with __mockDrop(["~/Downloads/sodium.jar"], "survival").
+      (window as unknown as { __mockDrop: typeof handleDrop }).__mockDrop = handleDrop;
     }
   });
+
+  /** The Library row under a drag position (physical pixels from Tauri). */
+  function rowAt(x: number, y: number): string | null {
+    const r = window.devicePixelRatio || 1;
+    const el = document.elementFromPoint(x / r, y / r)?.closest("[data-instance]") as HTMLElement | null;
+    return el?.dataset.instance ?? null;
+  }
+
+  /** Dropped files: modpacks become new instances; other content goes into the instance it was
+   *  dropped on (or the open one), sorted into folders by what's inside; ask when that's unclear. */
+  async function handleDrop(paths: string[], target: string | null = null) {
+    if (!paths.length) return;
+    let items: Dropped[];
+    try { items = await api.classifyDropped(paths); } catch (e) { toast(String(e), true); return; }
+    for (const pack of items.filter((d) => d.kind === "modpack")) {
+      toast(`Importing ${pack.name}…`);
+      try {
+        const r = await api.importModpackFile(pack.path);
+        await refreshInstances();
+        app.view = "library"; app.selected = r.instance.id;
+        packReady(r.instance, "is imported", r.manual.length, launch);
+      } catch (e) { toast(String(e), true); }
+    }
+    const content = items.filter((d) => d.kind !== "modpack");
+    if (!content.length) return;
+    const into = target ?? (app.view === "library" ? app.selected : null);
+    if (into && content.every((d) => d.kind)) addFiles(into, content.map((d) => ({ path: d.path, kind: d.kind as Kind })));
+    else if (!app.instances.length) toast("Create an instance first, then drop the files on it.", true);
+    else askDrop = { files: content, target: into };
+  }
+
+  async function addFiles(id: string, files: { path: string; kind: Kind }[]) {
+    askDrop = null;
+    const inst = app.instances.find((i) => i.id === id);
+    try {
+      const r = await api.addContentFiles(id, files);
+      for (const p of r.problems) toast(p, true);
+      if (r.added.length) {
+        app.contentAdded[id] = (app.contentAdded[id] ?? 0) + 1;
+        toast(`Added ${r.added.length === 1 ? r.added[0].split("/").pop() : `${r.added.length} files`} to ${inst?.name ?? id}`, false,
+          app.view === "library" && app.selected === id ? undefined : { label: "Open", run: () => { app.view = "library"; app.selected = id; } });
+      }
+    } catch (e) { toast(String(e), true); }
+  }
+  let askDrop = $state<{ files: Dropped[]; target: string | null } | null>(null);
+  let dropName = $derived(app.dropTarget ? app.instances.find((i) => i.id === app.dropTarget)?.name : app.view === "library" && app.selected ? app.instances.find((i) => i.id === app.selected)?.name : null);
   let dropping = $state(false);
 
   const nav = [
@@ -88,7 +132,16 @@
     <JavaPrompt need={app.needsJava} />
   {/if}
   {#if dropping}
-    <div class="drop"><m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>Drop a modpack to import it</div>
+    <div class="drop" class:slim={!!app.dropTarget}>
+      <div class="drop-card">
+        <m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>
+        {#if dropName}Drop to add to {dropName}<span>Modpacks become a new instance.</span>
+        {:else}Drop a modpack to import it<span>Or drop mods and packs on an instance in the Library.</span>{/if}
+      </div>
+    </div>
+  {/if}
+  {#if askDrop}
+    <DropDialog files={askDrop.files} target={askDrop.target} onadd={addFiles} onclose={() => (askDrop = null)} />
   {/if}
   <UpdateBanner />
   {#if app.toast}
@@ -96,6 +149,10 @@
       <span>{app.toast.text}</span>
       {#if app.toast.action}
         {@const a = app.toast.action}
+        <m3e-button variant="text" size="small" class="toast-action" onclick={() => { const run = a.run; app.toast = null; run(); }}>{a.label}</m3e-button>
+      {/if}
+      {#if app.toast.action2}
+        {@const a = app.toast.action2}
         <m3e-button variant="text" size="small" class="toast-action" onclick={() => { const run = a.run; app.toast = null; run(); }}>{a.label}</m3e-button>
       {/if}
       <m3e-icon-button onclick={() => (app.toast = null)} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
@@ -137,9 +194,16 @@
   .toast.raised { bottom: 108px; }
   .toast.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
   .drop {
-    position: fixed; inset: 16px; border-radius: 32px; border: 3px dashed var(--md-sys-color-primary);
-    background: color-mix(in srgb, var(--md-sys-color-primary-container) 85%, transparent); color: var(--md-sys-color-on-primary-container);
-    display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 22px; font-weight: 500; --m3e-icon-size: 56px; z-index: 20;
+    position: fixed; inset: 16px; border-radius: 32px; border: 3px dashed var(--md-sys-color-primary); pointer-events: none;
+    background: color-mix(in srgb, var(--md-sys-color-primary-container) 55%, transparent); color: var(--md-sys-color-on-primary-container);
+    display: grid; place-content: end center; padding-bottom: 32px; z-index: 20;
   }
+  /* Over a Library row: let the row's highlight show through. */
+  .drop.slim { background: transparent; }
+  .drop-card {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 28px; border-radius: 28px; font-size: 20px; font-weight: 500;
+    background: var(--md-sys-color-primary-container); --m3e-icon-size: 40px; box-shadow: 0 6px 24px rgb(0 0 0 / .2);
+  }
+  .drop-card span { font-size: 14px; font-weight: 400; opacity: .85; }
   @keyframes pop { from { transform: translate(-50%, 24px) scale(.95); opacity: 0; } }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
   // Skins & capes of the active account. Every change starts from the live profile:
   // it's fetched when the view opens or the account changes, and again by the backend
   // right before applying anything.
@@ -321,10 +322,13 @@
   {/if}
 </div>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && ((renaming = null), (deleting = null))} />
+<svelte:window onkeydown={(e) => {
+  if (e.key === "Escape") { renaming = null; deleting = null; }
+  else if (deleting && isSubmitEnter(e)) { e.preventDefault(); remove(); }
+}} />
 {#if renaming || deleting}
   <div class="scrim" onclick={() => { renaming = null; deleting = null; }} role="presentation"></div>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="skin-dlg">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="skin-dlg" use:focusFirst>
     {#if renaming}
       <h2 id="skin-dlg">Rename skin</h2>
       <form onsubmit={(e) => { e.preventDefault(); rename(); }}>

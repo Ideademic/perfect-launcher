@@ -9,7 +9,7 @@ export const app = $state({
   progress: {} as Record<string, LaunchProgress | undefined>,
   running: [] as string[],
   logs: {} as Record<string, string[]>,
-  toast: null as { text: string; error?: boolean; action?: ToastAction } | null,
+  toast: null as { text: string; error?: boolean; action?: ToastAction; action2?: ToastAction } | null,
   needsJava: null as NeedsJava | null,
   /** Last crash per instance, and whether its panel is showing. */
   crashes: {} as Record<string, CrashInfo | undefined>,
@@ -20,6 +20,16 @@ export const app = $state({
   stopping: {} as Record<string, boolean>,
   /** When each running game started (ms), for "Running · 42 min". */
   runningSince: {} as Record<string, number>,
+  /** Bumped when dropped files were added to an instance, so its content tab reloads. */
+  contentAdded: {} as Record<string, number>,
+  /** A dialog the detail view should open (asked for by the Library's right-click menu). */
+  instanceAction: null as { id: string; action: import("./instanceActions").InstanceAction } | null,
+  /** Browse's search, kept while switching views. `target` is the instance to install into. */
+  browse: { text: "", kind: "mod" as import("./api").Kind, page: 0, target: "", sort: "relevance" as import("./api").SearchSort, allVersions: false },
+  /** The Library row files are being dragged over. */
+  dropTarget: null as string | null,
+  /** Updates available per instance, for the Library's badges. */
+  updateCounts: {} as Record<string, number>,
   /** The Microsoft sign-in dialog is open. */
   signingIn: false,
   /** The account details dialog is open. */
@@ -53,8 +63,8 @@ export const runningFor = (id: string) => (app.runningSince[id] ? duration(Math.
 /** A button on a toast, e.g. "Show" after creating a shortcut. */
 export interface ToastAction { label: string; run: () => void }
 
-export function toast(text: string, error = false, action?: ToastAction) {
-  app.toast = { text, error, action };
+export function toast(text: string, error = false, action?: ToastAction, action2?: ToastAction) {
+  app.toast = { text, error, action, action2 };
   setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, action ? 15000 : error ? 8000 : 4000);
 }
 

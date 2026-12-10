@@ -50,7 +50,13 @@ export type Kind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
 export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : k === "modpack" ? "deployed_code" : "palette");
 /** The game-dir folder a kind of content goes in. */
 export const kindFolder = (k: string) => (k === "resourcepack" ? "resourcepacks" : k === "shader" ? "shaderpacks" : k === "datapack" ? "datapacks" : "mods");
-export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
+export type SearchSort = "relevance" | "downloads" | "updated";
+export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number; sort?: SearchSort }
+/** Untracked files that were identified on Modrinth or CurseForge (now tracked). */
+export interface Identified { items: InstalledItem[]; notices: string[] }
+/** A dropped file: `kind` is what's inside, or null with `could_be` when that's unclear. */
+export interface Dropped { path: string; name: string; kind: Kind | null; could_be: Kind[] }
+export interface AddResult { added: string[]; problems: string[] }
 /** The same project on another platform. */
 export interface HitRef { source: Source; id: string; slug: string; url: string; downloads: number }
 /** `others` is non-empty when the project is on both platforms; `downloads` is then the sum. */
@@ -324,6 +330,17 @@ export const api = {
   /** Unused dependencies left behind by removing/disabling something that required `requires`. */
   contentOrphans: (id: string, source: Source, requires: string[]) => invoke<InstalledItem[]>("content_orphans", { id, source, requires }),
   removeContentFiles: (id: string, paths: string[]) => invoke<void>("remove_content_files", { id, paths }),
+  /** Identify untracked files on both sites (cached; `force` looks again at ones not found before). */
+  identifyContent: (id: string, force = false) => invoke<Identified>("identify_content", { id, force }),
+  /** What dropped files and folders are, by what's inside. */
+  classifyDropped: (paths: string[]) => invoke<Dropped[]>("classify_dropped", { paths }),
+  /** Copy dropped files into the instance's folders for their kinds. */
+  addContentFiles: (id: string, files: { path: string; kind: Kind }[]) => invoke<AddResult>("add_content_files", { id, files }),
+  /** Updates available per instance id (checked at most once a day unless `force`). */
+  updateCounts: (force = false) => invoke<Record<string, number>>("update_counts", { force }),
+  /** The game's log from its last session (logs/latest.log), or null. */
+  previousLog: (id: string) => invoke<string | null>("previous_log", { id }),
+  logsFolder: (id: string) => invoke<string>("logs_folder", { id }),
   /** Null when the instance isn't from a modpack on Modrinth or CurseForge. */
   packStatus: (id: string) => invoke<PackStatus | null>("pack_status", { id }),
   /** Move to `version` of the pack (the newest fitting one when null); older versions downgrade. */
@@ -335,6 +352,10 @@ export function parseNeedsJava(instance: string, err: unknown): NeedsJava | null
   const m = /^NEEDS_JAVA:(\d+):([^:]+):(true|false):(.+)$/.exec(String(err));
   return m ? { instance, major: +m[1], component: m[2], intel: m[3] === "true", minecraft: m[4] } : null;
 }
+
+/** A project's page on its site. */
+export const projectUrl = (source: Source, id: string) =>
+  source === "modrinth" ? `https://modrinth.com/project/${id}` : `https://www.curseforge.com/projects/${id}`;
 
 export const loaderLabel: Record<LoaderKind, string> = {
   vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",

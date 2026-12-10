@@ -20,12 +20,12 @@ function placeholder(color: string): string {
 
 const NAMES = ["Steve", "Alex", "Ari", "Efe", "Kai", "Makena", "Noor", "Sunny", "Zuri"];
 /** Mock: the default skins gallery, as names only (no art in the mock). */
-const defaults = NAMES.flatMap((name) => (["classic", "slim"] as Variant[]).map((variant) => ({ name: `${name}`, variant, sha1: `mock-${name}-${variant}`, data: "" })));
+const defaults = NAMES.flatMap((name) => (["classic", "slim"] as Variant[]).map((variant) => ({ name: `${name} (mock)`, variant, sha1: `mock-${name}-${variant}`, data: "" })));
 
 const profiles: Record<string, Profile> = {
   a1: {
     // The default skin Minecraft gives new accounts, known only by alias here.
-    skin: { data: null, variant: "classic", alias: "STEVE", sha1: null },
+    skin: { data: null, variant: "classic", alias: "STEVE", sha1: "mock-Steve-classic" },
     capes: [{ id: "cape-migrator", alias: "Migrator", data: null }, { id: "cape-vanilla", alias: "Vanilla", data: null }],
     activeCape: "cape-migrator",
   },

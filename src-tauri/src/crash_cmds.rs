@@ -166,6 +166,25 @@ pub fn crash_file(s: State<'_, Arc<AppState>>, id: String, file: String) -> Res<
     Ok(CrashFile { path: path.display().to_string(), text: clean(&s, &text) })
 }
 
+/// The game's log from its last session (`logs/latest.log`, the end of it), with tokens hidden.
+#[tauri::command]
+pub fn previous_log(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>> {
+    let inst = Instance::load(&s.paths, &id).map_err(|_| "That instance doesn't exist anymore.".to_string())?;
+    let Ok(bytes) = std::fs::read(inst.game_dir(&s.paths).join("logs").join("latest.log")) else { return Ok(None) };
+    let start = bytes.len().saturating_sub(1 << 20);
+    let text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    Ok(Some(clean(&s, &text)))
+}
+
+/// The instance's `logs` folder (created if missing), for "Open logs folder".
+#[tauri::command]
+pub fn logs_folder(s: State<'_, Arc<AppState>>, id: String) -> Res<String> {
+    let inst = Instance::load(&s.paths, &id).map_err(|_| "That instance doesn't exist anymore.".to_string())?;
+    let dir = inst.game_dir(&s.paths).join("logs");
+    std::fs::create_dir_all(&dir).map_err(|err| format!("Couldn't create the logs folder: {err}"))?;
+    Ok(dir.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,7 +17,7 @@ let instances: any[] = [
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: "modrinth:abc", resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false, symbol_icon: null, picture_icon: null },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
-const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
+const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "lithium-fabric-0.14.3.jar", kind: "mod", path: "mods/lithium-fabric-0.14.3.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
 /** Mock: a newer version for anything whose version_id is still "v". */
 const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
   .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
@@ -365,7 +365,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       .map(([source, id, title, author, summary, downloads, other]) => ({
         source, id, slug: id, title, author, summary, downloads: downloads + (other?.downloads ?? 0), icon: null, url: "#",
         others: other ? [{ ...other, slug: other.id, url: "#" }] : [],
-      })),
+      })).sort((a, b) => (query.sort === "downloads" ? b.downloads - a.downloads : query.sort === "updated" ? a.title.localeCompare(b.title) : 0)),
     total: 8, notices: [],
   }),
   content_versions: async ({ id, kind, refs }) => {
@@ -408,6 +408,40 @@ const handlers: Record<string, (a: any) => unknown> = {
     content[id] = (content[id] ?? []).filter((c) => !paths.includes(c.path));
     localFiles[id] = (localFiles[id] ?? []).filter((f) => !paths.includes(f.path));
   },
+  identify_content: async ({ id }) => {
+    await new Promise((r) => setTimeout(r, 500));
+    // Mock: "my-tweaks" is unknown; anything with "sodium" in its name would be Sodium.
+    const found = (localFiles[id] ?? []).filter((f) => /sodium|lithium/i.test(f.name));
+    const items = found.map((f) => ({ source: "modrinth", project_id: /sodium/i.test(f.name) ? "AANobbMI" : "gvQqBUqZ", version_id: "v", version_name: "identified",
+      title: /sodium/i.test(f.name) ? "Sodium" : "Lithium", kind: f.kind, path: f.path, dependency: false, locked: false, requires: [] }));
+    localFiles[id] = (localFiles[id] ?? []).filter((f) => !found.includes(f));
+    (content[id] ??= []).push(...items);
+    return { items: structuredClone(items), notices: [] };
+  },
+  classify_dropped: ({ paths }) => paths.map((path: string) => {
+    const name = path.split("/").pop()!;
+    const kind = /\.mrpack$/i.test(name) ? "modpack" : /\.jar$/i.test(name) ? "mod" : /shader/i.test(name) ? "shader" : /datapack|dp/i.test(name) ? "datapack" : /pack/i.test(name) ? "resourcepack" : null;
+    return { path, name, kind, could_be: kind ? [] : ["mod", "resourcepack", "shader", "datapack"] };
+  }),
+  add_content_files: ({ id, files }) => {
+    contentUnlocked(id);
+    const folder: Record<string, string> = { mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" };
+    const added: string[] = [], problems: string[] = [];
+    for (const f of files) {
+      const name = f.path.split("/").pop();
+      const path = `${folder[f.kind]}/${name}`;
+      if ((localFiles[id] ?? []).some((x) => x.path === path) || (content[id] ?? []).some((x) => x.path === path)) { problems.push(`${name} is already in ${folder[f.kind]}.`); continue; }
+      (localFiles[id] ??= []).push({ name, kind: f.kind, path });
+      added.push(path);
+    }
+    return { added, problems };
+  },
+  update_counts: async () => {
+    await new Promise((r) => setTimeout(r, 800));
+    return Object.fromEntries(Object.keys(content).map((id) => [id, pendingUpdates(id).length]).filter(([, n]) => n));
+  },
+  previous_log: ({ id }) => id === "vanilla" ? "[12:00:01] [main/INFO]: Loading Minecraft 1.21.4 with Fabric Loader 0.16.14\n[12:00:03] [Render thread/WARN]: Missing sound for event: minecraft:item.goat_horn.play\n[12:00:09] [Render thread/ERROR]: Failed to load texture\n[12:41:52] [Render thread/INFO]: Stopping!" : null,
+  logs_folder: ({ id }) => `/instances/${id}/minecraft/logs`,
   pack_status: async ({ id }) => {
     const inst = instances.find((i) => i.id === id);
     const m = /^curseforge:542763:(.+)$/.exec(inst?.source ?? "");

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { packReady } from "../lib/instanceActions";
   import { onDestroy } from "svelte";
   import { api } from "../lib/api";
-  import { app, refreshInstances, toast } from "../lib/state.svelte";
+  import { app, launch, refreshInstances, toast } from "../lib/state.svelte";
   import { cleanCode, formatCode, receive, type ReceiveStatus } from "../lib/p2p";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -25,7 +26,7 @@
       const r = await api.importModpackBytes(bytes);
       await refreshInstances();
       app.view = "library"; app.selected = r.instance.id;
-      toast(r.manual.length ? `${r.instance.name} imported. ${r.manual.length} file(s) must be downloaded from CurseForge's site.` : `${info.name} imported`);
+      packReady(r.instance, "is imported", r.manual.length, launch);
       onclose();
     } catch (e) {
       if (String(e) === "Cancelled") return;

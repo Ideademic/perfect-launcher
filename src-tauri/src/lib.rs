@@ -306,7 +306,9 @@ fn list_content(s: State<'_, Arc<AppState>>, id: String) -> Res<ContentList> {
 #[tauri::command]
 async fn check_updates(s: State<'_, Arc<AppState>>, id: String) -> Res<content::UpdateCheck> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    Ok(content_api(&s).check_updates(&s.paths, &inst).await)
+    let r = content_api(&s).check_updates(&s.paths, &inst).await;
+    content_cmds::note_update_count(&s, &id, r.updates.len());
+    Ok(r)
 }
 
 #[derive(Serialize)]
@@ -706,6 +708,8 @@ pub fn run() {
             crash_cmds::last_crash, crash_cmds::analyze_last_crash, crash_cmds::crash_file,
             content_cmds::content_deps, content_cmds::content_orphans, content_cmds::remove_content_files,
             content_cmds::pack_status, content_cmds::update_pack,
+            content_cmds::identify_content, content_cmds::classify_dropped, content_cmds::add_content_files, content_cmds::update_counts,
+            crash_cmds::previous_log, crash_cmds::logs_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

@@ -2,14 +2,19 @@
   import type { Snippet } from "svelte";
 
   // A small modal: icon, title, any content, and a row of actions.
-  let { icon, title, children, actions, onclose }: {
-    icon?: string; title: string; children: Snippet; actions: Snippet; onclose: () => void;
+  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
+  // `onsubmit`: what Enter does (usually the main action).
+  let { icon, title, children, actions, onclose, onsubmit }: {
+    icon?: string; title: string; children: Snippet; actions: Snippet; onclose: () => void; onsubmit?: () => void;
   } = $props();
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+<svelte:window onkeydown={(e) => {
+  if (e.key === "Escape") onclose();
+  else if (onsubmit && isSubmitEnter(e)) { e.preventDefault(); onsubmit(); }
+}} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-title" use:focusFirst>
   {#if icon}<m3e-icon variant="rounded" name={icon} class="hero"></m3e-icon>{/if}
   <h2 id="prompt-title">{title}</h2>
   <div class="body">{@render children()}</div>

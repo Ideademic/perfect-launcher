@@ -275,7 +275,7 @@
 
 {#if dialog?.kind === "confirm"}
   {@const d = dialog}
-  <Modal title={d.title} onclose={close} busy={working}>
+  <Modal title={d.title} onclose={close} busy={working} onsubmit={() => confirmRun(d.run)}>
     <p class="text">{d.text}</p>
     {#snippet actions()}
       <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>
@@ -284,10 +284,10 @@
   </Modal>
 {:else if dialog?.kind === "rename"}
   {@const w = dialog.world}
-  <Modal title="Rename world" onclose={close} busy={working}>
+  <Modal title="Rename world" onclose={close} busy={working} onsubmit={() => newName.trim() && !running && rename(w)}>
     <Field label="Name" hint={`The name shown in the game. The folder stays "${w.folder}".`}>
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={newName} autofocus onkeydown={(e) => e.key === "Enter" && newName.trim() && rename(w)} />
+      <input bind:value={newName} autofocus />
     </Field>
     {#snippet actions()}
       <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>
@@ -372,11 +372,11 @@
   </Modal>
 {:else if dialog?.kind === "server"}
   {@const d = dialog}
-  <Modal title={d.server ? "Edit server" : "Add server"} onclose={close} busy={working}>
+  <Modal title={d.server ? "Edit server" : "Add server"} onclose={close} busy={working} onsubmit={() => serverIp.trim() && !running && saveServer(d.index, d.server)}>
     <Field label="Name"><input bind:value={serverName} placeholder="Minecraft Server" /></Field>
     <Field label="Address" hint="Host name or IP, with :port if it isn't 25565">
       <!-- svelte-ignore a11y_autofocus -->
-      <input bind:value={serverIp} placeholder="play.example.net" autofocus={!d.server} onkeydown={(e) => e.key === "Enter" && serverIp.trim() && saveServer(d.index, d.server)} />
+      <input bind:value={serverIp} placeholder="play.example.net" autofocus={!d.server} />
     </Field>
     {#snippet actions()}
       <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>

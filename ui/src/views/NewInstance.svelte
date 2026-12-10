@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
   import { onMount } from "svelte";
   import { api, loaderLabel, type LoaderKind, type VersionItem } from "../lib/api";
   import { randomIcon } from "../lib/icons";
@@ -40,6 +41,7 @@
   });
 
   let unsupported = $derived(kind !== "vanilla" && !loadingLoaders && loaderVersions.length === 0 && !!minecraft);
+  let canCreate = $derived(!busy && !!minecraft && !unsupported && (kind === "vanilla" || !!loaderVersion));
 
   async function create() {
     busy = true;
@@ -53,9 +55,12 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+<svelte:window onkeydown={(e) => {
+  if (e.key === "Escape") onclose();
+  else if (isSubmitEnter(e) && canCreate) { e.preventDefault(); create(); }
+}} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ni-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ni-title" use:focusFirst>
   <h2 id="ni-title">New instance</h2>
 
   <Field label="Mod loader">
@@ -87,7 +92,7 @@
 
   <div class="actions">
     <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-    <m3e-button variant="filled" disabled={busy || !minecraft || unsupported || (kind !== "vanilla" && !loaderVersion)} onclick={create}>Create</m3e-button>
+    <m3e-button variant="filled" disabled={!canCreate} onclick={create}>Create</m3e-button>
   </div>
 </div>
 

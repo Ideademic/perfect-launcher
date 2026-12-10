@@ -80,3 +80,94 @@ pub async fn update_pack(s: State<'_, Arc<AppState>>, id: String, version: Optio
         locked: r.locked, notes: r.notes, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(),
     })
 }
+
+// ---------- local files: identify, drop ----------
+
+/// Identify untracked files on Modrinth and CurseForge so they get updates and icons.
+#[tauri::command]
+pub async fn identify_content(s: State<'_, Arc<AppState>>, id: String, force: Option<bool>) -> Res<content::identify::Identified> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_api(&s).identify_local(&s.paths, &inst, force.unwrap_or(false)).await.map_err(e)
+}
+
+/// What each dropped file or folder is (by looking inside).
+#[tauri::command]
+pub async fn classify_dropped(paths: Vec<String>) -> Res<Vec<content::dropped::Dropped>> {
+    tokio::task::spawn_blocking(move || paths.iter().map(|p| content::dropped::classify(std::path::Path::new(p))).collect())
+        .await.map_err(e)
+}
+
+#[derive(serde::Deserialize)]
+pub struct AddFile { path: String, kind: content::Kind }
+
+#[derive(Serialize)]
+pub struct AddResult {
+    /// Content paths added (e.g. "mods/x.jar").
+    added: Vec<String>,
+    /// One sentence per file that wasn't added.
+    problems: Vec<String>,
+}
+
+/// Copy dropped files into an instance's content folders.
+#[tauri::command]
+pub async fn add_content_files(s: State<'_, Arc<AppState>>, id: String, files: Vec<AddFile>) -> Res<AddResult> {
+    s.content_unlocked(&id)?;
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let paths = s.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut r = AddResult { added: vec![], problems: vec![] };
+        for f in files {
+            match content::dropped::add_file(&paths, &inst, std::path::Path::new(&f.path), f.kind) {
+                Ok(rel) => r.added.push(rel),
+                Err(err) => r.problems.push(err.to_string()),
+            }
+        }
+        r
+    }).await.map_err(e)
+}
+
+// ---------- update counts for the Library ----------
+
+#[derive(Serialize, serde::Deserialize, Default)]
+struct UpdateCounts {
+    /// Unix seconds of the last full check.
+    checked: i64,
+    counts: HashMap<String, usize>,
+}
+
+fn counts_file(s: &AppState) -> std::path::PathBuf { s.paths.cache().join("update-counts.json") }
+fn load_counts(s: &AppState) -> UpdateCounts {
+    std::fs::read(counts_file(s)).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+}
+fn save_counts(s: &AppState, c: &UpdateCounts) {
+    let f = counts_file(s);
+    if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+    let _ = std::fs::write(f, serde_json::to_vec(c).unwrap());
+}
+
+/// Remember an instance's update count (after its content tab checked).
+pub fn note_update_count(s: &AppState, id: &str, n: usize) {
+    let mut c = load_counts(s);
+    c.counts.insert(id.to_string(), n);
+    save_counts(s, &c);
+}
+
+/// Updates available per instance. Checks every instance at most once a day
+/// (one instance at a time, so the sites aren't flooded); otherwise the saved counts.
+#[tauri::command]
+pub async fn update_counts(s: State<'_, Arc<AppState>>, force: Option<bool>) -> Res<HashMap<String, usize>> {
+    let mut c = load_counts(&s);
+    let now = chrono::Utc::now().timestamp();
+    if force.unwrap_or(false) || now - c.checked > 24 * 3600 {
+        let api = content_api(&s);
+        let mut counts = HashMap::new();
+        for inst in Instance::list(&s.paths) {
+            if content::Manifest::load(&s.paths, &inst).items.iter().all(|i| i.project_id.is_empty()) { continue; }
+            let r = api.check_updates(&s.paths, &inst).await;
+            counts.insert(inst.id.clone(), r.updates.len());
+        }
+        c = UpdateCounts { checked: now, counts };
+        save_counts(&s, &c);
+    }
+    Ok(c.counts)
+}
