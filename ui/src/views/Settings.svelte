@@ -4,11 +4,13 @@
   import { app, saveSettings } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
+  import { updater, checkForUpdates, updateAndRestart, loadVersion } from "../lib/updates.svelte";
 
   const swatches = ["#3d7a4f", "#2f6db5", "#6750a4", "#b3261e", "#c25e00", "#a0522d", "#00796b", "#c2185b", "#5d6b7a"];
   let dataDir = $state("");
   let javas = $state<SystemJava[] | null>(null);
   onMount(async () => {
+    loadVersion();
     dataDir = await api.dataDir();
     javas = await api.listSystemJavas().catch(() => []);
   });
@@ -81,6 +83,27 @@
     </section>
 
     <section>
+      <h3>Updates</h3>
+      <div class="row">
+        <span>Perfect Launcher {updater.current}
+          {#if updater.available}<span class="note"> · {updater.available.version} is available</span>{/if}</span>
+        {#if updater.available}
+          <m3e-button variant="filled" size="small" disabled={updater.phase !== "idle"} onclick={updateAndRestart}>
+            {updater.phase === "downloading" ? "Downloading…" : updater.phase === "waiting" ? "Installs after the game closes" : updater.phase === "installing" ? "Installing…" : "Update and restart"}
+          </m3e-button>
+        {:else}
+          <m3e-button variant="outlined" size="small" disabled={updater.checking} onclick={() => checkForUpdates()}>{updater.checking ? "Checking…" : "Check for updates"}</m3e-button>
+        {/if}
+      </div>
+      <label class="row"><span>Check for updates automatically</span>
+        <input type="checkbox" class="switch" checked={s.auto_check_updates} onchange={(e) => saveSettings({ auto_check_updates: (e.target as HTMLInputElement).checked })} /></label>
+      {#if updater.available?.notes}
+        <div class="notes"><b>What's new in {updater.available.version}</b>
+          <div>{#each updater.available.notes.split("\n") as line}{#if /^#+\s/.test(line)}<strong>{line.replace(/^#+\s*/, "")}</strong>{:else}{line.replace(/^\s*[-*]\s+/, "• ")}{/if}{"\n"}{/each}</div></div>
+      {/if}
+    </section>
+
+    <section>
       <button class="adv" onclick={() => (advanced = !advanced)}><m3e-icon variant="rounded" name={advanced ? "expand_less" : "expand_more"}></m3e-icon>Advanced</button>
       {#if advanced}
         <Field label="Java path" hint="Leave empty to pick the right Java automatically (recommended). Instances can override this.">
@@ -125,5 +148,7 @@
   .jinfo b { font-weight: 500; }
   .arch { font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
   .jinfo .path { font-size: 12px; white-space: nowrap; }
+  .notes { font-size: 14px; padding: 12px 14px; border-radius: 16px; background: var(--md-sys-color-surface-container); max-height: 240px; overflow: auto; }
+  .notes div { white-space: pre-wrap; margin-top: 6px; color: var(--md-sys-color-on-surface-variant); user-select: text; }
   .adv { display: flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; font-size: 16px; background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-sys-color-primary); }
 </style>

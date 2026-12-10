@@ -1,0 +1,117 @@
+// Perfect Launcher's own updates (tauri-plugin-updater; latest.json on GitHub Releases).
+// In the browser a mock update is offered so the UI can be seen.
+import { inTauri, listen } from "./api";
+import { mockUpdate } from "./mock";
+import { app, toast } from "./state.svelte";
+import type { Update } from "@tauri-apps/plugin-updater";
+
+export const updater = $state({
+  /** This app's version. */
+  current: "",
+  available: null as { version: string; notes: string | null; date: string | null } | null,
+  checking: false,
+  /** "downloading", then "waiting" (a game is running) or "installing" (then restart). */
+  phase: "idle" as "idle" | "downloading" | "waiting" | "installing",
+  done: 0,
+  total: 0,
+  /** "Later" was chosen: hide the banner until the next check by hand. */
+  dismissed: false,
+});
+
+/** Whether the update banner is on screen (toasts move up above it). */
+export const bannerShown = () => !!updater.available && (!updater.dismissed || updater.phase !== "idle");
+
+let handle: Update | null = null;
+let downloaded = false;
+
+export async function loadVersion() {
+  if (updater.current) return;
+  if (inTauri) {
+    const { getVersion } = await import("@tauri-apps/api/app");
+    updater.current = await getVersion().catch(() => "");
+  } else updater.current = "0.1.0";
+}
+
+/** Check for a new version. `quiet` (the startup check) shows nothing when there's none or it fails. */
+export async function checkForUpdates(quiet = false) {
+  if (updater.checking || updater.phase !== "idle") return;
+  updater.checking = true;
+  try {
+    if (inTauri) {
+      const { check } = await import("@tauri-apps/plugin-updater");
+      handle = await check();
+      updater.available = handle ? { version: handle.version, notes: handle.body ?? null, date: handle.date ?? null } : null;
+    } else {
+      await new Promise((r) => setTimeout(r, 400));
+      updater.available = { version: mockUpdate.version, notes: mockUpdate.body, date: mockUpdate.date };
+    }
+    downloaded = false;
+    if (!quiet) updater.dismissed = false;
+    if (!quiet && !updater.available) toast("Perfect Launcher is up to date");
+  } catch (e) {
+    if (!quiet) toast(`Couldn't check for updates: ${e}`, true);
+  } finally {
+    updater.checking = false;
+  }
+}
+
+/** Startup: check quietly if the setting allows. */
+export async function startupCheck() {
+  await loadVersion();
+  if (app.settings?.auto_check_updates ?? true) checkForUpdates(true);
+}
+
+const gameBusy = () => app.running.length > 0 || Object.values(app.progress).some(Boolean);
+
+/** Download now; install and restart now, or once no game is running. */
+export async function updateAndRestart() {
+  if (!updater.available || updater.phase !== "idle") return;
+  updater.dismissed = false;
+  if (!downloaded) {
+    updater.phase = "downloading"; updater.done = 0; updater.total = 0;
+    try {
+      if (inTauri && handle) {
+        await handle.download((ev) => {
+          if (ev.event === "Started") updater.total = ev.data.contentLength ?? 0;
+          else if (ev.event === "Progress") updater.done += ev.data.chunkLength;
+        });
+      } else {
+        await mockUpdate.download((d, t) => { updater.done = d; updater.total = t; });
+      }
+      downloaded = true;
+    } catch (e) {
+      updater.phase = "idle";
+      toast(`Couldn't download the update: ${e}`, true);
+      return;
+    }
+  }
+  if (gameBusy()) {
+    updater.phase = "waiting";
+    toast(`Perfect Launcher ${updater.available.version} will install when you close the game`);
+    return;
+  }
+  await installAndRestart();
+}
+
+async function installAndRestart() {
+  updater.phase = "installing";
+  try {
+    if (inTauri && handle) {
+      await handle.install();
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      await relaunch();
+    } else {
+      await new Promise((r) => setTimeout(r, 800));
+      updater.phase = "idle"; updater.available = null;
+      toast("Mock: Perfect Launcher would restart now");
+    }
+  } catch (e) {
+    updater.phase = "idle";
+    toast(`Couldn't install the update: ${e}`, true);
+  }
+}
+
+// A game closed: install the update that was waiting for it.
+listen("game-exit", () => {
+  setTimeout(() => { if (updater.phase === "waiting" && !gameBusy()) installAndRestart(); }, 500);
+});

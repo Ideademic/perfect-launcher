@@ -6,6 +6,7 @@
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
   import ExportDialog from "../components/ExportDialog.svelte";
+  import { addShortcut, shortcutOptions } from "../lib/shortcuts";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "logs" | "settings">("content");
@@ -119,6 +120,8 @@
   async function folder() {
     try { await openPath(await api.instanceFolder(instance.id)); } catch (e) { toast(String(e), true); }
   }
+  let shortcutDests = $state<{ id: string; label: string }[]>([]);
+  shortcutOptions().then((o) => (shortcutDests = o.destinations));
   function copyLog() { navigator.clipboard.writeText(logs.join("\n")); toast("Log copied"); }
 </script>
 
@@ -152,6 +155,24 @@
       <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
       <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
     </m3e-menu>
+    {#if shortcutDests.length}
+      <m3e-icon-button aria-label="More" title="More">
+        <m3e-menu-trigger for="instance-more-menu"><m3e-icon variant="rounded" name="more_vert"></m3e-icon></m3e-menu-trigger>
+      </m3e-icon-button>
+      <m3e-menu id="instance-more-menu">
+        <m3e-menu-item>
+          <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
+          <m3e-menu-trigger for="shortcut-menu">Add shortcut</m3e-menu-trigger>
+        </m3e-menu-item>
+      </m3e-menu>
+      <m3e-menu id="shortcut-menu">
+        {#each shortcutDests as d (d.id)}
+          <m3e-menu-item onclick={() => addShortcut(instance, d.id)}>
+            <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{d.label}
+          </m3e-menu-item>
+        {/each}
+      </m3e-menu>
+    {/if}
   </div>
 
   <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />

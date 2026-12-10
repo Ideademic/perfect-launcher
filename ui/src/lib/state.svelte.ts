@@ -9,13 +9,16 @@ export const app = $state({
   progress: {} as Record<string, LaunchProgress | undefined>,
   running: [] as string[],
   logs: {} as Record<string, string[]>,
-  toast: null as { text: string; error?: boolean } | null,
+  toast: null as { text: string; error?: boolean; action?: ToastAction } | null,
   needsJava: null as NeedsJava | null,
 });
 
-export function toast(text: string, error = false) {
-  app.toast = { text, error };
-  setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, error ? 8000 : 4000);
+/** A button on a toast, e.g. "Show" after creating a shortcut. */
+export interface ToastAction { label: string; run: () => void }
+
+export function toast(text: string, error = false, action?: ToastAction) {
+  app.toast = { text, error, action };
+  setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, error || action ? 8000 : 4000);
 }
 
 export async function refreshInstances() { app.instances = await api.listInstances(); }
@@ -70,6 +73,9 @@ export async function init() {
     l.push(line);
     if (l.length > 5000) l.splice(0, l.length - 5000);
   });
+  // Shortcuts start (or reach) the app with `--launch <id>`; play it as if Play was clicked.
+  listen("launch-request", () => handleLaunchRequests());
+  handleLaunchRequests();
   listen<{ instance: string; code: number | null; crashed: boolean }>("game-exit", ({ instance, crashed, code }) => {
     app.running = app.running.filter((i) => i !== instance);
     if (crashed) {
@@ -77,6 +83,19 @@ export async function init() {
       toast(`${name} crashed (exit code ${code}). Open it to see the log.`, true);
     }
   });
+}
+
+async function handleLaunchRequests() {
+  const ids = await api.takeLaunchRequests().catch(() => [] as string[]);
+  if (ids.length) await refreshInstances().catch(() => {});
+  for (const id of ids) {
+    const inst = app.instances.find((i) => i.id === id);
+    if (!inst) { toast("That instance no longer exists. You can delete its shortcut.", true); continue; }
+    app.view = "library"; app.selected = id;
+    if (app.running.includes(id)) toast(`${inst.name} is already running.`);
+    else if (app.progress[id]) toast(`${inst.name} is already starting.`);
+    else launch(id);
+  }
 }
 
 export function timeAgo(iso: string | null): string {

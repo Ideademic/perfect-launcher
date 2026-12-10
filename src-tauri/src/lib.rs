@@ -1,3 +1,4 @@
+mod shortcuts;
 mod store;
 
 use launcher_core::auth::{Authenticator, DeviceCode};
@@ -133,6 +134,7 @@ fn instance_image(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>
 #[tauri::command]
 fn delete_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
     if id.is_empty() || id.contains('/') || id.contains("..") { return Err("Invalid instance".into()); }
+    shortcuts::remove_all(&s.paths, &id);
     std::fs::remove_dir_all(s.paths.instance_dir(&id)).map_err(e)
 }
 
@@ -526,6 +528,11 @@ pub fn run() {
     let settings = Settings::load(&paths);
     let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()) });
     tauri::Builder::default()
+        // First: a second copy (e.g. started by a shortcut) hands its arguments over and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| shortcuts::on_second_instance(app, argv)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(shortcuts::LaunchRequests::from_args(std::env::args()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
@@ -537,6 +544,7 @@ pub fn run() {
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
+            shortcuts::take_launch_requests, shortcuts::shortcut_options, shortcuts::create_shortcut, shortcuts::reveal_shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");
