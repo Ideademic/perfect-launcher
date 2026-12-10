@@ -23,6 +23,7 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 - **Uses the Java you have.** Picks a matching installed Java (Temurin, Zulu, Homebrew, ...) per Minecraft version. If none fits, it offers to download Mojang's own build, native on Apple Silicon, with Rosetta for older versions.
 - **Vanilla, Fabric, Quilt, Forge and NeoForge**, picked from a list when you create an instance.
 - **Modrinth and CurseForge in one search.** Mods, modpacks, resource packs and shaders. Required dependencies come along automatically.
+- **Your own sources too.** Add a git repository (GitHub, GitLab, Codeberg, self-hosted) or a web folder as a source, public or private with an API key, and its mods and modpacks sit beside the big two. See [SOURCES.md](SOURCES.md) to make one.
 - **Modpack import.** Install from search, or drop a `.mrpack` or CurseForge `.zip` onto the window.
 - **Respects authors.** CurseForge files whose authors opt out of third-party downloads are linked, not scraped.
 - **Material 3 Expressive** with your own accent color, light and dark.
@@ -51,7 +52,7 @@ pnpm tauri build --bundles app    # build the .app
 # GitHub Actions builds the macOS .dmg and the Windows installer and publishes one Release.
 ```
 
-Perfect Launcher ships with its own Azure client ID. Forks should register their own and set `PERFECT_LAUNCHER_CLIENT_ID` at build time. A CurseForge API key goes in **Settings → Advanced**.
+Perfect Launcher ships with its own Azure client ID. Forks should register their own and set `PERFECT_LAUNCHER_CLIENT_ID` at build time. A CurseForge API key goes in **Settings → Sources**.
 
 ### Layout
 
@@ -65,7 +66,7 @@ Perfect Launcher ships with its own Azure client ID. Forks should register their
 
 ## Privacy
 
-Your Microsoft tokens are stored in the macOS Keychain or Windows Credential Manager. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth and CurseForge. No analytics.
+Your Microsoft tokens are stored in the macOS Keychain or Windows Credential Manager. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth, CurseForge and the custom sources you add. API keys stay in the keychain too. No analytics.
 
 ## License
 
