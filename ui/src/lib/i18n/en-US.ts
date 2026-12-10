@@ -1033,7 +1033,7 @@ export default {
       visibility: "Who can see it",
       privateNote: "Only people with a token for it can use the source. You can share a read-only token with friends.",
       publicNote: "Anyone can add the source in Perfect Launcher with just its address.",
-      adminNote: "Creating a repository needs the token's Administration permission (or a classic token).",
+      adminNote: "Creating a repository needs a token with Repository access set to “All repositories” and Administration set to “Read and write” (or a classic token with the repo scope). A token limited to selected repositories can't create one, whatever its permissions.",
       create: "Create",
       creating: "Creating…",
       created: "Made {repo} and set it up as a source.",

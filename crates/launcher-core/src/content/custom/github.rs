@@ -237,7 +237,16 @@ impl GitHub {
     pub async fn create_repo(&self, org: Option<&str>, name: &str, private: bool, description: &str) -> Result<GhRepo> {
         let path = match org { Some(o) => format!("/orgs/{o}/repos"), None => "/user/repos".into() };
         let body = json!({ "name": name, "private": private, "description": description, "auto_init": true, "has_wiki": false, "has_projects": false });
-        self.json(Method::POST, &path, Some(body), "The place to create the repository").await
+        match self.json(Method::POST, &path, Some(body), "Creating the repository").await {
+            Err(Error::Other(m)) if m.starts_with("GitHub refused") => Err(Error::Other(format!(
+                "GitHub refused to create the repository. A fine-grained token can only create repositories when its Repository access is \
+                \"All repositories\" (a token limited to selected repositories can't, whatever its permissions) and Administration is read and write; \
+                {}. Or create the repository on github.com and open it here: then Contents: read and write is enough.{}",
+                if org.is_some() { "to create it in an organization, the token's Resource owner must be that organization (and the organization may have to approve the token)" }
+                else { "it creates it under the account that owns the token" },
+                m.split_once(" (GitHub: ").map(|(_, g)| format!(" (GitHub: {}", g.split_once(". Permissions").map(|x| x.0).unwrap_or(g))).unwrap_or_default()))),
+            r => r,
+        }
     }
 
     /// The commit a branch points at; None when the repository is empty.
@@ -392,8 +401,13 @@ fn describe(status: u16, body: &str, what: &str, remaining: Option<&str>) -> Err
     Error::Other(match status {
         401 => "GitHub didn't accept the token. It may have expired or been revoked: paste a new one.".into(),
         403 | 429 if remaining == Some("0") || lower.contains("rate limit") => "GitHub's rate limit was reached. Wait a few minutes and try again.".into(),
-        403 => format!("The token isn't allowed to do that{}. It needs Contents: read and write on the repository (and Administration: read and write to create repositories).",
-            if message.is_empty() { String::new() } else { format!(" (GitHub: {message})") }),
+        // Fine-grained tokens are refused like this even with the right permissions when the
+        // repository isn't one the token was given, or an organization hasn't approved it.
+        403 => format!("GitHub refused this for {}{}. Permissions alone aren't enough for a fine-grained token: \
+            its Repository access must include this repository (\"All repositories\", or pick it under \"Only select repositories\"), \
+            and for an organization's repository the token's Resource owner must be that organization and the organization may have to approve the token. \
+            A classic token with the repo scope avoids all of this.",
+            what.to_lowercase(), if message.is_empty() { String::new() } else { format!(" (GitHub: {message})") }),
         404 => format!("{what} wasn't found on GitHub, or the token can't see it."),
         409 if lower.contains("empty") => "The repository is empty.".into(),
         422 if lower.contains("already_exists") || lower.contains("already exists") || lower.contains("name already exists") =>

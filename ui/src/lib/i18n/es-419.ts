@@ -1029,7 +1029,7 @@ const messages: Catalog = {
       visibility: "Quién puede verlo",
       privateNote: "Solo quien tenga un token puede usar la fuente. Puedes compartir un token de solo lectura con tus amigos.",
       publicNote: "Cualquiera puede agregar la fuente en Perfect Launcher solo con su dirección.",
-      adminNote: "Crear un repositorio necesita el permiso Administration del token (o un token clásico).",
+      adminNote: "Para crear un repositorio, el token necesita Repository access en “All repositories” y Administration en “Read and write” (o un token clásico con el alcance repo). Un token limitado a repositorios seleccionados no puede crearlo, tenga los permisos que tenga.",
       create: "Crear",
       creating: "Creando…",
       created: "Se creó {repo} y se preparó como fuente.",
