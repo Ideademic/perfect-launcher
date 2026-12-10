@@ -3,6 +3,7 @@
   import { app, init, launch, refreshInstances, toast } from "./lib/state.svelte";
   import { api, inTauri, type Dropped, type Kind } from "./lib/api";
   import { packReady } from "./lib/instanceActions";
+  import { t } from "./lib/i18n/index.svelte";
   import DropDialog from "./components/DropDialog.svelte";
   import Library from "./views/Library.svelte";
   import Settings from "./views/Settings.svelte";
@@ -52,19 +53,19 @@
     let items: Dropped[];
     try { items = await api.classifyDropped(paths); } catch (e) { toast(String(e), true); return; }
     for (const pack of items.filter((d) => d.kind === "modpack")) {
-      toast(`Importing ${pack.name}…`);
+      toast(t("app.importingPack", { name: pack.name }));
       try {
         const r = await api.importModpackFile(pack.path);
         await refreshInstances();
         app.view = "library"; app.selected = r.instance.id;
-        packReady(r.instance, "is imported", r.manual.length, launch);
+        packReady(r.instance, "imported", r.manual.length, launch);
       } catch (e) { toast(String(e), true); }
     }
     const content = items.filter((d) => d.kind !== "modpack");
     if (!content.length) return;
     const into = target ?? (app.view === "library" ? app.selected : null);
     if (into && content.every((d) => d.kind)) addFiles(into, content.map((d) => ({ path: d.path, kind: d.kind as Kind })));
-    else if (!app.instances.length) toast("Create an instance first, then drop the files on it.", true);
+    else if (!app.instances.length) toast(t("app.createFirst"), true);
     else askDrop = { files: content, target: into };
   }
 
@@ -76,8 +77,9 @@
       for (const p of r.problems) toast(p, true);
       if (r.added.length) {
         app.contentAdded[id] = (app.contentAdded[id] ?? 0) + 1;
-        toast(`Added ${r.added.length === 1 ? r.added[0].split("/").pop() : `${r.added.length} files`} to ${inst?.name ?? id}`, false,
-          app.view === "library" && app.selected === id ? undefined : { label: "Open", run: () => { app.view = "library"; app.selected = id; } });
+        const instance = inst?.name ?? id;
+        toast(r.added.length === 1 ? t("app.addedFile", { file: r.added[0].split("/").pop() ?? "", instance }) : t("app.addedFiles", { count: r.added.length, instance }), false,
+          app.view === "library" && app.selected === id ? undefined : { label: t("common.open"), run: () => { app.view = "library"; app.selected = id; } });
       }
     } catch (e) { toast(String(e), true); }
   }
@@ -86,10 +88,10 @@
   let dropping = $state(false);
 
   const nav = [
-    { id: "library", label: "Library", icon: "stacks" },
-    { id: "browse", label: "Browse", icon: "explore" },
-    { id: "skins", label: "Skins", icon: "checkroom" },
-    { id: "settings", label: "Settings", icon: "settings" },
+    { id: "library", icon: "stacks" },
+    { id: "browse", icon: "explore" },
+    { id: "skins", icon: "checkroom" },
+    { id: "settings", icon: "settings" },
   ] as const;
 </script>
 
@@ -102,7 +104,7 @@
           <m3e-nav-item selected={app.view === item.id} onclick={() => (app.view = item.id)} role="link" tabindex="0">
             <m3e-icon variant="rounded" slot="icon" name={item.icon}></m3e-icon>
             <m3e-icon variant="rounded" slot="selected-icon" name={item.icon} filled></m3e-icon>
-            {item.label}
+            {t(`nav.${item.id}`)}
           </m3e-nav-item>
         {/each}
       </m3e-nav-rail>
@@ -140,8 +142,8 @@
     <div class="drop" class:slim={!!app.dropTarget}>
       <div class="drop-card">
         <m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>
-        {#if dropName}Drop to add to {dropName}<span>Modpacks become a new instance.</span>
-        {:else}Drop a modpack to import it<span>Or drop mods and packs on an instance in the Library.</span>{/if}
+        {#if dropName}{t("app.dropToAdd", { name: dropName })}<span>{t("app.dropToAddHint")}</span>
+        {:else}{t("app.dropPack")}<span>{t("app.dropPackHint")}</span>{/if}
       </div>
     </div>
   {/if}
@@ -160,7 +162,7 @@
         {@const a = app.toast.action2}
         <m3e-button variant="text" size="small" class="toast-action" onclick={() => { const run = a.run; app.toast = null; run(); }}>{a.label}</m3e-button>
       {/if}
-      <m3e-icon-button onclick={() => (app.toast = null)} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button onclick={() => (app.toast = null)} aria-label={t("common.dismiss")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
     </div>
   {/if}
 </m3e-theme>

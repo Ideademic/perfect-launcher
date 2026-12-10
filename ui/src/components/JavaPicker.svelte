@@ -13,9 +13,10 @@
   import { pickJavaPath } from "../lib/api";
   import { toast } from "../lib/state.svelte";
   import { archLabel } from "../lib/platform";
+  import { t } from "../lib/i18n/index.svelte";
   import Field from "./Field.svelte";
 
-  let { value, onchange, label = "Java", hint, automatic = "Automatic (recommended)" }: {
+  let { value, onchange, label = "Java", hint, automatic }: {
     value: string | null; onchange: (path: string | null) => void; label?: string; hint?: string; automatic?: string;
   } = $props();
 
@@ -48,9 +49,9 @@
 
 <Field {label} {hint}>
   <select value={value ?? AUTO} onchange={choose}>
-    <option value={AUTO}>{automatic}</option>
+    <option value={AUTO}>{automatic ?? t("java.automatic")}</option>
     {#each javas as j (j.path)}<option value={j.path}>{describe(j)}</option>{/each}
     {#if other}<option value={other}>{picked?.path === other ? describe(picked) : other}</option>{/if}
-    <option value={BROWSE}>Browse…</option>
+    <option value={BROWSE}>{t("java.browse")}</option>
   </select>
 </Field>

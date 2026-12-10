@@ -76,6 +76,11 @@ fn set_settings(s: State<'_, Arc<AppState>>, mut settings: Settings) -> Res<()> 
     Ok(())
 }
 
+/// The OS's preferred languages, most preferred first ("es-MX", "en-US"). The UI matches them
+/// to a translation; the webview's own list doesn't always follow the OS (WKWebView).
+#[tauri::command]
+fn system_locales() -> Vec<String> { sys_locale::get_locales().collect() }
+
 #[tauri::command]
 fn data_dir(s: State<'_, Arc<AppState>>) -> String { s.paths.root.display().to_string() }
 
@@ -585,9 +590,9 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     crash_cmds::note_token(&state, &session.access_token);
     let (java_program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
     // Run under "Minecraft (PL)" rather than "java", so Screen Time and the Dock see the game.
-    let icon: Option<&[u8]> = if cfg!(target_os = "macos") { Some(include_bytes!("../icons/icon.icns")) }
-        else if cfg!(target_os = "linux") { Some(include_bytes!("../icons/128x128@2x.png")) } else { None };
-    let (program, _) = launcher_core::runner::program(&state.paths, &java_program, icon);
+    // With Minecraft's own icon, from the version's assets.
+    let icon = launcher_core::runner::minecraft_icon(&state.paths, &resolved);
+    let (program, _) = launcher_core::runner::program(&state.paths, &java_program, icon.as_deref());
     let rosetta = rosetta || resolved.needs_rosetta;
     let mut child = match launch::spawn(&program, &args, &opts.game_dir, rosetta) {
         Ok(c) => Ok(c),
@@ -716,7 +721,7 @@ pub fn run() {
         .manage(state)
         .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
-            get_settings, set_settings, data_dir, system_memory,
+            get_settings, set_settings, system_locales, data_dir, system_memory,
             list_versions, loader_versions, self_update_mode,
             list_instances, create_instance, update_instance, delete_instance, instance_backups, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,

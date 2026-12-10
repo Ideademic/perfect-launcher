@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { api, openUrl, loaderLabel, kindIcon, kindFolder, type FileRef, type Hit, type Kind, type SearchResults, type SearchSort, type ManualDownload } from "../lib/api";
+  import { api, openUrl, loaderLabel, kindIcon, kindFolder, kindLabel, type FileRef, type Hit, type Kind, type SearchResults, type SearchSort, type ManualDownload } from "../lib/api";
   import { app, launch, refreshInstances, toast } from "../lib/state.svelte";
   import { packReady } from "../lib/instanceActions";
+  import { formatCompact, t } from "../lib/i18n/index.svelte";
   import Choice from "../components/Choice.svelte";
   import VersionsDialog from "../components/VersionsDialog.svelte";
 
@@ -72,7 +73,7 @@
         const refs = [{ source: h.source, id: h.id }, ...h.others];
         const v = await api.contentVersions(filterByInstance ? inst!.id : null, b.kind, refs);
         file = v.versions.find((f) => f.source === "modrinth") ?? v.versions[0] ?? null;
-        if (!file) throw v.notices[0] ?? `${h.title} has no version${filterByInstance ? ` for Minecraft ${inst!.minecraft}` : ""}.`;
+        if (!file) throw v.notices[0] ?? (filterByInstance ? t("browse.noVersionFor", { title: h.title, minecraft: inst!.minecraft }) : t("browse.noVersion", { title: h.title }));
       }
       const source = file?.source ?? h.source;
       const project = file?.project_id ?? h.id;
@@ -81,62 +82,57 @@
         const r = await api.installModpack(source, project, version);
         await refreshInstances();
         manual = r.manual;
-        packReady(r.instance, "is ready in your Library", r.manual.length, launch);
+        packReady(r.instance, "installed", r.manual.length, launch);
       } else {
-        if (!inst) { toast("Pick an instance to install into first.", true); return; }
+        if (!inst) { toast(t("browse.pickInstance"), true); return; }
         const others = [{ source: h.source, id: h.id }, ...h.others].filter((r) => r.source !== source || r.id !== project);
         const m = await api.installContent(inst.id, source, project, h.title, b.kind, version, others);
         manual = m;
         await refreshInstalled();
         toast(b.kind === "datapack"
-          ? `${h.title} added to ${inst.name}'s data packs. Add it to a world from the Worlds tab.`
-          : `${h.title} installed in ${inst.name}`);
+          ? t("browse.datapackAdded", { title: h.title, name: inst.name })
+          : t("browse.installedIn", { title: h.title, name: inst.name }));
       }
     } catch (e) { toast(String(e), true); }
     finally { busy[key(h)] = false; }
   }
 
-  function fmt(n: number) {
-    return n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
-  }
+  const fmt = (n: number) => formatCompact(n);
 </script>
 
 <div class="page">
   <header data-tauri-drag-region>
-    <m3e-heading variant="headline" size="large" emphasized>Browse</m3e-heading>
+    <m3e-heading variant="headline" size="large" emphasized>{t("nav.browse")}</m3e-heading>
     <div class="search">
       <m3e-icon variant="rounded" name="search"></m3e-icon>
-      <input placeholder="Search Modrinth and CurseForge" bind:value={b.text} oninput={() => (b.page = 0)} />
+      <input placeholder={t("browse.searchPlaceholder")} bind:value={b.text} oninput={() => (b.page = 0)} />
       {#if loading}<m3e-loading-indicator class="tiny"></m3e-loading-indicator>{/if}
-      {#if b.text}<button class="clear" onclick={() => { b.text = ""; b.page = 0; }} aria-label="Clear search"><m3e-icon variant="rounded" name="close"></m3e-icon></button>{/if}
+      {#if b.text}<button class="clear" onclick={() => { b.text = ""; b.page = 0; }} aria-label={t("common.clearSearch")}><m3e-icon variant="rounded" name="close"></m3e-icon></button>{/if}
     </div>
   </header>
 
   <div class="filters">
-    <Choice bind:value={() => b.kind, (v) => { b.kind = v; b.page = 0; }} label="Type" options={[
-      { value: "mod", label: "Mods" }, { value: "modpack", label: "Modpacks" },
-      { value: "resourcepack", label: "Resource packs" }, { value: "shader", label: "Shaders" }, { value: "datapack", label: "Data packs" },
-    ]} />
+    <Choice bind:value={() => b.kind, (v) => { b.kind = v; b.page = 0; }} label={t("browse.type")} options={(["mod", "modpack", "resourcepack", "shader", "datapack"] as const).map((k) => ({ value: k, label: kindLabel(k, true) }))} />
     {#if b.kind !== "modpack"}
       <label class="target">
-        <span>Install into</span>
+        <span>{t("browse.installInto")}</span>
         <select bind:value={b.target} onchange={() => (b.page = 0)}>
           {#each app.instances as i}<option value={i.id}>{i.name} · {i.minecraft} {i.loader.kind === "vanilla" ? "" : loaderLabel[i.loader.kind]}</option>{/each}
         </select>
       </label>
       {#if inst}
-        <label class="toggle" title="Show projects and versions for any Minecraft version and loader, not just {inst.name}'s">
-          <input type="checkbox" checked={b.allVersions} onchange={(e) => { b.allVersions = (e.target as HTMLInputElement).checked; b.page = 0; }} /> Show all versions
+        <label class="toggle" title={t("browse.showAllHint", { name: inst.name })}>
+          <input type="checkbox" checked={b.allVersions} onchange={(e) => { b.allVersions = (e.target as HTMLInputElement).checked; b.page = 0; }} /> {t("browse.showAll")}
         </label>
       {/if}
     {/if}
     <span class="grow"></span>
     <label class="target">
-      <span>Sort</span>
+      <span>{t("browse.sort")}</span>
       <select value={b.sort} onchange={(e) => { b.sort = (e.target as HTMLSelectElement).value as SearchSort; b.page = 0; }}>
-        <option value="relevance">Relevance</option>
-        <option value="downloads">Downloads</option>
-        <option value="updated">Recently updated</option>
+        <option value="relevance">{t("browse.relevance")}</option>
+        <option value="downloads">{t("browse.downloads")}</option>
+        <option value="updated">{t("browse.recentlyUpdated")}</option>
       </select>
     </label>
   </div>
@@ -145,11 +141,11 @@
     <div class="manual">
       <m3e-icon variant="rounded" name="info"></m3e-icon>
       <div>
-        <strong>{manual.length === 1 ? "One file" : `${manual.length} files`} can only be downloaded from CurseForge's website</strong> because the author doesn't allow other apps to fetch them.
-        Download {manual.length === 1 ? "it" : "them"} and drop {manual.length === 1 ? "it" : "them"} onto this window (or into the instance's {kindFolder(b.kind)} folder):
+        <strong>{t("browse.manualTitle", { count: manual.length })}</strong> {t("browse.manualReason")}
+        {t("browse.manualHow", { count: manual.length, folder: kindFolder(b.kind) })}
         <div class="links">{#each manual as m}<m3e-button variant="text" size="small" onclick={() => openUrl(m.url)}>{m.name}</m3e-button>{/each}</div>
       </div>
-      <m3e-icon-button onclick={() => (manual = [])} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
+      <m3e-icon-button onclick={() => (manual = [])} aria-label={t("common.dismiss")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
     </div>
   {/if}
 
@@ -159,7 +155,7 @@
 
   <div class="results">
     {#if results && results.hits.length === 0 && !loading}
-      <div class="empty">Nothing found{filterByInstance ? ` for ${inst?.minecraft}` : ""}.{#if filterByInstance} <button class="inline" onclick={() => (b.allVersions = true)}>Show all versions</button>{/if}</div>
+      <div class="empty">{filterByInstance ? t("browse.nothingFoundFor", { minecraft: inst?.minecraft ?? "" }) : t("browse.nothingFound")}{#if filterByInstance} <button class="inline" onclick={() => (b.allVersions = true)}>{t("browse.showAll")}</button>{/if}</div>
     {/if}
     {#each results?.hits ?? [] as h (key(h))}
       {@const done = isInstalled(h)}
@@ -167,31 +163,31 @@
         {#if h.icon}<img src={h.icon} alt="" loading="lazy" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(b.kind)}></m3e-icon></span>{/if}
         <div class="text">
           <div class="title">
-            <button class="link" title="Show versions" onclick={() => (versionsOf = h)}>{h.title}</button>
+            <button class="link" title={t("browse.showVersions")} onclick={() => (versionsOf = h)}>{h.title}</button>
             {#if h.others.length}
-              <span class="src both" title="On Modrinth and CurseForge">Both Platforms</span>
+              <span class="src both" title={t("browse.onBoth")}>{t("browse.bothPlatforms")}</span>
             {:else}
               <span class="src {h.source}">{h.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
             {/if}
           </div>
           <div class="summary">{h.summary}</div>
-          <div class="meta">by {h.author} · <m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}</div>
+          <div class="meta">{t("browse.byAuthor", { author: h.author })} · <m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}</div>
         </div>
-        <m3e-button variant="text" size="small" onclick={() => (versionsOf = h)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>Versions</m3e-button>
+        <m3e-button variant="text" size="small" onclick={() => (versionsOf = h)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>{t("browse.versions")}</m3e-button>
         {#if done}
-          <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>Installed</m3e-button>
+          <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{t("common.installed")}</m3e-button>
         {:else}
           <m3e-button variant="filled" size="small" disabled={busy[key(h)]} onclick={() => install(h)}>
-            {#if busy[key(h)]}Installing…{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{b.kind === "modpack" ? "Install pack" : "Install"}{/if}
+            {#if busy[key(h)]}{t("common.installing")}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{b.kind === "modpack" ? t("browse.installPack") : t("common.install")}{/if}
           </m3e-button>
         {/if}
       </div>
     {/each}
     {#if results && results.hits.length > 0}
       <div class="pager">
-        <m3e-button variant="text" disabled={b.page === 0} onclick={() => b.page--}>Previous</m3e-button>
-        <span>Page {b.page + 1}</span>
-        <m3e-button variant="text" disabled={rawCount(results) < PAGE} onclick={() => b.page++}>Next</m3e-button>
+        <m3e-button variant="text" disabled={b.page === 0} onclick={() => b.page--}>{t("browse.previous")}</m3e-button>
+        <span>{t("browse.page", { page: b.page + 1 })}</span>
+        <m3e-button variant="text" disabled={rawCount(results) < PAGE} onclick={() => b.page++}>{t("common.next")}</m3e-button>
       </div>
     {/if}
   </div>

@@ -2,6 +2,7 @@
 // data channels for the bytes). The 10-digit code picks the room and is also
 // the room password, so relays only ever see encrypted signaling and a hash.
 import type { Room } from "trystero";
+import { t } from "./i18n/index.svelte";
 
 const APP_ID = "perfect-launcher";
 /** How long the receiver waits for the sender to show up. */
@@ -67,7 +68,7 @@ export async function share(code: string, bytes: Uint8Array, info: PackInfo, onP
     const p = peers.get(peerId);
     if (p && p.status !== "done") update(peerId, { status: "left" });
   });
-  room.onError((e) => { if (e.code === "relay-failed") onError("Couldn't reach the connection servers. Check your internet connection."); });
+  room.onError((e) => { if (e.code === "relay-failed") onError(t("p2p.relayFailed")); });
   return { stop: () => room.leave() };
 }
 
@@ -81,17 +82,18 @@ export async function receive(code: string, onStatus: (s: ReceiveStatus) => void
   const { info: infoAct, pack, ack } = actions(room);
   return new Promise((resolve, reject) => {
     let sender: string | null = null;
-    let info: PackInfo = { name: "Modpack", size: 0 };
+    let info: PackInfo = { name: t("kind.modpack"), size: 0 };
     let finished = false;
     const finish = (err: string | null, value?: { info: PackInfo; bytes: Uint8Array }) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      // "Cancelled" is a sentinel the dialog checks for, not shown.
       // Give the acknowledgement a moment to reach the sender before leaving.
       setTimeout(() => room.leave(), err ? 0 : 1500);
       if (err) reject(err); else resolve(value!);
     };
-    const timer = setTimeout(() => finish("No one is sharing with that code right now. Check the code, and make sure the other person still has the share window open."), FIND_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(t("p2p.noSender")), FIND_TIMEOUT_MS);
     signal.addEventListener("abort", () => finish("Cancelled"));
     onStatus({ phase: "looking" });
 
@@ -99,7 +101,7 @@ export async function receive(code: string, onStatus: (s: ReceiveStatus) => void
       if (sender && sender !== peerId) return;
       sender = peerId;
       clearTimeout(timer);
-      info = { name: String(data.name || "Modpack"), size: Number(data.size) || 0 };
+      info = { name: String(data.name || t("kind.modpack")), size: Number(data.size) || 0 };
       onStatus({ phase: "receiving", name: info.name, size: info.size, progress: 0 });
     });
     pack.onReceiveProgress((progress, { peerId }) => {
@@ -110,17 +112,17 @@ export async function receive(code: string, onStatus: (s: ReceiveStatus) => void
       if (sender && peerId !== sender) return;
       const d = data as unknown;
       const bytes = d instanceof Uint8Array ? d : d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
-      if (!bytes || bytes.length === 0) return finish("The pack arrived empty. Ask the other person to share it again.");
+      if (!bytes || bytes.length === 0) return finish(t("p2p.empty"));
       ack.send(true, { target: peerId }).catch(() => {});
       finish(null, { info, bytes });
     });
     room.onPeerLeave(({ peerId }) => {
-      if (peerId === sender) finish("The connection to the other computer was lost before the pack finished. Try again.");
+      if (peerId === sender) finish(t("p2p.lost"));
     });
     room.onError((e) => {
-      if (e.code === "relay-failed") finish("Couldn't reach the connection servers. Check your internet connection.");
-      else if (e.code === "decrypt-failed") finish("That code doesn't match. Check it and try again.");
-      else if (e.code === "peer-connect-failed" && (!sender || e.peerId === sender)) finish("Found the other computer but couldn't connect to it directly. A firewall or VPN may be blocking peer-to-peer connections.");
+      if (e.code === "relay-failed") finish(t("p2p.relayFailed"));
+      else if (e.code === "decrypt-failed") finish(t("p2p.wrongCode"));
+      else if (e.code === "peer-connect-failed" && (!sender || e.peerId === sender)) finish(t("p2p.directFailed"));
     });
   });
 }

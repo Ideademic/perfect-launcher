@@ -3,7 +3,8 @@
   import { app, launch, timeAgo, stageLabel, stopGame, runningFor, refreshInstances, toast } from "../lib/state.svelte";
   import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
   import { duplicateInstance, openInstanceFolder, packReady, requestAction } from "../lib/instanceActions";
-  import { addShortcut, shortcutOptions } from "../lib/shortcuts";
+  import { addShortcut, destinationLabel, shortcutOptions } from "../lib/shortcuts";
+  import { t } from "../lib/i18n/index.svelte";
   import ReceiveDialog from "../components/ReceiveDialog.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
@@ -17,19 +18,19 @@
     const path = await pickPackFile();
     if (!path) return;
     importing = true;
-    toast("Importing modpack…");
+    toast(t("library.importingPack"));
     try {
       const r = await api.importModpackFile(path);
       await refreshInstances();
       app.selected = r.instance.id;
-      packReady(r.instance, "is imported", r.manual.length, launch);
+      packReady(r.instance, "imported", r.manual.length, launch);
     } catch (e) { toast(String(e), true); }
     finally { importing = false; }
   }
 
   // ---------- sorting and searching ----------
   type SortBy = "played" | "name" | "version" | "created";
-  const sortLabels: Record<SortBy, string> = { played: "Recently played", name: "Name", version: "Minecraft version", created: "Date created" };
+  const sortLabels = (): Record<SortBy, string> => ({ played: t("library.sortPlayed"), name: t("library.sortName"), version: t("library.sortVersion"), created: t("library.sortCreated") });
   let sortBy = $state<SortBy>((localStorage.getItem("library-sort") as SortBy) || "played");
   $effect(() => { localStorage.setItem("library-sort", sortBy); });
   /** Newest Minecraft first: release numbers compared part by part, snapshots after releases. */
@@ -57,7 +58,7 @@
   let selected = $derived(app.instances.find((i) => i.id === app.selected) ?? null);
 
   function subtitle(i: Instance) {
-    const loader = i.loader.kind === "vanilla" ? "Vanilla" : `${loaderLabel[i.loader.kind]} ${i.loader.version ?? ""}`;
+    const loader = i.loader.kind === "vanilla" ? t("common.vanilla") : `${loaderLabel[i.loader.kind]} ${i.loader.version ?? ""}`;
     return `${i.minecraft} · ${loader}`;
   }
   function pct(id: string) {
@@ -95,46 +96,46 @@
 <div class="page" class:split={selected}>
   <section class="list-pane">
     <header data-tauri-drag-region>
-      <m3e-heading variant="headline" size="large" emphasized>Library</m3e-heading>
+      <m3e-heading variant="headline" size="large" emphasized>{t("nav.library")}</m3e-heading>
       <div class="search">
         <m3e-icon variant="rounded" name="search"></m3e-icon>
-        <input placeholder="Search instances" bind:value={query} />
-        {#if query}<button class="clear" onclick={() => (query = "")} aria-label="Clear search"><m3e-icon variant="rounded" name="close"></m3e-icon></button>{/if}
+        <input placeholder={t("library.searchPlaceholder")} bind:value={query} />
+        {#if query}<button class="clear" onclick={() => (query = "")} aria-label={t("common.clearSearch")}><m3e-icon variant="rounded" name="close"></m3e-icon></button>{/if}
       </div>
-      <m3e-icon-button aria-label="Sort: {sortLabels[sortBy]}" title="Sort: {sortLabels[sortBy]}">
+      <m3e-icon-button aria-label={t("library.sortBy", { order: sortLabels()[sortBy] })} title={t("library.sortBy", { order: sortLabels()[sortBy] })}>
         <m3e-menu-trigger for="sort-menu"><m3e-icon variant="rounded" name="sort"></m3e-icon></m3e-menu-trigger>
       </m3e-icon-button>
       <m3e-menu id="sort-menu">
-        {#each Object.entries(sortLabels) as [k, label] (k)}
+        {#each Object.entries(sortLabels()) as [k, label] (k)}
           <m3e-menu-item onclick={() => (sortBy = k as SortBy)} checked={sortBy === k || undefined}>
             {label}{#if sortBy === k}<m3e-icon variant="rounded" slot="trailing-icon" name="check"></m3e-icon>{/if}
           </m3e-menu-item>
         {/each}
       </m3e-menu>
       <m3e-button variant="tonal" size="medium" disabled={importing}>
-        <m3e-menu-trigger for="import-menu"><m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>Import</m3e-menu-trigger>
+        <m3e-menu-trigger for="import-menu"><m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{t("library.import")}</m3e-menu-trigger>
       </m3e-button>
       <m3e-menu id="import-menu">
-        <m3e-menu-item onclick={importFile}><m3e-icon variant="rounded" slot="icon" name="folder_zip"></m3e-icon>Import from .mrpack</m3e-menu-item>
-        <m3e-menu-item onclick={() => (receiving = true)}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Import from P2P</m3e-menu-item>
+        <m3e-menu-item onclick={importFile}><m3e-icon variant="rounded" slot="icon" name="folder_zip"></m3e-icon>{t("library.importMrpack")}</m3e-menu-item>
+        <m3e-menu-item onclick={() => (receiving = true)}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.importP2p")}</m3e-menu-item>
       </m3e-menu>
       <m3e-button variant="filled" size="medium" onclick={() => (creating = true)}>
-        <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>New instance
+        <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>{t("library.newInstance")}
       </m3e-button>
     </header>
 
     {#if app.instances.length === 0}
       <div class="empty">
         <m3e-icon variant="rounded" name="deployed_code" class="big"></m3e-icon>
-        <m3e-heading variant="title" size="large">No instances yet</m3e-heading>
-        <p>Create one to pick a Minecraft version and mod loader, install a modpack from Browse, or drop a modpack file here.</p>
-        <m3e-button variant="tonal" onclick={() => (creating = true)}>Create your first instance</m3e-button>
+        <m3e-heading variant="title" size="large">{t("library.emptyTitle")}</m3e-heading>
+        <p>{t("library.emptyText")}</p>
+        <m3e-button variant="tonal" onclick={() => (creating = true)}>{t("library.createFirst")}</m3e-button>
       </div>
     {:else if filtered.length === 0}
       <div class="empty">
         <m3e-icon variant="rounded" name="search_off" class="big"></m3e-icon>
-        <m3e-heading variant="title" size="large">No instances match “{query.trim()}”</m3e-heading>
-        <m3e-button variant="text" onclick={() => (query = "")}>Clear search</m3e-button>
+        <m3e-heading variant="title" size="large">{t("library.noMatch", { query: query.trim() })}</m3e-heading>
+        <m3e-button variant="text" onclick={() => (query = "")}>{t("common.clearSearch")}</m3e-button>
       </div>
     {:else}
       <div class="items">
@@ -144,19 +145,19 @@
           {@const ups = app.updateCounts[inst.id] ?? 0}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="row" class:active={app.selected === inst.id} class:drop-target={app.dropTarget === inst.id} data-instance={inst.id} oncontextmenu={(e) => openContext(e, inst)}>
-            <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={`Open ${inst.name}`}></button>
+            <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={t("library.openInstance", { name: inst.name })}></button>
             <InstanceIcon instance={inst} />
             <div class="text">
               <div class="name">
                 <span class="nm">{inst.name}</span>
-                {#if inst.pinned}<m3e-icon variant="rounded" name="keep" filled class="pin" title="Pinned"></m3e-icon>{/if}
-                {#if ups && !progress && !running}<span class="badge" title="Content updates are available">{ups === 1 ? "1 update" : `${ups} updates`}</span>{/if}
+                {#if inst.pinned}<m3e-icon variant="rounded" name="keep" filled class="pin" title={t("library.pinned")}></m3e-icon>{/if}
+                {#if ups && !progress && !running}<span class="badge" title={t("library.updatesAvailable")}>{t("library.updates", { count: ups })}</span>{/if}
               </div>
               <div class="sub">
                 {#if progress}
-                  {stageLabel[progress.stage] ?? progress.stage}{pct(inst.id) !== null ? ` · ${pct(inst.id)}%` : "…"}
+                  {stageLabel(progress.stage)}{pct(inst.id) !== null ? ` · ${pct(inst.id)}%` : "…"}
                 {:else if running}
-                  <span class="live"></span> Running{runningFor(inst.id) ? ` · ${runningFor(inst.id)}` : ""}
+                  <span class="live"></span> {runningFor(inst.id) ? t("library.runningFor", { duration: runningFor(inst.id) ?? "" }) : t("library.running")}
                 {:else}
                   {subtitle(inst)} · {timeAgo(inst.last_played)}
                 {/if}
@@ -166,12 +167,12 @@
               {/if}
             </div>
             {#if running}
-              <m3e-button variant="tonal" size="small" onclick={() => stopGame(inst.id)} title={app.stopping[inst.id] ? "Click again to force quit the game" : "Ask the game to quit"}>
-                <m3e-icon variant="rounded" slot="icon" name={app.stopping[inst.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[inst.id] ? "Stopping…" : "Stop"}
+              <m3e-button variant="tonal" size="small" onclick={() => stopGame(inst.id)} title={app.stopping[inst.id] ? t("library.stopAgain") : t("library.stopHint")}>
+                <m3e-icon variant="rounded" slot="icon" name={app.stopping[inst.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[inst.id] ? t("common.stopping") : t("common.stop")}
               </m3e-button>
             {:else}
               <m3e-button variant="filled" size="small" shape="round" disabled={!!progress} onclick={() => launch(inst.id)}>
-                <m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play
+                <m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>{t("common.play")}
               </m3e-button>
             {/if}
           </div>
@@ -191,37 +192,37 @@
     {@const c = ctx}
     {@const running = app.running.includes(c.id)}
     {#if running}
-      <m3e-menu-item onclick={() => stopGame(c.id)}><m3e-icon variant="rounded" slot="icon" name="stop"></m3e-icon>{app.stopping[c.id] ? "Force quit" : "Stop"}</m3e-menu-item>
+      <m3e-menu-item onclick={() => stopGame(c.id)}><m3e-icon variant="rounded" slot="icon" name="stop"></m3e-icon>{app.stopping[c.id] ? t("common.forceQuit") : t("common.stop")}</m3e-menu-item>
     {:else}
-      <m3e-menu-item disabled={!!app.progress[c.id]} onclick={() => launch(c.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>Play</m3e-menu-item>
+      <m3e-menu-item disabled={!!app.progress[c.id]} onclick={() => launch(c.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>{t("common.play")}</m3e-menu-item>
     {/if}
-    <m3e-menu-item onclick={() => openInstanceFolder(c)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Open folder</m3e-menu-item>
-    <m3e-menu-item onclick={() => togglePin(c)}><m3e-icon variant="rounded" slot="icon" name="keep"></m3e-icon>{c.pinned ? "Unpin" : "Pin to top"}</m3e-menu-item>
-    <m3e-menu-item onclick={() => duplicateInstance(c)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
-    <m3e-menu-item onclick={() => requestAction(c, "retarget")}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
+    <m3e-menu-item onclick={() => openInstanceFolder(c)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("common.openFolder")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => togglePin(c)}><m3e-icon variant="rounded" slot="icon" name="keep"></m3e-icon>{c.pinned ? t("library.unpin") : t("library.pinToTop")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => duplicateInstance(c)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("common.duplicate")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "retarget")}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("library.changeVersion")}</m3e-menu-item>
     {#if shortcutDests.length}
       <m3e-menu-item>
         <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
-        <m3e-menu-trigger for="row-shortcut-menu">Add shortcut</m3e-menu-trigger>
+        <m3e-menu-trigger for="row-shortcut-menu">{t("library.addShortcut")}</m3e-menu-trigger>
       </m3e-menu-item>
     {/if}
     <m3e-menu-item>
       <m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>
-      <m3e-menu-trigger for="row-export-menu">Export</m3e-menu-trigger>
+      <m3e-menu-trigger for="row-export-menu">{t("library.export")}</m3e-menu-trigger>
     </m3e-menu-item>
-    <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete…</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
   {/if}
 </m3e-menu>
 <m3e-menu id="row-shortcut-menu">
   {#each shortcutDests as d (d.id)}
     <m3e-menu-item onclick={() => ctx && addShortcut(ctx, d.id)}>
-      <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{d.label}
+      <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{destinationLabel(d)}
     </m3e-menu-item>
   {/each}
 </m3e-menu>
 <m3e-menu id="row-export-menu">
-  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
-  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
+  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
+  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.exportP2p")}</m3e-menu-item>
 </m3e-menu>
 
 {#if creating}

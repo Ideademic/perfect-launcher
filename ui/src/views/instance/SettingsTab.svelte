@@ -7,6 +7,7 @@
   import JavaPicker from "../../components/JavaPicker.svelte";
   import MemorySlider from "../../components/MemorySlider.svelte";
   import WindowSize from "../../components/WindowSize.svelte";
+  import { formatGb, t } from "../../lib/i18n/index.svelte";
 
   let { instance, onpickicon, onchangeversion }: { instance: Instance; onpickicon: () => void; onchangeversion: () => void } = $props();
 
@@ -54,16 +55,16 @@
 <div class="form">
   <div class="row version">
     <div>
-      <div class="vlabel">Version</div>
+      <div class="vlabel">{t("common.version")}</div>
       <div>Minecraft {instance.minecraft} · {loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</div>
     </div>
-    <m3e-button variant="tonal" size="small" onclick={onchangeversion}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change…</m3e-button>
+    <m3e-button variant="tonal" size="small" onclick={onchangeversion}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("instanceSettings.changeVersion")}</m3e-button>
   </div>
-  <Field label="Name"><input bind:value={name} oninput={changed} onblur={flush} /></Field>
-  <div class="row"><span>Icon</span>
-    <m3e-button variant="tonal" size="small" onclick={onpickicon}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>Change icon</m3e-button></div>
+  <Field label={t("common.name")}><input bind:value={name} oninput={changed} onblur={flush} /></Field>
+  <div class="row"><span>{t("instanceSettings.icon")}</span>
+    <m3e-button variant="tonal" size="small" onclick={onpickicon}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>{t("instance.changeIcon")}</m3e-button></div>
 
-  <label class="row"><span>Use default memory ({((app.settings?.memory_mb ?? 4096) / 1024).toFixed(1)} GB)</span>
+  <label class="row"><span>{t("instanceSettings.defaultMemory", { amount: formatGb(app.settings?.memory_mb ?? 4096, 1) })}</span>
     <input type="checkbox" class="switch" checked={memory === null}
            onchange={(e) => { memory = (e.target as HTMLInputElement).checked ? null : (app.settings?.memory_mb ?? 4096); changed(); }} /></label>
   {#if memory !== null}
@@ -71,21 +72,21 @@
   {/if}
 
   <JavaPicker value={java} onchange={(v) => { java = v; changed(); }}
-              automatic={app.settings?.java_path ? "Same as Settings" : "Automatic (recommended)"}
-              hint="Automatic picks a Java that fits this Minecraft version, and asks before downloading one." />
+              automatic={app.settings?.java_path ? t("instanceSettings.sameAsSettings") : t("instanceSettings.automaticRecommended")}
+              hint={t("instanceSettings.javaHint")} />
 
   <WindowSize value={resolution} onchange={(v) => { resolution = v; changed(); }}
-              defaultLabel={app.settings?.resolution ? `Same as Settings (${app.settings.resolution[0]} × ${app.settings.resolution[1]})` : "Same as Settings (Minecraft's default)"} />
+              defaultLabel={app.settings?.resolution ? t("instanceSettings.sameAsSettingsSize", { width: String(app.settings.resolution[0]), height: String(app.settings.resolution[1]) }) : t("instanceSettings.sameAsSettingsDefault")} />
 
-  <Field label="Extra Java arguments" hint="Optional, added after the ones in Settings. Most people never need these.">
+  <Field label={t("settings.extraJavaArgs")} hint={t("instanceSettings.extraJavaArgsHint")}>
     <input bind:value={jvm} oninput={changed} onblur={flush} placeholder="-XX:+UseZGC" />
   </Field>
 
   <div class="actions">
-    <m3e-button variant="text" disabled={busy} onclick={askDelete}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete instance</m3e-button>
-    {#if busy}<span class="hint">Quit the game to delete this instance.</span>{/if}
+    <m3e-button variant="text" disabled={busy} onclick={askDelete}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("instanceSettings.deleteInstance")}</m3e-button>
+    {#if busy}<span class="hint">{t("instanceSettings.quitToDelete")}</span>{/if}
     <span class="grow"></span>
-    <span class="hint">Changes save automatically.</span>
+    <span class="hint">{t("instanceSettings.autoSave")}</span>
   </div>
 </div>
 

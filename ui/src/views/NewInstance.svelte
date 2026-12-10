@@ -6,6 +6,7 @@
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
+  import { t } from "../lib/i18n/index.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -69,42 +70,42 @@
 }} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ni-title" use:focusFirst>
-  <h2 id="ni-title">New instance</h2>
+  <h2 id="ni-title">{t("library.newInstance")}</h2>
 
-  <Field label="Mod loader">
-    <Choice bind:value={kind} label="Mod loader" options={LOADER_ORDER.map((k) => ({ value: k, label: loaderLabel[k] }))} />
+  <Field label={t("common.loader")}>
+    <Choice bind:value={kind} label={t("common.loader")} options={LOADER_ORDER.map((k) => ({ value: k, label: loaderLabel[k] }))} />
   </Field>
 
   <div class="two">
-    <Field label="Minecraft version">
+    <Field label={t("common.minecraftVersion")}>
       <select bind:value={minecraft}>
         {#each shown as v}<option value={v.id}>{v.id}{versionNote(v)}</option>{/each}
       </select>
     </Field>
     {#if kind !== "vanilla"}
-      <Field label="{loaderLabel[kind]} version" hint={onlyPre ? `Only pre-releases of ${loaderLabel[kind]} exist for ${minecraft}. Turn on pre-releases to use one.` : unsupported ? `${loaderLabel[kind]} isn't available for ${minecraft}` : undefined}>
+      <Field label={t("newInstance.loaderVersion", { loader: loaderLabel[kind] })} hint={onlyPre ? t("newInstance.onlyPre", { loader: loaderLabel[kind], minecraft }) : unsupported ? t("newInstance.unsupported", { loader: loaderLabel[kind], minecraft }) : undefined}>
         <select bind:value={loaderVersion} disabled={loadingLoaders || unsupported}>
-          {#if loadingLoaders}<option>Loading…</option>{/if}
-          {#each loaderVersions as v, i}<option value={v.version}>{v.version}{v.pre ? " (pre-release)" : ""}{i === 0 ? " (latest)" : ""}</option>{/each}
+          {#if loadingLoaders}<option>{t("common.loading")}</option>{/if}
+          {#each loaderVersions as v, i}<option value={v.version}>{v.version}{v.pre ? t("versionNote.preRelease") : ""}{i === 0 ? t("newInstance.latest") : ""}</option>{/each}
         </select>
       </Field>
     {/if}
   </div>
 
   <div class="toggles">
-    <label class="row"><span>Snapshots, pre-releases and April Fools versions</span><input type="checkbox" class="switch" bind:checked={snapshots} /></label>
+    <label class="row"><span>{t("newInstance.snapshots")}</span><input type="checkbox" class="switch" bind:checked={snapshots} /></label>
     {#if kind !== "vanilla"}
-      <label class="row"><span>{loaderLabel[kind]} pre-releases (betas)</span><input type="checkbox" class="switch" bind:checked={prereleases} /></label>
+      <label class="row"><span>{t("newInstance.loaderPre", { loader: loaderLabel[kind] })}</span><input type="checkbox" class="switch" bind:checked={prereleases} /></label>
     {/if}
   </div>
 
-  <Field label="Name">
+  <Field label={t("common.name")}>
     <input bind:value={name} oninput={() => (nameTouched = true)} />
   </Field>
 
   <div class="actions">
-    <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-    <m3e-button variant="filled" disabled={!canCreate} onclick={create}>Create</m3e-button>
+    <m3e-button variant="text" onclick={onclose}>{t("common.cancel")}</m3e-button>
+    <m3e-button variant="filled" disabled={!canCreate} onclick={create}>{t("newInstance.create")}</m3e-button>
   </div>
 </div>
 

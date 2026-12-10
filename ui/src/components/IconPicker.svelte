@@ -6,6 +6,11 @@
   import { parseIcon, loaderIcon, symbolIcon, SHAPES, SWATCHES, SUGGESTED, allSymbols, inkFor } from "../lib/icons";
   import InstanceIcon, { rememberPicture } from "./InstanceIcon.svelte";
   import Choice from "./Choice.svelte";
+  import { t } from "../lib/i18n/index.svelte";
+  import type en from "../lib/i18n/en-US";
+  type ShapeId = keyof typeof en.iconPicker.shapes;
+  /** A shape's name in the active language (icons.ts keeps the English one). */
+  const shapeLabel = (id: string, fallback: string) => (id in SHAPES ? t(`iconPicker.shapes.${id as ShapeId}`) : fallback);
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
 
@@ -58,7 +63,7 @@
       g.imageSmoothingQuality = "high";
       g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
       picture = c.toDataURL("image/png");
-    } catch { toast("That file isn't a picture we can use.", true); }
+    } catch { toast(t("iconPicker.notPicture"), true); }
   }
 
   async function save() {
@@ -71,7 +76,7 @@
         } else if (lastPicture && start.type !== "image") {
           // Back to the picture used before.
           await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon: lastPicture });
-        } else if (!lastPicture) { toast("Choose a picture first.", true); busy = false; return; }
+        } else if (!lastPicture) { toast(t("iconPicker.choosePictureFirst"), true); busy = false; return; }
       } else {
         const icon = mode === "symbol" ? symbolIcon(shape, color, symbol) : null;
         await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon });
@@ -89,41 +94,41 @@
   <div class="top">
     <InstanceIcon {instance} size={88} icon={previewIcon} picture={mode === "picture" && picture ? picture : undefined} />
     <div>
-      <h2 id="ip-title">Icon</h2>
+      <h2 id="ip-title">{t("iconPicker.title")}</h2>
       <p>{instance.name}</p>
     </div>
   </div>
 
-  <Choice bind:value={mode} label="Icon type" options={[{ value: "symbol", label: "Symbol" }, { value: "picture", label: "Picture" }, { value: "default", label: "Loader" }]} />
+  <Choice bind:value={mode} label={t("iconPicker.type")} options={[{ value: "symbol", label: t("iconPicker.symbol") }, { value: "picture", label: t("iconPicker.picture") }, { value: "default", label: t("iconPicker.loader") }]} />
 
   {#if mode === "symbol"}
     <div class="body">
-      <div class="label">Shape</div>
+      <div class="label">{t("iconPicker.shape")}</div>
       <div class="shapes">
         {#each Object.entries(SHAPES) as [id, s]}
-          <button class="shape" class:on={shape === id} onclick={() => (shape = id)} aria-label={s.label} title={s.label}>
+          <button class="shape" class:on={shape === id} onclick={() => (shape = id)} aria-label={shapeLabel(id, s.label)} title={shapeLabel(id, s.label)}>
             <svg viewBox="0 0 100 100"><path d={s.path} /></svg>
           </button>
         {/each}
       </div>
 
-      <div class="label">Color</div>
+      <div class="label">{t("iconPicker.color")}</div>
       <div class="swatches">
         {#each SWATCHES as c}
-          <button class="swatch" class:on={color === c} style:background={c} style:--ink={inkFor(c)} onclick={() => (color = c)} aria-label="Color {c}">
+          <button class="swatch" class:on={color === c} style:background={c} style:--ink={inkFor(c)} onclick={() => (color = c)} aria-label={t("iconPicker.colorValue", { color: c })}>
             {#if color === c}<m3e-icon variant="rounded" name="check"></m3e-icon>{/if}
           </button>
         {/each}
-        <label class="swatch custom" class:on={!SWATCHES.includes(color)} style:background={SWATCHES.includes(color) ? undefined : color} title="Custom color">
+        <label class="swatch custom" class:on={!SWATCHES.includes(color)} style:background={SWATCHES.includes(color) ? undefined : color} title={t("settings.customColor")}>
           <m3e-icon variant="rounded" name="colorize" style:color={SWATCHES.includes(color) ? undefined : inkFor(color)}></m3e-icon>
-          <input type="color" bind:value={color} aria-label="Custom color" />
+          <input type="color" bind:value={color} aria-label={t("settings.customColor")} />
         </label>
       </div>
 
-      <div class="label">Symbol</div>
+      <div class="label">{t("iconPicker.symbol")}</div>
       <div class="search">
         <m3e-icon variant="rounded" name="search"></m3e-icon>
-        <input data-no-submit placeholder="Search {names.length ? names.length.toLocaleString() : ''} symbols" bind:value={query} />
+        <input data-no-submit placeholder={names.length ? t("iconPicker.searchCount", { count: names.length }) : t("iconPicker.search")} bind:value={query} />
       </div>
       <div class="symbols">
         {#each matches as n (n)}
@@ -131,27 +136,27 @@
             <m3e-icon variant="rounded" name={n}></m3e-icon>
           </button>
         {:else}
-          <div class="none">No symbols match “{query}”.</div>
+          <div class="none">{t("iconPicker.noMatch", { query })}</div>
         {/each}
       </div>
     </div>
   {:else if mode === "picture"}
     <div class="body picture">
-      <p>Pick any picture. It's cropped to a square from the center and shown in a rounded frame. Small pixel art stays sharp.</p>
+      <p>{t("iconPicker.pictureHint")}</p>
       <div>
         <m3e-button variant="tonal" onclick={() => fileInput?.click()}>
-          <m3e-icon variant="rounded" slot="icon" name="add_photo_alternate"></m3e-icon>{picture || lastPicture ? "Choose another picture" : "Choose picture"}
+          <m3e-icon variant="rounded" slot="icon" name="add_photo_alternate"></m3e-icon>{picture || lastPicture ? t("iconPicker.chooseAnother") : t("iconPicker.choose")}
         </m3e-button>
       </div>
       <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden bind:this={fileInput} onchange={choose} />
     </div>
   {:else}
-    <div class="body picture"><p>Use the standard badge for this instance's mod loader.</p></div>
+    <div class="body picture"><p>{t("iconPicker.loaderHint")}</p></div>
   {/if}
 
   <div class="actions">
-    <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-    <m3e-button variant="filled" disabled={busy || (mode === "picture" && !picture && start.type !== "image")} onclick={save}>Save</m3e-button>
+    <m3e-button variant="text" onclick={onclose}>{t("common.cancel")}</m3e-button>
+    <m3e-button variant="filled" disabled={busy || (mode === "picture" && !picture && start.type !== "image")} onclick={save}>{t("common.save")}</m3e-button>
   </div>
 </div>
 

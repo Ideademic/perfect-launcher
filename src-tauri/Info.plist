@@ -5,5 +5,14 @@
 	<!-- macOS 26+ takes the icon from Assets.car (built from icons/AppIcon.icon); older versions use icon.icns. -->
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
+	<!-- The UI's languages (see LOCALIZATION.md), so macOS's own text (menus, file dialogs, the webview's
+	     context menu) follows the system language instead of always being English. -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>es</string>
+		<string>es-419</string>
+		<string>pt-BR</string>
+	</array>
 </dict>
 </plist>

@@ -29,6 +29,9 @@ pub struct Settings {
     pub sources: Vec<launcher_core::content::custom::SourceConfig>,
     /// Look for a new Perfect Launcher version on startup.
     pub auto_check_updates: bool,
+    /// UI language ("en-US", "es-419", "es-ES", "pt-BR"); None follows the system.
+    /// Rust doesn't translate anything yet; see LOCALIZATION.md.
+    pub language: Option<String>,
 }
 
 impl Default for Settings {
@@ -48,6 +51,7 @@ impl Default for Settings {
             curseforge_key: None,
             sources: launcher_core::content::custom::builtins(),
             auto_check_updates: true,
+            language: None,
         }
     }
 }
