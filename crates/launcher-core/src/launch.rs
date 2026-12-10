@@ -51,12 +51,11 @@ pub fn supports_quick_play(v: &crate::meta::VersionJson) -> bool {
 /// Split "host", "host:port", "[v6]:port" or a bare IPv6 address. Port defaults to 25565.
 pub fn split_address(addr: &str) -> (String, u16) {
     let addr = addr.trim();
-    if let Some(rest) = addr.strip_prefix('[') {
-        if let Some((host, tail)) = rest.split_once(']') {
+    if let Some(rest) = addr.strip_prefix('[')
+        && let Some((host, tail)) = rest.split_once(']') {
             let port = tail.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(25565);
             return (host.to_string(), port);
         }
-    }
     match addr.rsplit_once(':') {
         // More than one colon without brackets: a bare IPv6 address.
         Some((host, port)) if !host.contains(':') => match port.parse() {
@@ -160,7 +159,7 @@ pub fn build_command(paths: &Paths, r: &Resolved, session: &Session, opts: &Laun
                 j.extend(["-Djava.library.path=${natives_directory}".into(), "-cp".into(), "${classpath}".into()]);
             }
             let mut g = expand(&a.game, &p, &features);
-            if let Some(legacy) = &v.minecraft_arguments { if g.is_empty() { g = legacy.split_whitespace().map(String::from).collect(); } }
+            if let Some(legacy) = &v.minecraft_arguments && g.is_empty() { g = legacy.split_whitespace().map(String::from).collect(); }
             (j, g)
         }
         _ => {

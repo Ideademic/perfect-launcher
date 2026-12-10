@@ -150,7 +150,7 @@ pub struct SystemJava {
 
 /// Major version from a JAVA_VERSION value: "1.8.0_402" -> 8, "21.0.5" -> 21, "25" -> 25.
 pub fn parse_major(version: &str) -> Option<u32> {
-    let mut parts = version.trim().trim_matches('"').split(|c: char| c == '.' || c == '_' || c == '+' || c == '-');
+    let mut parts = version.trim().trim_matches('"').split(['.', '_', '+', '-']);
     let first: u32 = parts.next()?.parse().ok()?;
     if first == 1 { parts.next()?.parse().ok() } else { Some(first) }
 }

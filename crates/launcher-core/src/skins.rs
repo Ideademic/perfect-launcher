@@ -269,11 +269,10 @@ pub async fn default_skins(http: &Http, paths: &Paths) -> Result<Vec<DefaultSkin
         .filter(|j| j.is_file())
         .map(|j| (std::fs::metadata(&j).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), j))
         .collect();
-    jars.sort_by(|a, b| b.0.cmp(&a.0));
+    jars.sort_by_key(|j| std::cmp::Reverse(j.0));
     for (_, jar) in jars {
-        if extract_default_skins(&jar, paths).unwrap_or(false) {
-            if let Some(v) = cached_default_skins(paths) { return Ok(v); }
-        }
+        if extract_default_skins(&jar, paths).unwrap_or(false)
+            && let Some(v) = cached_default_skins(paths) { return Ok(v); }
     }
     let manifest = crate::install::version_manifest(http, paths).await?;
     let v = crate::install::load_version(http, paths, &manifest.latest.release).await?;

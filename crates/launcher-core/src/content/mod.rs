@@ -331,7 +331,7 @@ impl Manifest {
                 if !known.contains(rel.as_str()) { out.push(LocalFile { name, kind, path: rel }); }
             }
         }
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        out.sort_by_key(|a| a.name.to_lowercase());
         out
     }
 
@@ -351,7 +351,7 @@ impl Manifest {
         if game.join(&new).exists() {
             return Err(Error::Other(format!("Can't rename it: {new} already exists.")));
         }
-        std::fs::rename(game.join(path), game.join(&new)).at(&game.join(path))?;
+        std::fs::rename(game.join(path), game.join(&new)).at(game.join(path))?;
         let mut m = Self::load(paths, inst);
         let mut changed = false;
         for i in m.items.iter_mut().filter(|i| i.path == path) { i.path = new.clone(); changed = true; }
@@ -520,7 +520,7 @@ impl Content {
         for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
         out.hits = group_hits(out.hits);
         // Both sites sorted by downloads: one list by downloads too (stable, so ties keep the interleave).
-        if q.sort() == Sort::Downloads { out.hits.sort_by(|a, b| b.downloads.cmp(&a.downloads)); }
+        if q.sort() == Sort::Downloads { out.hits.sort_by_key(|h| std::cmp::Reverse(h.downloads)); }
         out
     }
 
@@ -607,8 +607,8 @@ impl Content {
             let mut want_kind = want.unwrap_or(Kind::Mod);
             // Dependencies: learn what they are when it matters, and skip one that's
             // already installed from the other site (Fabric API from CurseForge, say).
-            if loose_dep && (want.is_none() || manifest.items.iter().any(|i| i.source == other)) {
-                if let Ok(info) = self.project_info(source, &pid).await {
+            if loose_dep && (want.is_none() || manifest.items.iter().any(|i| i.source == other))
+                && let Ok(info) = self.project_info(source, &pid).await {
                     if want.is_none() {
                         want_kind = match info.kind {
                             Kind::Modpack => Kind::Mod,
@@ -619,7 +619,6 @@ impl Content {
                     if manifest.same_on_site(other, &info.title, &info.slug) { continue; }
                     ptitle = info.title;
                 }
-            }
             let old = manifest.find_installed(source, &pid, want_kind);
             // An installed project keeps its kind (updates don't know it).
             let kind_here = old.map(|o| manifest.items[o].kind).unwrap_or(want_kind);
@@ -690,9 +689,8 @@ impl Content {
             match r {
                 Ok(files) => {
                     // Backfill what the installed version requires (manifests from before `requires`).
-                    if let Some(cur) = files.iter().find(|f| f.version_id == i.version_id) {
-                        if cur.required_deps != i.requires { requires.push((n, cur.required_deps.clone())); }
-                    }
+                    if let Some(cur) = files.iter().find(|f| f.version_id == i.version_id)
+                        && cur.required_deps != i.requires { requires.push((n, cur.required_deps.clone())); }
                     if i.locked { continue; }
                     if let Some(f) = files.into_iter().next().filter(|f| f.version_id != i.version_id) {
                         out.updates.push(Update { source: i.source, project_id: i.project_id.clone(), title: i.title.clone(), current: i.version_name.clone(), latest: f.version_name, kind: i.kind });
@@ -708,7 +706,7 @@ impl Content {
             for (n, r) in requires { manifest.items[n].requires = r; }
             let _ = manifest.save(paths, inst);
         }
-        out.updates.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        out.updates.sort_by_key(|a| a.title.to_lowercase());
         out
     }
 
@@ -744,9 +742,8 @@ impl Content {
     /// CurseForge's CDN wants the API key on downloads too.
     pub(crate) fn job(&self, url: &str, dest: std::path::PathBuf, f: &FileRef) -> Job {
         let mut j = Job::new(url, dest).sha1(f.sha1.clone()).size(f.size);
-        if f.source == Source::CurseForge && url.contains("forgecdn.net") {
-            if let Some(k) = &self.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
-        }
+        if f.source == Source::CurseForge && url.contains("forgecdn.net")
+            && let Some(k) = &self.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
         j
     }
 

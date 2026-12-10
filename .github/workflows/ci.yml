@@ -20,10 +20,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui exec svelte-check --tsconfig ./tsconfig.app.json
+      - run: pnpm --dir ui test
       - run: pnpm --dir ui build
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
   windows:

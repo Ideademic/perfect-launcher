@@ -58,12 +58,11 @@ pub fn sha1_file(path: &Path) -> std::io::Result<String> {
 /// SHA-1 only when `verify_hash` is set.
 pub fn is_valid(job: &Job, verify_hash: bool) -> bool {
     let Ok(meta) = std::fs::metadata(&job.dest) else { return false };
-    if let Some(size) = job.size { if meta.len() != size { return false; } }
-    if verify_hash {
-        if let Some(expected) = &job.sha1 {
+    if let Some(size) = job.size && meta.len() != size { return false; }
+    if verify_hash
+        && let Some(expected) = &job.sha1 {
             return sha1_file(&job.dest).map(|h| h.eq_ignore_ascii_case(expected)).unwrap_or(false);
         }
-    }
     true
 }
 

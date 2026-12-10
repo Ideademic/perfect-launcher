@@ -142,15 +142,14 @@ async fn view(state: &AppState, uuid: &str, p: McProfile, applied: Option<&str>)
             current = lib.current(key.as_deref(), sha.as_deref()).map(|e| e.id.clone());
             // Default skins (with an alias, or uploaded from the defaults gallery) aren't worth keeping.
             let is_default = sha.as_ref().is_some_and(|h| default_sha1s(state).contains(h));
-            if current.is_none() && s.alias.is_none() && !is_default {
-                if let Some(b) = bytes.as_deref().filter(|b| skins::validate_skin(b).is_ok()) {
+            if current.is_none() && s.alias.is_none() && !is_default
+                && let Some(b) = bytes.as_deref().filter(|b| skins::validate_skin(b).is_ok()) {
                     let name = format!("Skin from {}", chrono::Local::now().format("%b %-d, %Y"));
                     if let Ok((entry, _)) = lib.add(&state.paths, b, &name, variant) {
                         if let Some(k) = &key { lib.note_texture(&entry.id, k); }
                         current = Some(entry.id);
                     }
                 }
-            }
             let _ = lib.save(&state.paths);
             Some(CurrentSkin { data: bytes.as_deref().map(skins::data_url), variant, alias: s.alias.clone(), sha1: sha })
         }

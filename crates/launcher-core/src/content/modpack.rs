@@ -319,9 +319,8 @@ async fn parse(c: &Content, file: &Path) -> Result<(Parsed, Zip)> {
 /// CurseForge's CDN wants the API key on downloads too.
 fn pack_job(c: &Content, f: &PackFile, url: &str, dest: PathBuf) -> Job {
     let mut j = Job::new(url, dest).sha1(f.sha1.clone()).size(f.size);
-    if f.item.source == Source::CurseForge && url.contains("forgecdn.net") {
-        if let Some(k) = &c.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
-    }
+    if f.item.source == Source::CurseForge && url.contains("forgecdn.net")
+        && let Some(k) = &c.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
     j
 }
 
@@ -574,7 +573,7 @@ pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest
         let dest = if disabled { off } else { f.path.clone() };
         let same = matches!((disk(&dest), &f.sha1), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
         if same { plan.unchanged.push((n, dest.clone())); } else { plan.download.push((n, dest.clone())); }
-        if let Some(i) = item { if i.path != dest { plan.delete.push(i.path.clone()); } }
+        if let Some(i) = item && i.path != dest { plan.delete.push(i.path.clone()); }
         keep.insert(dest);
     }
     let new_paths: HashSet<&str> = new.iter().map(|f| f.path.as_str()).collect();

@@ -26,15 +26,14 @@ pub fn curseforge_fingerprint(bytes: &[u8]) -> u32 {
 fn murmur2(data: &[u8], seed: u32) -> u32 {
     const M: u32 = 0x5bd1_e995;
     let mut h: u32 = seed ^ (data.len() as u32);
-    let mut chunks = data.chunks_exact(4);
-    for c in &mut chunks {
-        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+    let (chunks, rest) = data.as_chunks::<4>();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c);
         k = k.wrapping_mul(M);
         k ^= k >> 24;
         k = k.wrapping_mul(M);
         h = h.wrapping_mul(M) ^ k;
     }
-    let rest = chunks.remainder();
     if !rest.is_empty() {
         if rest.len() >= 3 { h ^= (rest[2] as u32) << 16; }
         if rest.len() >= 2 { h ^= (rest[1] as u32) << 8; }
@@ -122,8 +121,9 @@ impl Content {
             // CurseForge for the rest, when there's a key.
             let rest: Vec<&(String, Kind, Seen)> = ask.iter().filter(|(r, ..)| !found.contains_key(r)).collect();
             if !rest.is_empty() {
-                match self.cf() {
-                    Ok(cf) => match cf.fingerprints(&rest.iter().map(|(_, _, s)| s.fingerprint).collect::<Vec<_>>()).await {
+                // No key: Modrinth alone is fine; nothing to report.
+                if let Ok(cf) = self.cf() {
+                    match cf.fingerprints(&rest.iter().map(|(_, _, s)| s.fingerprint).collect::<Vec<_>>()).await {
                         Ok(known) => for (rel, _, s) in rest {
                             if let Some(k) = known.get(&s.fingerprint) {
                                 found.insert(rel.clone(), Match { source: Source::CurseForge, project: k.project_id.clone(), version: k.version_id.clone(),
@@ -131,8 +131,7 @@ impl Content {
                             }
                         },
                         Err(e) => out.notices.push(super::prefixed("CurseForge", e)),
-                    },
-                    Err(_) => {} // No key: Modrinth alone is fine; nothing to report.
+                    }
                 }
             }
             // Only mark files as looked up when the sites answered.

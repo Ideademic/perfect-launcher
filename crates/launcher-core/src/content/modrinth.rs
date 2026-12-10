@@ -19,9 +19,8 @@ pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
     let ptype = match q.kind { Kind::Mod => "mod", Kind::Modpack => "modpack", Kind::ResourcePack => "resourcepack", Kind::Shader => "shader", Kind::DataPack => "datapack" };
     let mut facets = vec![format!(r#"["project_type:{ptype}"]"#)];
     if let Some(mc) = &q.minecraft { facets.push(format!(r#"["versions:{mc}"]"#)); }
-    if q.kind == Kind::Mod || q.kind == Kind::Modpack {
-        if let Some(l) = q.loader.and_then(loader_slug) { facets.push(format!(r#"["categories:{l}"]"#)); }
-    }
+    if (q.kind == Kind::Mod || q.kind == Kind::Modpack)
+        && let Some(l) = q.loader.and_then(loader_slug) { facets.push(format!(r#"["categories:{l}"]"#)); }
     let url = format!("{API}/search?query={}&facets={}&limit={}&offset={}&index={}",
         enc(&q.text), enc(&format!("[{}]", facets.join(","))), q.limit.clamp(1, 100), q.offset,
         match q.sort() { super::Sort::Downloads => "downloads", super::Sort::Updated => "updated", super::Sort::Relevance => "relevance" });

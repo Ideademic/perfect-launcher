@@ -181,7 +181,7 @@ impl Authenticator {
             mc_token,
             mc_expires_at: chrono::Utc::now() + chrono::Duration::seconds(expires),
         })
-        .map(|a| { let _ = msa.expires_in; a })
+        .inspect(|_a| { let _ = msa.expires_in; })
     }
 
     async fn owns_game(&self, mc_token: &str) -> Result<bool> {

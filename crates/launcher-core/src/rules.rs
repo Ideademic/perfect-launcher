@@ -63,11 +63,9 @@ fn os_matches(rule: &OsRule, p: &Platform) -> bool {
     }
     if let Some(re) = &rule.version {
         let v = Platform::os_version();
-        if !v.is_empty() {
-            if let Ok(re) = regex::Regex::new(re) {
-                if !re.is_match(&v) { return false; }
-            }
-        }
+        if !v.is_empty()
+            && let Ok(re) = regex::Regex::new(re)
+                && !re.is_match(&v) { return false; }
     }
     true
 }

@@ -122,7 +122,7 @@ fn override_candidates(game: &Path) -> Vec<(String, u64)> {
         if ft.is_dir() { walk(game, &e.path(), &mut out); }
         else if ft.is_file() { out.push((name, e.metadata().map(|m| m.len()).unwrap_or(0))); }
     }
-    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out.sort_by_key(|a| a.0.to_lowercase());
     out
 }
 

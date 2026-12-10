@@ -170,7 +170,7 @@ fn index_jar<R: Read + Seek>(reader: R, e: &mut ModEntry, top: bool) {
     for f in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
         let Some(t) = text(f) else { continue };
         for c in TOML_MODID.captures_iter(&t) { ids.push(c[1].to_string()); }
-        if name.is_empty() { if let Some(c) = TOML_NAME.captures(&t) { name = c[1].to_string(); } }
+        if name.is_empty() && let Some(c) = TOML_NAME.captures(&t) { name = c[1].to_string(); }
     }
     let ids: Vec<String> = ids.into_iter().map(|i| i.to_lowercase()).filter(|i| !i.is_empty()).collect();
     if top {
@@ -308,7 +308,7 @@ fn frame_owner(index: &ModIndex, class: &str, method: &str, forge_mod: Option<&s
         let id = c[1].to_string();
         if !ignored_id(&id) { return Some(index.by_id(&id).map(Target::Mod).unwrap_or(Target::Id(id))); }
     }
-    if let Some(id) = forge_mod { if let Some(i) = index.by_id(id) { return Some(Target::Mod(i)); } }
+    if let Some(id) = forge_mod && let Some(i) = index.by_id(id) { return Some(Target::Mod(i)); }
     if let Some(i) = jar.and_then(|j| index.by_file(j)) { return Some(Target::Mod(i)); }
     if let Some(i) = index.by_class(class) { return Some(Target::Mod(i)); }
     forge_mod.map(|id| Target::Id(id.to_string()))
@@ -322,9 +322,8 @@ fn score_trace(index: &ModIndex, tally: &mut Tally, blocks: &[Block]) {
     let mut first_real = true;
     for (bi, b) in blocks.iter().enumerate() {
         // The exception class itself may be the mod's own.
-        if let Some(c) = EXCEPTION.captures(&b.header) {
-            if let Some(i) = index.by_class(&c[1]) { tally.add(Target::Mod(i), 30, "The error is one of its own exception types"); }
-        }
+        if let Some(c) = EXCEPTION.captures(&b.header)
+            && let Some(i) = index.by_class(&c[1]) { tally.add(Target::Mod(i), 30, "The error is one of its own exception types"); }
         for f in &b.frames {
             let Some((class, method, forge, jar)) = frame_parts(f) else { continue };
             let owner = frame_owner(index, &class, &method, forge.as_deref(), jar.as_deref());
@@ -344,8 +343,8 @@ fn score_trace(index: &ModIndex, tally: &mut Tally, blocks: &[Block]) {
         }
     }
     // The innermost cause's first mod frame.
-    if blocks.len() > 1 {
-        if let Some(b) = blocks.last() {
+    if blocks.len() > 1
+        && let Some(b) = blocks.last() {
             for f in &b.frames {
                 let Some((class, method, forge, jar)) = frame_parts(f) else { continue };
                 if let Some(o) = frame_owner(index, &class, &method, forge.as_deref(), jar.as_deref()) {
@@ -354,7 +353,6 @@ fn score_trace(index: &ModIndex, tally: &mut Tally, blocks: &[Block]) {
                 }
             }
         }
-    }
 }
 
 /// Explicit statements anywhere in the text: suspected mods, mixin failures,
@@ -379,11 +377,10 @@ fn scan_statements(index: &ModIndex, tally: &mut Tally, text: &str, names: &mut 
             }
         }
         // Forge "-- MOD x --" sections and "Mod File: .../x.jar".
-        if let Some(f) = l.trim().strip_prefix("Mod File: ") {
-            if let Some(i) = index.by_file(f.trim().rsplit(['/', '\\']).next().unwrap_or("")) {
+        if let Some(f) = l.trim().strip_prefix("Mod File: ")
+            && let Some(i) = index.by_file(f.trim().rsplit(['/', '\\']).next().unwrap_or("")) {
                 tally.add(Target::Mod(i), 80, "The crash report names its file");
             }
-        }
         let critical = l.contains("Critical injection failure") || l.contains("failed injection check") || l.contains("InjectionError")
             || l.contains("InvalidMixinException") || l.contains("MixinApplyError") || l.contains("Mixin prepare") || l.contains("Mixin apply")
             || l.contains("MixinTransformerError") || (l.contains("Mixin [") && l.contains("failed"));
@@ -394,9 +391,8 @@ fn scan_statements(index: &ModIndex, tally: &mut Tally, text: &str, names: &mut 
             for c in MIXIN_CONFIG.captures_iter(l) {
                 if let Some(i) = index.by_mixin_config(&c[1]) { tally.add(Target::Mod(i), 90, format!("Its mixin config {} failed", &c[1])); }
             }
-            if let Some(c) = CALLBACK.captures(l) {
-                if let Some(i) = index.by_id(&c[1]) { tally.add(Target::Mod(i), 60, "One of its mixins failed to apply"); }
-            }
+            if let Some(c) = CALLBACK.captures(l)
+                && let Some(i) = index.by_id(&c[1]) { tally.add(Target::Mod(i), 60, "One of its mixins failed to apply"); }
         }
         // Fabric: "Mod 'Name' (id) 1.0 requires version x of 'Other' (other), which is missing!"
         if let Some(c) = FABRIC_DEP.captures(l) {
@@ -419,14 +415,13 @@ fn scan_statements(index: &ModIndex, tally: &mut Tally, text: &str, names: &mut 
             tally.add_id(index, &c[2], 100, reason);
         }
         // NeoForge: "Mod Create requires flywheel 1.0.0 or above" + "Currently, flywheel is not installed"
-        if let Some(c) = NEO_DEP.captures(l) {
-            if l.contains(" or above") || lines.get(n + 1).is_some_and(|m| m.contains("Currently,")) {
+        if let Some(c) = NEO_DEP.captures(l)
+            && (l.contains(" or above") || lines.get(n + 1).is_some_and(|m| m.contains("Currently,"))) {
                 launch_problem = true;
                 let missing = lines.get(n + 1).is_some_and(|m| m.contains("not installed"));
                 let reason = if missing { format!("Needs {}, which isn't installed", &c[2]) } else { format!("Needs {} {} or newer", &c[2], &c[3]) };
                 match index.by_name(&c[1]) { Some(i) => tally.add(Target::Mod(i), 100, reason), None => tally.add_id(index, &c[1], 100, reason) }
             }
-        }
         if l.contains("Missing or unsupported mandatory dependencies") || l.contains("Incompatible mods found") || l.contains("Incompatible mod set")
             || l.contains("Mod resolution encountered an incompatible mod set") {
             launch_problem = true;
@@ -627,11 +622,11 @@ fn read_hs_err(text: &str, index: &ModIndex) -> Findings {
 fn finish(f: Findings, index: &ModIndex, titles: &HashMap<String, String>, file: Option<String>, kind: CrashKind) -> CrashInfo {
     let mut ranked: Vec<(Target, u32, String)> = f.tally.order.iter().map(|t| {
         let mut rs = f.tally.scores[t].clone();
-        rs.sort_by(|a, b| b.1.cmp(&a.1));
+        rs.sort_by_key(|r| std::cmp::Reverse(r.1));
         let total: u32 = rs.iter().map(|r| r.1).sum();
         (t.clone(), total, rs[0].0.clone())
     }).collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1)); // stable: earlier evidence wins ties
+    ranked.sort_by_key(|r| std::cmp::Reverse(r.1)); // stable: earlier evidence wins ties
     let suspects = ranked.into_iter().filter(|r| r.1 >= 10).take(6).map(|(t, score, reason)| {
         let confidence = if score >= 80 { Confidence::High } else if score >= 40 { Confidence::Medium } else { Confidence::Low };
         match t {
@@ -710,7 +705,11 @@ fn newest(dir: &Path, since: Option<SystemTime>, pred: impl Fn(&str) -> bool) ->
 }
 
 /// The newest crash report and hs_err log written at or after `since`.
-pub fn crash_files(game_dir: &Path, since: Option<SystemTime>) -> (Option<(PathBuf, SystemTime)>, Option<(PathBuf, SystemTime)>) {
+/// A crash file and when it was written.
+pub type Dated = (PathBuf, SystemTime);
+
+/// The newest crash report and hs_err log (after `since`, when given).
+pub fn crash_files(game_dir: &Path, since: Option<SystemTime>) -> (Option<Dated>, Option<Dated>) {
     let report = newest(&game_dir.join("crash-reports"), since, |n| n.starts_with("crash-") && n.ends_with(".txt"));
     let hs = newest(game_dir, since, |n| n.starts_with("hs_err_pid") && n.ends_with(".log"));
     (report, hs)

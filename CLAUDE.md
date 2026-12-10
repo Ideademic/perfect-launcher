@@ -19,7 +19,9 @@ Checks, the same as CI (`.github/workflows/ci.yml`):
 
 ```sh
 pnpm --dir ui exec svelte-check --tsconfig ./tsconfig.app.json
+pnpm --dir ui test                       # Vitest: pure UI helpers (ui/src/lib/__tests__)
 pnpm --dir ui build
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
@@ -87,7 +89,7 @@ Cargo workspace with two crates plus the UI:
 ### UI
 
 - `ui/src/lib/api.ts` is the typed wrapper over every Tauri command and event, and mirrors the Rust serde types by hand. When you add or change a command or a serialized struct, update `lib.rs`'s `generate_handler!`, `api.ts`, **and** `ui/src/lib/mock.ts`.
-- `mock.ts` is a browser-only fake backend used whenever `__TAURI_INTERNALS__` is absent, so the UI can be developed and screenshotted with plain `pnpm --dir ui dev`.
+- `mock.ts` is a browser-only fake backend, loaded on demand (dynamic import) only when `__TAURI_INTERNALS__` is absent, so it never ships in the app's startup code. The Skins view (three.js) is also loaded on demand by `App.svelte`. Keep `main.ts` importing only the `m3e-*` components actually used: they are most of the startup bundle. It is used so the UI can be developed and screenshotted with plain `pnpm --dir ui dev`.
 - Dependency and modpack-update commands live in `src-tauri/src/content_cmds.rs`.
 - `ui/src/lib/state.svelte.ts` holds the global `$state` store (current view, settings, instances, accounts, progress, logs, toast, Browse's search, each instance's last tab, update counts) and the actions that call the API.
 - There's no Accounts view: the profile picture at the bottom of the rail (`AccountMenu.svelte`) switches accounts, adds one (`SignInDialog.svelte`, device code), signs out, and opens `AccountsDialog.svelte` for details.

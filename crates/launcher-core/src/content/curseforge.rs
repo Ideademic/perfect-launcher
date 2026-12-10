@@ -55,9 +55,8 @@ impl<'a> Client<'a> {
             // 1 relevance ("featured"), 3 last updated, 6 total downloads.
             match q.sort() { super::Sort::Downloads => 6, super::Sort::Updated => 3, super::Sort::Relevance => 1 }, q.limit.clamp(1, 50), q.offset);
         if let Some(mc) = &q.minecraft { path.push_str(&format!("&gameVersion={mc}")); }
-        if matches!(q.kind, Kind::Mod | Kind::Modpack) {
-            if let Some(t) = q.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
-        }
+        if matches!(q.kind, Kind::Mod | Kind::Modpack)
+            && let Some(t) = q.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
         let r: Data<Vec<Mod>> = self.get(&path).await?;
         let total = r.pagination.map(|p| p.total_count).unwrap_or(0);
         Ok((r.data.into_iter().map(hit).collect(), total))
