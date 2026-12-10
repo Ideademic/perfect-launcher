@@ -14,7 +14,9 @@ pub const MINECRAFT: u32 = 432;
 
 pub struct Client<'a> { pub http: &'a Http, pub key: &'a str }
 
-fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack => 4471, Kind::ResourcePack => 12, Kind::Shader => 6552 } }
+fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack => 4471, Kind::ResourcePack => 12, Kind::Shader => 6552, Kind::DataPack => DATA_PACKS } }
+/// CurseForge's "Data Packs" class.
+pub const DATA_PACKS: u32 = 6945;
 pub fn loader_type(k: LoaderKind) -> Option<u32> {
     match k { LoaderKind::Forge => Some(1), LoaderKind::Fabric => Some(4), LoaderKind::Quilt => Some(5), LoaderKind::NeoForge => Some(6), LoaderKind::Vanilla => None }
 }

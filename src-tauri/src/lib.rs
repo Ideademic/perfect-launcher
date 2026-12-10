@@ -2,6 +2,7 @@ mod retarget;
 mod skins;
 mod shortcuts;
 mod crash_cmds;
+mod content_cmds;
 mod store;
 mod worlds;
 
@@ -577,6 +578,8 @@ pub fn run() {
             worlds::list_servers, worlds::edit_servers, worlds::list_screenshots, worlds::delete_screenshot, worlds::screenshot_bytes,
             shortcuts::take_launch_requests, shortcuts::shortcut_options, shortcuts::create_shortcut, shortcuts::reveal_shortcut,
             crash_cmds::last_crash, crash_cmds::analyze_last_crash, crash_cmds::crash_file,
+            content_cmds::content_deps, content_cmds::content_orphans, content_cmds::remove_content_files,
+            content_cmds::pack_status, content_cmds::update_pack,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

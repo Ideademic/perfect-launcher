@@ -1,12 +1,14 @@
 <script lang="ts">
   import { api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
 
-  let { hit, kind, inst, installed, oninstall, onclose }: {
+  let { hit, kind, inst, installed, oninstall, onclose, action = "Install", busyText = "Installing…", installedText = "Installed", scope }: {
     hit: Hit; kind: Kind; inst: Instance | undefined;
     /** "source:version_id" of what's installed in `inst`. */
     installed: Set<string>;
     oninstall: (f: FileRef) => Promise<void>;
     onclose: () => void;
+    /** Labels for other uses (e.g. picking a modpack version for an existing instance). */
+    action?: string; busyText?: string; installedText?: string; scope?: string;
   } = $props();
 
   let list = $state<VersionList | null>(null);
@@ -57,7 +59,8 @@
   </div>
 
   <p class="scope">
-    {#if filtered}Versions for {inst!.name} (Minecraft {inst!.minecraft}{kind === "mod" && inst!.loader.kind !== "vanilla" ? `, ${loaderLabel[inst!.loader.kind]}` : ""}), newest first.
+    {#if scope}{scope}
+    {:else if filtered}Versions for {inst!.name} (Minecraft {inst!.minecraft}{kind === "mod" && inst!.loader.kind !== "vanilla" ? `, ${loaderLabel[inst!.loader.kind]}` : ""}), newest first.
     {:else if kind === "modpack"}All versions, newest first. Installing a version makes a new instance.
     {:else}All versions, newest first.{/if}
   </p>
@@ -83,10 +86,10 @@
             </div>
           </div>
           {#if isIn}
-            <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>Installed</m3e-button>
+            <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{installedText}</m3e-button>
           {:else}
             <m3e-button variant="outlined" size="small" disabled={busy !== null || (kind !== "modpack" && !inst)} onclick={() => install(f)}>
-              {#if busy === vkey(f)}Installing…{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>Install{/if}
+              {#if busy === vkey(f)}{busyText}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{action}{/if}
             </m3e-button>
           {/if}
         </div>

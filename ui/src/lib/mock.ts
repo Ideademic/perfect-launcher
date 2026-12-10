@@ -12,7 +12,7 @@ let settings = {
 const now = Date.now();
 let instances: any[] = [
   { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: new Date(now - 3600e3).toISOString(), source: null },
-  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: null, last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763" },
+  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: null, last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763:cf-pack-2" },
   { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: null },
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
 ];
@@ -23,10 +23,46 @@ const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.lock
   .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
 const running = new Set<string>();
 const content: Record<string, any[]> = { survival: [
-  { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false, locked: false },
-  { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false, locked: true },
-  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false, locked: false },
+  { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false, locked: false, requires: ["P7dR8mSH"] },
+  { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false, locked: true, requires: ["P7dR8mSH", "AANobbMI"] },
+  { source: "modrinth", project_id: "P7dR8mSH", version_id: "v2", version_name: "0.116.1+1.21.4", title: "Fabric API", kind: "mod", path: "mods/fabric-api.jar", dependency: true, locked: false, requires: [] },
+  // Installed for a mod that's gone since: an unused library.
+  { source: "modrinth", project_id: "9s6osm5g", version_id: "v2", version_name: "17.0.144", title: "Cloth Config API", kind: "mod", path: "mods/cloth-config.jar", dependency: true, locked: false, requires: ["P7dR8mSH"] },
+  { source: "modrinth", project_id: "mOgUt4GM", version_id: "v2", version_name: "13.0.2", title: "Mod Menu", kind: "mod", path: "mods/modmenu.jar", dependency: false, locked: false, requires: ["P7dR8mSH"] },
+  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false, locked: false, requires: [] },
+  { source: "modrinth", project_id: "8oi3bsk5", version_id: "v2", version_name: "2.5.8", title: "Terralith", kind: "datapack", path: "datapacks/Terralith_1.21_v2.5.8.zip", dependency: false, locked: false, requires: [] },
+], "create-pack": [
+  { source: "curseforge", project_id: "328085", version_id: "v2", version_name: "create-1.20.1-0.5.1.j", title: "Create", kind: "mod", path: "mods/create-1.20.1-0.5.1.j.jar", dependency: false, locked: false, requires: [] },
+  { source: "curseforge", project_id: "245755", version_id: "v2", version_name: "waystones-forge-1.20-14.1.6", title: "Waystones", kind: "mod", path: "mods/waystones.jar", dependency: false, locked: true, requires: ["283644"] },
+  { source: "curseforge", project_id: "283644", version_id: "v2", version_name: "balm-forge-1.20.1-7.3.9", title: "Balm", kind: "mod", path: "mods/balm.jar", dependency: false, locked: false, requires: [] },
 ] };
+/** Mock: the pack the create-pack instance came from, and its versions (newest first). */
+const packVersions = ["1.4", "1.3", "1.2", "1.1"].map((v, n) => ({
+  source: "curseforge", project_id: "542763", version_id: `cf-pack-${4 - n}`, version_name: v, filename: `CABAB-${v}.zip`, url: "#", sha1: null, size: 2e7,
+  required_deps: [], page: "#", published: new Date(now - 86400e3 * (n * 40 + 5)).toISOString(), game_versions: ["1.20.1"], loaders: ["forge"],
+}));
+const enabled = (c: any) => !c.path.endsWith(".disabled");
+/** Mock of Manifest::dependents / orphans / orphans_of. */
+const needs = (o: any, i: any) => o.path !== i.path && enabled(o) && o.source === i.source && !!i.project_id && (o.requires ?? []).includes(i.project_id);
+function orphans(items: any[]) {
+  const gone = new Set<string>();
+  for (;;) {
+    const more = items.filter((i) => i.dependency && !gone.has(i.path) && !items.some((o) => !gone.has(o.path) && needs(o, i)));
+    if (!more.length) break;
+    more.forEach((i) => gone.add(i.path));
+  }
+  return items.filter((i) => gone.has(i.path));
+}
+function orphansOf(items: any[], source: string, requires: string[]) {
+  const all = orphans(items);
+  const want = new Set(requires), picked = new Set<string>();
+  for (;;) {
+    const more = all.filter((o) => o.source === source && want.has(o.project_id) && !picked.has(o.path));
+    if (!more.length) break;
+    for (const o of more) { picked.add(o.path); (o.requires ?? []).forEach((r: string) => want.add(r)); }
+  }
+  return all.filter((o) => picked.has(o.path));
+}
 // [source, id, title, author, summary, downloads, the same project on the other platform]
 const fakeHits: [string, string, string, string, string, number, { source: string; id: string; downloads: number }?][] = [
   ["modrinth", "AANobbMI", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6, { source: "curseforge", id: "394468", downloads: 41e6 }],
@@ -37,6 +73,11 @@ const fakeHits: [string, string, string, string, string, number, { source: strin
   ["curseforge", "328085", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
   ["modrinth", "mOgUt4GM", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
   ["curseforge", "245755", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
+];
+const fakeDataPacks: typeof fakeHits = [
+  ["modrinth", "8oi3bsk5", "Terralith", "Stardust Labs", "Explore almost 100 new biomes consisting of both realism and light fantasy, using just Vanilla blocks.", 9e6, { source: "curseforge", id: "513688", downloads: 6e6 }],
+  ["modrinth", "tpehi7ww", "Dungeons and Taverns", "nova", "Adds new structures to the game, while keeping the vanilla style.", 4e6],
+  ["curseforge", "561539", "Incendium", "Stardust Labs", "A Nether overhaul that adds new biomes, structures, mobs and items.", 3e6],
 ];
 /** Mock: a few versions per platform, CurseForge ones shifted so the merged list interleaves. */
 function fakeVersions(source: string, id: string, minecraft: string, loader: string | null) {
@@ -273,7 +314,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     text: "---- Minecraft Crash Report ----\n// Mock crash report\n\nDescription: Unexpected error\n\njava.lang.RuntimeException: Mixin transformation failed\n\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)\n",
   }),
   search_content: ({ query }) => ({
-    hits: fakeHits.filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
+    hits: (query.kind === "datapack" ? fakeDataPacks : fakeHits).filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
       .map(([source, id, title, author, summary, downloads, other]) => ({
         source, id, slug: id, title, author, summary, downloads: downloads + (other?.downloads ?? 0), icon: null, url: "#",
         others: other ? [{ ...other, slug: other.id, url: "#" }] : [],
@@ -282,6 +323,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   }),
   content_versions: async ({ id, kind, refs }) => {
     await new Promise((r) => setTimeout(r, 500));
+    if (kind === "modpack" && refs[0]?.id === "542763") return { versions: structuredClone(packVersions), notices: [] };
     const inst = id ? instances.find((i) => i.id === id) : null;
     const loader = kind === "mod" && inst && inst.loader.kind !== "vanilla" ? inst.loader.kind : null;
     const versions = refs.flatMap((r: any) => fakeVersions(r.source, r.id, inst?.minecraft ?? "1.21.4", loader))
@@ -302,8 +344,43 @@ const handlers: Record<string, (a: any) => unknown> = {
     // Replace this project, and the same project from the other platform.
     const gone = [{ source, id: project }, ...(others ?? [])];
     content[id] = (content[id] ?? []).filter((c) => !gone.some((g) => g.source === c.source && g.id === c.project_id));
-    content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: "mods/x.jar", dependency: false, locked: false });
+    const folder = ({ mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" } as Record<string, string>)[kind] ?? "mods";
+    content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: `${folder}/${project}.${kind === "mod" ? "jar" : "zip"}`, dependency: false, locked: false, requires: [] });
     return [];
+  },
+  content_deps: ({ id }) => {
+    const items = content[id] ?? [];
+    const required_by: Record<string, string[]> = {};
+    for (const i of items) { const by = items.filter((o) => needs(o, i)).map((o) => o.title); if (by.length) required_by[i.path] = by; }
+    return { required_by, orphans: structuredClone(orphans(items)) };
+  },
+  content_orphans: ({ id, source, requires }) => structuredClone(orphansOf(content[id] ?? [], source, requires)),
+  remove_content_files: ({ id, paths }) => {
+    content[id] = (content[id] ?? []).filter((c) => !paths.includes(c.path));
+    localFiles[id] = (localFiles[id] ?? []).filter((f) => !paths.includes(f.path));
+  },
+  pack_status: async ({ id }) => {
+    const inst = instances.find((i) => i.id === id);
+    const m = /^curseforge:542763:(.+)$/.exec(inst?.source ?? "");
+    if (!m) return null;
+    await new Promise((r) => setTimeout(r, 400));
+    const cur = packVersions.findIndex((v) => v.version_id === m[1]);
+    return {
+      source: "curseforge", project: "542763", title: "Create: Above and Beyond", icon: "https://picsum.photos/seed/cabab/64",
+      url: "https://www.curseforge.com/minecraft/modpacks/create-above-and-beyond", current_id: m[1], current: packVersions[cur]?.version_name ?? "",
+      latest: cur > 0 ? structuredClone(packVersions[0]) : null, recorded: true,
+    };
+  },
+  update_pack: async ({ id, version }) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    const inst = instances.find((i) => i.id === id);
+    const from = packVersions.find((v) => inst.source.endsWith(`:${v.version_id}`))?.version_name ?? "an unknown version";
+    const to = packVersions.find((v) => v.version_id === (version ?? packVersions[0].version_id))!;
+    inst.source = `curseforge:542763:${to.version_id}`;
+    return {
+      instance: structuredClone(inst), from, to: to.version_name, changed: 14, removed: ["createaddition-1.20.1-1.2.1.jar", "farsight-1.20.1-3.6.jar"],
+      kept_changes: ["config/create-client.toml", "options.txt"], locked: ["Waystones"], notes: [], manual: [],
+    };
   },
   set_content_enabled: ({ id, path, enabled }) => {
     const np = enabled ? path.replace(/\.disabled$/, "") : `${path}.disabled`;

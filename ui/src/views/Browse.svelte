@@ -84,7 +84,9 @@
         const m = await api.installContent(inst.id, source, project, h.title, kind, version, others);
         manual = m;
         await refreshInstalled();
-        toast(`${h.title} installed in ${inst.name}`);
+        toast(kind === "datapack"
+          ? `${h.title} added to ${inst.name}'s data packs. Add it to a world from the Worlds tab.`
+          : `${h.title} installed in ${inst.name}`);
       }
     } catch (e) { toast(String(e), true); }
     finally { busy[key(h)] = false; }
@@ -108,7 +110,7 @@
   <div class="filters">
     <Choice bind:value={kind} label="Type" options={[
       { value: "mod", label: "Mods" }, { value: "modpack", label: "Modpacks" },
-      { value: "resourcepack", label: "Resource packs" }, { value: "shader", label: "Shaders" },
+      { value: "resourcepack", label: "Resource packs" }, { value: "shader", label: "Shaders" }, { value: "datapack", label: "Data packs" },
     ]} />
     {#if kind !== "modpack"}
       <label class="target">
@@ -125,7 +127,7 @@
       <m3e-icon variant="rounded" name="info"></m3e-icon>
       <div>
         <strong>{manual.length === 1 ? "One file" : `${manual.length} files`} can only be downloaded from CurseForge's website</strong> because the author doesn't allow other apps to fetch them.
-        Download {manual.length === 1 ? "it" : "them"} and drop {manual.length === 1 ? "it" : "them"} into the instance's mods folder:
+        Download {manual.length === 1 ? "it" : "them"} and drop {manual.length === 1 ? "it" : "them"} into the instance's {kind === "datapack" ? "datapacks" : kind === "resourcepack" ? "resourcepacks" : kind === "shader" ? "shaderpacks" : "mods"} folder:
         <div class="links">{#each manual as m}<m3e-button variant="text" size="small" onclick={() => openUrl(m.url)}>{m.name}</m3e-button>{/each}</div>
       </div>
       <m3e-icon-button onclick={() => (manual = [])} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>

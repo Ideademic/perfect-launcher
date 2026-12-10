@@ -268,19 +268,22 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
     let updates: Vec<&PlanItem> = plan.items.iter().filter(|p| p.action == Action::Update).collect();
     let total = updates.len();
     let mut done = 0;
-    for source in [Source::Modrinth, Source::CurseForge] {
-        let mine: Vec<&PlanItem> = updates.iter().copied().filter(|p| p.source == Some(source)).collect();
+    // Grouped by kind too: install_many tells a data pack and a mod of the same project apart by kind.
+    let groups = [Source::Modrinth, Source::CurseForge].into_iter()
+        .flat_map(|s| [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack].into_iter().map(move |k| (s, k)));
+    for (source, kind) in groups {
+        let mine: Vec<&PlanItem> = updates.iter().copied().filter(|p| p.source == Some(source) && p.kind == kind).collect();
         for chunk in mine.chunks(8) {
             progress("update", done, total);
             let root = |p: &PlanItem| -> Root { (p.project_id.clone(), p.title.clone(), p.dependency, p.to_version_id.clone()) };
-            match c.install_many(paths, &tinst, source, chunk.iter().map(|p| root(p)).collect(), Kind::Mod, &[]).await {
+            match c.install_many(paths, &tinst, source, chunk.iter().map(|p| root(p)).collect(), kind, &[]).await {
                 Ok(m) => {
                     out.manual.extend(m);
                     out.updated.extend(chunk.iter().map(|p| changed(p)));
                 }
                 // Try one at a time to find which failed.
                 Err(_) => for p in chunk {
-                    match c.install_many(paths, &tinst, source, vec![root(p)], Kind::Mod, &[]).await {
+                    match c.install_many(paths, &tinst, source, vec![root(p)], kind, &[]).await {
                         Ok(m) => { out.manual.extend(m); out.updated.push(changed(p)); }
                         Err(e) => out.failed.push(Failed { title: p.title.clone(), error: e.to_string() }),
                     }
@@ -342,7 +345,7 @@ mod tests {
     fn item(source: Source, id: &str, version: &str, kind: Kind, locked: bool) -> Installed {
         Installed {
             source, project_id: id.into(), version_id: version.into(), version_name: format!("{id} {version}"), title: id.to_uppercase(),
-            kind, path: format!("{}/{id}.jar", kind.folder()), dependency: false, locked, icon: None,
+            kind, path: format!("{}/{id}.jar", kind.folder()), dependency: false, locked, icon: None, requires: vec![],
         }
     }
     fn file(source: Source, id: &str, version: &str, mc: &[&str], loaders: &[&str]) -> FileRef {
