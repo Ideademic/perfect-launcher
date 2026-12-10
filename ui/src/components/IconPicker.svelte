@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enterPressesPrimary } from "../lib/dialogKeys";
   import { onMount, untrack } from "svelte";
   import { api, type Instance } from "../lib/api";
   import { refreshInstances, toast } from "../lib/state.svelte";
@@ -82,7 +83,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") { onclose(); } else enterPressesPrimary(e, "ip-title"); }} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ip-title">
   <div class="top">
@@ -122,7 +123,7 @@
       <div class="label">Symbol</div>
       <div class="search">
         <m3e-icon variant="rounded" name="search"></m3e-icon>
-        <input placeholder="Search {names.length ? names.length.toLocaleString() : ''} symbols" bind:value={query} />
+        <input data-no-submit placeholder="Search {names.length ? names.length.toLocaleString() : ''} symbols" bind:value={query} />
       </div>
       <div class="symbols">
         {#each matches as n (n)}

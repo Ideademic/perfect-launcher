@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enterPressesPrimary } from "../lib/dialogKeys";
   // Change an instance's Minecraft version, loader and loader version, and
   // move its content along: pick a target, check what happens to each item, apply.
   import { onDestroy, onMount, untrack } from "svelte";
@@ -124,7 +125,7 @@
   let busy = $derived(step === "checking" || step === "applying");
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && !busy && (step === "done" ? finish() : onclose())} />
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") { !busy && (step === "done" ? finish() : onclose()); } else enterPressesPrimary(e, "rt-title"); }} />
 <div class="scrim" onclick={() => !busy && (step === "done" ? finish() : onclose())} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rt-title">
   <h2 id="rt-title">{step === "done" ? "Version changed" : "Change version"}</h2>

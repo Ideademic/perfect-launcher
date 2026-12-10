@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enterPressesPrimary } from "../lib/dialogKeys";
   import { renderInstanceIcon } from "../lib/iconRender";
   import { parseIcon } from "../lib/icons";
   import { onDestroy, onMount } from "svelte";
@@ -94,7 +95,7 @@
   onDestroy(() => { closed = true; stopShare?.(); });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && step !== "working" && close()} />
+<svelte:window onkeydown={(e) => { if (e.key === "Escape") { step !== "working" && close(); } else enterPressesPrimary(e, "ex-title"); }} />
 <div class="scrim" onclick={() => step !== "working" && step !== "sharing" && close()} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ex-title">
   <h2 id="ex-title">{mode === "mrpack" ? "Export to .mrpack" : "Share with another computer"}</h2>

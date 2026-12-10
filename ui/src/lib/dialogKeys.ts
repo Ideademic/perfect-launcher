@@ -6,6 +6,7 @@ export function isSubmitEnter(e: KeyboardEvent): boolean {
   const t = e.target;
   if (!(t instanceof Element)) return true;
   if (t.closest("textarea, button, m3e-button, m3e-icon-button, m3e-menu-item, select, a[href]")) return false;
+  if (t.closest("[data-no-submit]")) return false;
   if (t instanceof HTMLInputElement && ["checkbox", "radio", "file", "range", "color"].includes(t.type)) return false;
   return true;
 }
@@ -19,4 +20,14 @@ export function focusFirst(node: HTMLElement) {
     if (f) { f.focus(); if (f instanceof HTMLInputElement) f.select(); }
     else { if (!node.hasAttribute("tabindex")) node.tabIndex = -1; node.focus({ preventScroll: true }); }
   });
+}
+
+/** Enter in a dialog without its own submit handler: press its main (filled, enabled) button. */
+export function enterPressesPrimary(e: KeyboardEvent, dialogId: string): void {
+  if (!isSubmitEnter(e)) return;
+  const dialog = document.querySelector(`[role=dialog][aria-labelledby="${dialogId}"]`);
+  const buttons = [...(dialog?.querySelectorAll<HTMLElement>('m3e-button[variant="filled"]') ?? [])]
+    .filter((b) => !b.hasAttribute("disabled") && b.offsetParent !== null);
+  const main = buttons[buttons.length - 1];
+  if (main) { e.preventDefault(); main.click(); }
 }
