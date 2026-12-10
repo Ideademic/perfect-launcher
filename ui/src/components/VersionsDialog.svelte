@@ -1,7 +1,8 @@
 <script lang="ts">
   import { kindIcon, api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
+  import { t, formatDate } from "../lib/i18n/index.svelte";
 
-  let { hit, kind, inst, installed, oninstall, onclose, action = "Install", busyText = "Installing…", installedText = "Installed", scope }: {
+  let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope }: {
     hit: Hit; kind: Kind; inst: Instance | undefined;
     /** "source:version_id" of what's installed in `inst`. */
     installed: Set<string>;
@@ -28,7 +29,7 @@
   const site = (s: string) => (s === "modrinth" ? "Modrinth" : "CurseForge");
   function date(s: string) {
     const d = new Date(s);
-    return isNaN(+d) ? "" : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    return isNaN(+d) ? "" : formatDate(d, { year: "numeric", month: "short", day: "numeric" });
   }
   function detail(f: FileRef) {
     const loaders = f.loaders.map((l) => loaderLabel[l as LoaderKind] ?? l).join(", ");
@@ -49,20 +50,22 @@
     <div class="titles">
       <h2 id="vd-title">{hit.title}</h2>
       <div class="sub">
-        {#if both}<span class="both">Both Platforms</span>{/if}
+        {#if both}<span class="both">{t("versions.bothPlatforms")}</span>{/if}
         {#each [hit, ...hit.others] as r}
           <button class="link" onclick={() => openUrl(r.url)}>{site(r.source)}<m3e-icon variant="rounded" name="open_in_new"></m3e-icon></button>
         {/each}
       </div>
     </div>
-    <m3e-icon-button onclick={onclose} aria-label="Close"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
+    <m3e-icon-button onclick={onclose} aria-label={t("common.close")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
   </div>
 
   <p class="scope">
     {#if scope}{scope}
-    {:else if filtered}Versions for {inst!.name} (Minecraft {inst!.minecraft}{kind === "mod" && inst!.loader.kind !== "vanilla" ? `, ${loaderLabel[inst!.loader.kind]}` : ""}), newest first.
-    {:else if kind === "modpack"}All versions, newest first. Installing a version makes a new instance.
-    {:else}All versions, newest first.{/if}
+    {:else if filtered}{kind === "mod" && inst!.loader.kind !== "vanilla"
+      ? t("versions.forInstanceLoader", { name: inst!.name, minecraft: inst!.minecraft, loader: loaderLabel[inst!.loader.kind] })
+      : t("versions.forInstance", { name: inst!.name, minecraft: inst!.minecraft })}
+    {:else if kind === "modpack"}{t("versions.allModpack")}
+    {:else}{t("versions.all")}{/if}
   </p>
 
   {#if list?.notices.length}<div class="notices">{#each list.notices as n}<div>{n}</div>{/each}</div>{/if}
@@ -73,7 +76,7 @@
     {:else if !list}
       <div class="empty"><m3e-loading-indicator></m3e-loading-indicator></div>
     {:else if list.versions.length === 0}
-      <div class="empty">No versions{filtered ? ` for Minecraft ${inst!.minecraft}` : ""}.</div>
+      <div class="empty">{filtered ? t("versions.noneFor", { minecraft: inst!.minecraft }) : t("versions.none")}</div>
     {:else}
       {#each list.versions as f (vkey(f))}
         {@const isIn = installed.has(vkey(f))}
@@ -82,14 +85,14 @@
             <div class="vname"><span class="src {f.source}">{site(f.source)}</span><span class="name" title={f.filename}>{f.version_name}</span></div>
             <div class="vmeta">
               {date(f.published)}{#if detail(f)} · {detail(f)}{/if}
-              {#if !f.url}· <m3e-icon variant="rounded" name="open_in_new"></m3e-icon> website download only{/if}
+              {#if !f.url}· <m3e-icon variant="rounded" name="open_in_new"></m3e-icon> {t("versions.websiteOnly")}{/if}
             </div>
           </div>
           {#if isIn}
-            <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{installedText}</m3e-button>
+            <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{installedText ?? t("common.installed")}</m3e-button>
           {:else}
             <m3e-button variant="outlined" size="small" disabled={busy !== null || (kind !== "modpack" && !inst)} onclick={() => install(f)}>
-              {#if busy === vkey(f)}{busyText}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{action}{/if}
+              {#if busy === vkey(f)}{busyText ?? t("common.installing")}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{action ?? t("common.install")}{/if}
             </m3e-button>
           {/if}
         </div>

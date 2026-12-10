@@ -6,6 +6,7 @@
   import { api, kindIcon, listen, loaderLabel, LOADER_ORDER, versionNote, openUrl, type LoaderVersionItem, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
     type RetargetPlan, type RetargetProgress, type RetargetResult, type VersionItem } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import Choice from "./Choice.svelte";
   import Field from "./Field.svelte";
 
@@ -86,10 +87,10 @@
   let lockedChanging = $derived(plan?.items.filter((i) => i.locked && i.action !== "keep" && i.action !== "unknown").length ?? 0);
   function status(i: RetargetItem): string {
     switch (i.action) {
-      case "update": return `Will update to ${i.to_version}`;
-      case "keep": return "Already compatible, stays";
-      case "disable": return incompatible === "remove" ? "No compatible version: will be removed" : i.disabled ? "No compatible version: stays disabled" : "No compatible version: will be disabled";
-      default: return i.source ? "Unknown: left as is" : "Local file: left as is";
+      case "update": return t("retarget.statusUpdate", { version: i.to_version ?? "" });
+      case "keep": return t("retarget.statusKeep");
+      case "disable": return incompatible === "remove" ? t("retarget.statusRemove") : i.disabled ? t("retarget.statusStaysDisabled") : t("retarget.statusDisable");
+      default: return i.source ? t("retarget.statusUnknown") : t("retarget.statusLocal");
     }
   }
   const statusIcon: Record<RetargetAction, string> = { update: "upgrade", keep: "check_circle", disable: "block", unknown: "help" };
@@ -104,9 +105,9 @@
   });
   let closed = false;
   onDestroy(() => { closed = true; unlisten?.(); });
-  const stageText: Record<string, string> = {
-    copy: "Copying the instance", check: "Checking content again", update: "Downloading new versions", disable: "Turning off what doesn't fit", save: "Saving",
-  };
+  const stageText = (stage: string): string =>
+    stage === "copy" ? t("retarget.stageCopy") : stage === "check" ? t("retarget.stageCheck") : stage === "update" ? t("retarget.stageUpdate")
+      : stage === "disable" ? t("retarget.stageDisable") : stage === "save" ? t("retarget.stageSave") : stage;
   let pct = $derived(progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : null);
 
   async function applyPlan() {
@@ -121,42 +122,44 @@
     if (result) app.selected = result.instance.id;
     onclose();
   }
-  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   let busy = $derived(step === "checking" || step === "applying");
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") { !busy && (step === "done" ? finish() : onclose()); } else enterPressesPrimary(e, "rt-title"); }} />
 <div class="scrim" onclick={() => !busy && (step === "done" ? finish() : onclose())} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rt-title">
-  <h2 id="rt-title">{step === "done" ? "Version changed" : "Change version"}</h2>
+  <h2 id="rt-title">{step === "done" ? t("retarget.titleDone") : t("retarget.title")}</h2>
 
   {#if step === "pick" || step === "checking"}
-    <p class="muted">Now on {instance.loader.kind === "vanilla" ? "Minecraft" : loaderLabel[instance.loader.kind]} {instance.minecraft}{instance.loader.version ? ` (loader ${instance.loader.version})` : ""}.
-      Mods, resource packs and shaders are moved to versions made for the new choice where they exist.</p>
+    <p class="muted">{instance.loader.version
+        ? t("retarget.nowOnLoader", { target: instance.loader.kind === "vanilla" ? "Minecraft" : loaderLabel[instance.loader.kind], minecraft: instance.minecraft, loader: instance.loader.version })
+        : t("retarget.nowOn", { target: instance.loader.kind === "vanilla" ? "Minecraft" : loaderLabel[instance.loader.kind], minecraft: instance.minecraft })}
+      {t("retarget.intro")}</p>
     <div class="two">
-      <Field label="Minecraft version">
+      <Field label={t("common.minecraftVersion")}>
         <select bind:value={minecraft} disabled={busy}>
-          {#each shown as v (v.id)}<option value={v.id}>{v.id}{versionNote(v)}{v.id === instance.minecraft ? " (current)" : ""}</option>{/each}
+          {#each shown as v (v.id)}<option value={v.id}>{v.id}{versionNote(v)}{v.id === instance.minecraft ? t("retarget.current") : ""}</option>{/each}
         </select>
       </Field>
-      <label class="row snap"><span>Snapshots &amp; April Fools</span><input type="checkbox" class="switch" bind:checked={snapshots} disabled={busy} /></label>
-      <label class="row snap"><span>Loader pre-releases</span><input type="checkbox" class="switch" bind:checked={prereleases} disabled={busy} /></label>
+      <label class="row snap"><span>{t("retarget.snapshots")}</span><input type="checkbox" class="switch" bind:checked={snapshots} disabled={busy} /></label>
+      <label class="row snap"><span>{t("retarget.loaderPre")}</span><input type="checkbox" class="switch" bind:checked={prereleases} disabled={busy} /></label>
     </div>
-    <Field label="Mod loader" hint={loadingLoaders ? "Checking which loaders support this version…" : missing.length ? `Not available for ${minecraft}: ${missing.join(", ")}${!prereleases && missing.some((m) => all[LOADERS.find((k) => loaderLabel[k] === m)!]?.length) ? " (some only as pre-releases)" : ""}` : undefined}>
-      <Choice bind:value={kind} label="Mod loader" options={loaderOptions} />
+    <Field label={t("common.loader")} hint={loadingLoaders ? t("retarget.checkingLoaders") : missing.length ? (!prereleases && missing.some((m) => all[LOADERS.find((k) => loaderLabel[k] === m)!]?.length)
+        ? t("retarget.notAvailablePre", { minecraft, loaders: missing.join(", ") }) : t("retarget.notAvailable", { minecraft, loaders: missing.join(", ") })) : undefined}>
+      <Choice bind:value={kind} label={t("common.loader")} options={loaderOptions} />
     </Field>
     {#if kind !== "vanilla"}
-      <Field label="{loaderLabel[kind]} version">
+      <Field label={t("retarget.loaderVersion", { loader: loaderLabel[kind] })}>
         <select bind:value={loaderVersion} disabled={busy || loadingLoaders}>
-          {#if loadingLoaders}<option value={loaderVersion}>Loading…</option>{/if}
-          {#each available[kind] ?? [] as v, n (v)}<option value={v}>{v}{all[kind]?.find((x) => x.version === v)?.pre ? " (pre-release)" : ""}{n === 0 ? " (latest)" : ""}{v === instance.loader.version && kind === instance.loader.kind ? " (current)" : ""}</option>{/each}
+          {#if loadingLoaders}<option value={loaderVersion}>{t("common.loading")}</option>{/if}
+          {#each available[kind] ?? [] as v, n (v)}<option value={v}>{v}{all[kind]?.find((x) => x.version === v)?.pre ? t("versionNote.preRelease") : ""}{n === 0 ? t("retarget.latest") : ""}{v === instance.loader.version && kind === instance.loader.kind ? t("retarget.current") : ""}</option>{/each}
         </select>
       </Field>
     {/if}
     <div class="actions">
-      <m3e-button variant="text" onclick={onclose} disabled={busy}>Cancel</m3e-button>
+      <m3e-button variant="text" onclick={onclose} disabled={busy}>{t("common.cancel")}</m3e-button>
       <m3e-button variant="filled" disabled={busy || loadingLoaders || !minecraft || unchanged || (kind !== "vanilla" && !loaderVersion)} onclick={check}>
-        {#if step === "checking"}<m3e-icon variant="rounded" slot="icon" name="progress_activity" class="spin"></m3e-icon>Checking…{:else}Check{/if}
+        {#if step === "checking"}<m3e-icon variant="rounded" slot="icon" name="progress_activity" class="spin"></m3e-icon>{t("retarget.checking")}{:else}{t("retarget.check")}{/if}
       </m3e-button>
     </div>
 
@@ -167,23 +170,23 @@
       <span class="chip on">{targetLabel()}{kind !== "vanilla" ? ` · ${loaderVersion}` : ""}</span>
     </div>
     <div class="summary">
-      <span class="count update"><m3e-icon variant="rounded" name="upgrade"></m3e-icon>{counts.update} will update</span>
-      <span class="count keep"><m3e-icon variant="rounded" name="check_circle"></m3e-icon>{counts.keep} already compatible</span>
-      <span class="count disable"><m3e-icon variant="rounded" name="block"></m3e-icon>{counts.disable} no compatible version</span>
-      <span class="count unknown"><m3e-icon variant="rounded" name="help"></m3e-icon>{counts.unknown} left as is</span>
+      <span class="count update"><m3e-icon variant="rounded" name="upgrade"></m3e-icon>{t("retarget.countUpdate", { count: counts.update })}</span>
+      <span class="count keep"><m3e-icon variant="rounded" name="check_circle"></m3e-icon>{t("retarget.countKeep", { count: counts.keep })}</span>
+      <span class="count disable"><m3e-icon variant="rounded" name="block"></m3e-icon>{t("retarget.countDisable", { count: counts.disable })}</span>
+      <span class="count unknown"><m3e-icon variant="rounded" name="help"></m3e-icon>{t("retarget.countUnknown", { count: counts.unknown })}</span>
     </div>
     {#each plan.warnings as w}<div class="warning"><m3e-icon variant="rounded" name="warning"></m3e-icon><span>{w}</span></div>{/each}
     {#if lockedChanging}
-      <div class="note"><m3e-icon variant="rounded" name="lock"></m3e-icon><span>{plural(lockedChanging, "locked item")} must change anyway: the lock is ignored for this, and {lockedChanging === 1 ? "it stays" : "they stay"} locked afterwards.</span></div>
+      <div class="note"><m3e-icon variant="rounded" name="lock"></m3e-icon><span>{t("retarget.lockedChanging", { count: lockedChanging })}</span></div>
     {/if}
     <div class="list">
-      {#if sorted.length === 0}<div class="muted pad">This instance has no mods, resource packs or shaders. Only the version changes.</div>{/if}
+      {#if sorted.length === 0}<div class="muted pad">{t("retarget.noContent")}</div>{/if}
       {#each sorted as i (i.path)}
         <div class="item {i.action}">
           <span class="kicon"><m3e-icon variant="rounded" name={kindIcon(i.kind)}></m3e-icon></span>
           <div class="itext">
-            <div class="ititle">{i.title}{#if i.locked}<m3e-icon variant="rounded" name="lock" filled class="lock" title="Locked"></m3e-icon>{/if}
-              {#if i.dependency}<span class="tag">Dependency</span>{/if}</div>
+            <div class="ititle">{i.title}{#if i.locked}<m3e-icon variant="rounded" name="lock" filled class="lock" title={t("retarget.locked")}></m3e-icon>{/if}
+              {#if i.dependency}<span class="tag">{t("retarget.dependency")}</span>{/if}</div>
             <div class="isub">{i.current}{#if i.action === "update"} <span class="arrow">→</span> <span class="newver">{i.to_version}</span>{/if}</div>
             {#if i.note && i.action !== "disable"}<div class="isub note-text">{i.note}</div>{/if}
           </div>
@@ -191,57 +194,57 @@
         </div>
       {/each}
     </div>
-    <Field label="Apply to">
-      <Choice bind:value={copy} label="Apply to" options={[{ value: "copy", label: "Make a copy and change the copy" }, { value: "here", label: "Change this instance" }]} />
+    <Field label={t("retarget.applyTo")}>
+      <Choice bind:value={copy} label={t("retarget.applyTo")} options={[{ value: "copy", label: t("retarget.applyCopy") }, { value: "here", label: t("retarget.applyHere") }]} />
     </Field>
     {#if counts.disable}
-      <Field label="Content with no compatible version">
-        <Choice bind:value={incompatible} label="Content with no compatible version" options={[{ value: "disable", label: "Disable them" }, { value: "remove", label: "Remove them" }]} />
+      <Field label={t("retarget.incompatible")}>
+        <Choice bind:value={incompatible} label={t("retarget.incompatible")} options={[{ value: "disable", label: t("retarget.disableThem") }, { value: "remove", label: t("retarget.removeThem") }]} />
       </Field>
     {/if}
     <div class="actions">
-      <m3e-button variant="text" onclick={() => (step = "pick")}><m3e-icon variant="rounded" slot="icon" name="arrow_back"></m3e-icon>Back</m3e-button>
+      <m3e-button variant="text" onclick={() => (step = "pick")}><m3e-icon variant="rounded" slot="icon" name="arrow_back"></m3e-icon>{t("common.back")}</m3e-button>
       <span class="grow"></span>
-      <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-      <m3e-button variant="filled" onclick={applyPlan}>{copy === "copy" ? "Copy and change" : "Change"}</m3e-button>
+      <m3e-button variant="text" onclick={onclose}>{t("common.cancel")}</m3e-button>
+      <m3e-button variant="filled" onclick={applyPlan}>{copy === "copy" ? t("retarget.copyAndChange") : t("common.change")}</m3e-button>
     </div>
 
   {:else if step === "applying"}
     <div class="working">
-      <div>{progress ? stageText[progress.stage] ?? progress.stage : "Starting"}{pct !== null ? ` · ${progress!.done} of ${progress!.total}` : "…"}</div>
+      <div>{progress ? stageText(progress.stage) : t("retarget.starting")}{pct !== null ? ` · ${t("retarget.progress", { done: progress!.done, total: progress!.total })}` : "…"}</div>
       <m3e-linear-progress-indicator mode={pct === null ? "indeterminate" : "determinate"} value={pct ?? 0}></m3e-linear-progress-indicator>
-      <p class="muted">Keep the launcher open until this finishes.</p>
+      <p class="muted">{t("retarget.keepOpen")}</p>
     </div>
 
   {:else if step === "done" && result}
-    <p>{result.instance.name} is now on {targetLabel()}.{#if copy === "copy"}{" "}The original instance is unchanged.{/if}{" "}The loader is installed the next time you play.</p>
+    <p>{t("retarget.nowOnTarget", { name: result.instance.name, target: targetLabel() })}{#if copy === "copy"}{" "}{t("retarget.originalUnchanged")}{/if}{" "}{t("retarget.loaderNextPlay")}</p>
     <div class="summary">
-      <span class="count update"><m3e-icon variant="rounded" name="upgrade"></m3e-icon>{result.updated.length} updated</span>
-      <span class="count keep"><m3e-icon variant="rounded" name="check_circle"></m3e-icon>{result.kept} unchanged</span>
-      {#if result.disabled.length}<span class="count disable"><m3e-icon variant="rounded" name="block"></m3e-icon>{result.disabled.length} disabled</span>{/if}
-      {#if result.removed.length}<span class="count disable"><m3e-icon variant="rounded" name="delete"></m3e-icon>{result.removed.length} removed</span>{/if}
-      {#if result.unknown}<span class="count unknown"><m3e-icon variant="rounded" name="help"></m3e-icon>{result.unknown} left as is</span>{/if}
+      <span class="count update"><m3e-icon variant="rounded" name="upgrade"></m3e-icon>{t("retarget.countUpdated", { count: result.updated.length })}</span>
+      <span class="count keep"><m3e-icon variant="rounded" name="check_circle"></m3e-icon>{t("retarget.countUnchanged", { count: result.kept })}</span>
+      {#if result.disabled.length}<span class="count disable"><m3e-icon variant="rounded" name="block"></m3e-icon>{t("retarget.countDisabled", { count: result.disabled.length })}</span>{/if}
+      {#if result.removed.length}<span class="count disable"><m3e-icon variant="rounded" name="delete"></m3e-icon>{t("retarget.countRemoved", { count: result.removed.length })}</span>{/if}
+      {#if result.unknown}<span class="count unknown"><m3e-icon variant="rounded" name="help"></m3e-icon>{t("retarget.countUnknown", { count: result.unknown })}</span>{/if}
     </div>
     {#each result.notices as n}<div class="warning"><m3e-icon variant="rounded" name="warning"></m3e-icon><span>{n}</span></div>{/each}
     <div class="list">
       {#if result.failed.length}
-        <div class="section err">Couldn't update</div>
+        <div class="section err">{t("retarget.couldntUpdate")}</div>
         {#each result.failed as f}<div class="item"><div class="itext"><div class="ititle">{f.title}</div><div class="isub">{f.error}</div></div></div>{/each}
       {/if}
       {#if result.manual.length}
-        <div class="section">Download by hand <span>The author only allows downloads from CurseForge's website. Download {result.manual.length === 1 ? "it" : "them"} and drop {result.manual.length === 1 ? "it" : "them"} into the instance's folder.</span></div>
+        <div class="section">{t("retarget.manualTitle")} <span>{t("retarget.manualText", { count: result.manual.length })}</span></div>
         <div class="links">{#each result.manual as m}<m3e-button variant="text" size="small" onclick={() => openUrl(m.url)}>{m.name}</m3e-button>{/each}</div>
       {/if}
       {#if result.updated.length}
-        <div class="section">Updated</div>
+        <div class="section">{t("retarget.updated")}</div>
         {#each result.updated as u}<div class="item"><div class="itext"><div class="ititle">{u.title}</div><div class="isub">{u.from} <span class="arrow">→</span> <span class="newver">{u.to}</span></div></div></div>{/each}
       {/if}
       {#if result.disabled.length || result.removed.length}
-        <div class="section">{result.removed.length ? "Removed" : "Disabled"} <span>No version for {targetLabel()}.{#if result.disabled.length}{" "}Turn them back on from the Content tab if a version comes out.{/if}</span></div>
-        {#each [...result.disabled, ...result.removed] as t}<div class="item"><div class="itext"><div class="ititle">{t}</div></div></div>{/each}
+        <div class="section">{result.removed.length ? t("retarget.removed") : t("retarget.disabled")} <span>{t("retarget.noVersionFor", { target: targetLabel() })}{#if result.disabled.length}{" "}{t("retarget.turnBackOn")}{/if}</span></div>
+        {#each [...result.disabled, ...result.removed] as gone}<div class="item"><div class="itext"><div class="ititle">{gone}</div></div></div>{/each}
       {/if}
     </div>
-    <div class="actions"><m3e-button variant="filled" onclick={finish}>{copy === "copy" ? "Open the copy" : "Done"}</m3e-button></div>
+    <div class="actions"><m3e-button variant="filled" onclick={finish}>{copy === "copy" ? t("retarget.openCopy") : t("common.done")}</m3e-button></div>
   {/if}
 </div>
 

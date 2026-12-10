@@ -2,6 +2,7 @@
 // without Tauri) a mock backend is used so the UI can be developed alone.
 import { invoke as tauriInvoke, convertFileSrc, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
+import { t } from "./i18n/index.svelte";
 // The mock is only loaded in a plain browser, so the app never ships it in its startup code.
 const mock = () => import("./mock").then((m) => m.mock);
 
@@ -28,6 +29,8 @@ export interface Settings {
   resolution: [number, number] | null; client_id: string | null; curseforge_key: string | null;
   /** Look for a new Perfect Launcher version on startup. */
   auto_check_updates: boolean;
+  /** UI language ("es-419"); null follows the system. */
+  language: string | null;
 }
 export interface SystemJava { path: string; home: string; major: number; version: string; vendor: string | null; arch: string; source: string }
 /** Launch failed because no installed Java fits; offer to download Mojang's. */
@@ -42,12 +45,12 @@ export const LOADER_ORDER: LoaderKind[] = ["vanilla", "fabric", "neoforge", "qui
 /** "snapshot" covers snapshots, pre-releases, release candidates and April Fools versions. */
 export function versionNote(v: VersionItem): string {
   if (v.kind === "release") return "";
-  if (v.kind === "old_beta") return " (beta)";
-  if (v.kind === "old_alpha") return " (alpha)";
-  if (v.release_time.slice(5, 10) === "04-01" || /^\d\dw\d\d[a-z]{2,}/.test(v.id) || /shareware|^1\.rv/i.test(v.id)) return " (April Fools)";
-  if (/-pre|pre-release/i.test(v.id)) return " (pre-release)";
-  if (/-rc/i.test(v.id)) return " (release candidate)";
-  return " (snapshot)";
+  if (v.kind === "old_beta") return t("versionNote.beta");
+  if (v.kind === "old_alpha") return t("versionNote.alpha");
+  if (v.release_time.slice(5, 10) === "04-01" || /^\d\dw\d\d[a-z]{2,}/.test(v.id) || /shareware|^1\.rv/i.test(v.id)) return t("versionNote.aprilFools");
+  if (/-pre|pre-release/i.test(v.id)) return t("versionNote.preRelease");
+  if (/-rc/i.test(v.id)) return t("versionNote.releaseCandidate");
+  return t("versionNote.snapshot");
 }
 export interface LaunchProgress { instance: string; stage: string; done: number; total: number }
 export interface GameLog { instance: string; line: string }
@@ -195,27 +198,27 @@ export function assetUrl(path: string): string {
 export async function pickSavePath(defaultName: string): Promise<string | null> {
   if (!inTauri) return `~/Downloads/${defaultName}`;
   const { save } = await import("@tauri-apps/plugin-dialog");
-  return save({ defaultPath: defaultName, filters: [{ name: "Modrinth modpack", extensions: ["mrpack"] }] });
+  return save({ defaultPath: defaultName, filters: [{ name: t("fileDialog.modrinthPack"), extensions: ["mrpack"] }] });
 }
 /** Ask for a skin PNG. Null if cancelled. */
 export async function pickSkinFile(): Promise<string | null> {
   if (!inTauri) return "~/Downloads/My Skin.png";
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: false, directory: false, filters: [{ name: "Skin (PNG)", extensions: ["png"] }] });
+  const r = await open({ multiple: false, directory: false, filters: [{ name: t("fileDialog.skinPng"), extensions: ["png"] }] });
   return typeof r === "string" ? r : null;
 }
 /** Ask for a Java program (or folder). Null if cancelled. */
 export async function pickJavaPath(): Promise<string | null> {
   if (!inTauri) return "/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home/bin/java";
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: false, directory: false, title: "Choose the java program (in a Java folder's bin folder)" });
+  const r = await open({ multiple: false, directory: false, title: t("fileDialog.chooseJava") });
   return typeof r === "string" ? r : null;
 }
 /** Ask for a modpack file to import. Null if cancelled. */
 export async function pickPackFile(): Promise<string | null> {
   if (!inTauri) return "~/Downloads/Some Pack.mrpack";
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: false, directory: false, filters: [{ name: "Modpack", extensions: ["mrpack", "zip"] }] });
+  const r = await open({ multiple: false, directory: false, filters: [{ name: t("fileDialog.modpack"), extensions: ["mrpack", "zip"] }] });
   return typeof r === "string" ? r : null;
 }
 
@@ -375,5 +378,7 @@ export const projectUrl = (source: Source, id: string) =>
   source === "modrinth" ? `https://modrinth.com/project/${id}` : `https://www.curseforge.com/projects/${id}`;
 
 export const loaderLabel: Record<LoaderKind, string> = {
-  vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",
+  get vanilla() { return t("common.vanilla"); }, fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",
 };
+/** "Resource pack" / "Resource packs" for a content kind, in the active language. */
+export const kindLabel = (k: Kind, plural = false) => (plural ? t(`kinds.${k}`) : t(`kind.${k}`));

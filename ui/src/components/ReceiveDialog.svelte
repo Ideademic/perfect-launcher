@@ -4,6 +4,7 @@
   import { api } from "../lib/api";
   import { app, launch, refreshInstances, toast } from "../lib/state.svelte";
   import { cleanCode, formatCode, receive, type ReceiveStatus } from "../lib/p2p";
+  import { formatBytes, formatNumber, t } from "../lib/i18n/index.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -14,10 +15,10 @@
   let error = $state<string | null>(null);
   let abort: AbortController | null = null;
 
-  const mb = (b: number) => `${(b / 1024 ** 2).toFixed(1)} MB`;
+  const mb = (b: number) => formatBytes(b);
 
   async function connect() {
-    if (code.length !== 10) { error = "The code has 10 digits."; return; }
+    if (code.length !== 10) { error = t("receive.codeLength"); return; }
     error = null; phase = "connecting"; status = null;
     abort = new AbortController();
     try {
@@ -26,7 +27,7 @@
       const r = await api.importModpackBytes(bytes);
       await refreshInstances();
       app.view = "library"; app.selected = r.instance.id;
-      packReady(r.instance, "is imported", r.manual.length, launch);
+      packReady(r.instance, "imported", r.manual.length, launch);
       onclose();
     } catch (e) {
       if (String(e) === "Cancelled") return;
@@ -46,35 +47,35 @@
 <div class="scrim" onclick={() => phase === "enter" && cancel()} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rx-title">
   <m3e-icon variant="rounded" name="cloud_download" class="hero"></m3e-icon>
-  <h2 id="rx-title">Import from P2P</h2>
+  <h2 id="rx-title">{t("library.importP2p")}</h2>
   {#if phase === "enter"}
-    <p>Enter the 10-digit code shown on the computer that's sharing the instance.</p>
+    <p>{t("receive.enterCode")}</p>
     <!-- svelte-ignore a11y_autofocus -->
     <input class="code" value={input} oninput={onInput} inputmode="numeric" autocomplete="off" placeholder="000 000 0000" autofocus
-      onkeydown={(e) => e.key === "Enter" && connect()} aria-label="Code" />
+      onkeydown={(e) => e.key === "Enter" && connect()} aria-label={t("receive.code")} />
     {#if error}<div class="error">{error}</div>{/if}
     <div class="actions">
-      <m3e-button variant="text" onclick={cancel}>Cancel</m3e-button>
-      <m3e-button variant="filled" disabled={code.length !== 10} onclick={connect}>Connect</m3e-button>
+      <m3e-button variant="text" onclick={cancel}>{t("common.cancel")}</m3e-button>
+      <m3e-button variant="filled" disabled={code.length !== 10} onclick={connect}>{t("receive.connect")}</m3e-button>
     </div>
   {:else}
     <div class="status">
       {#if phase === "importing"}
         <m3e-loading-indicator></m3e-loading-indicator>
-        <span>Importing {status?.phase === "receiving" ? status.name : "the pack"}…</span>
-        <span class="muted">Downloading its mods. This can take a minute.</span>
+        <span>{status?.phase === "receiving" ? t("receive.importingName", { name: status.name }) : t("receive.importingPack")}</span>
+        <span class="muted">{t("receive.downloadingMods")}</span>
       {:else if status?.phase === "receiving"}
-        <span>Receiving {status.name}</span>
+        <span>{t("receive.receiving", { name: status.name })}</span>
         <m3e-linear-progress-indicator mode={status.progress > 0 ? "determinate" : "indeterminate"} value={Math.round(status.progress * 100)}></m3e-linear-progress-indicator>
-        <span class="muted">{Math.round(status.progress * 100)}%{status.size ? ` of ${mb(status.size)}` : ""}</span>
+        <span class="muted">{status.size ? t("receive.progressOf", { percent: formatNumber(status.progress, { style: "percent" }), size: mb(status.size) }) : formatNumber(status.progress, { style: "percent" })}</span>
       {:else}
         <m3e-loading-indicator></m3e-loading-indicator>
-        <span>Looking for the other computer…</span>
-        <span class="muted">Code {formatCode(code)}</span>
+        <span>{t("receive.looking")}</span>
+        <span class="muted">{t("receive.codeShown", { code: formatCode(code) })}</span>
       {/if}
     </div>
     {#if phase === "connecting"}
-      <div class="actions"><m3e-button variant="text" onclick={cancel}>Cancel</m3e-button></div>
+      <div class="actions"><m3e-button variant="text" onclick={cancel}>{t("common.cancel")}</m3e-button></div>
     {/if}
   {/if}
 </div>
