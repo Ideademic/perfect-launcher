@@ -220,6 +220,8 @@
   }
   /* The main fix: error-toned, so it reads on the panel (on-error on error). */
   .actions .fix {
+    /* The label text inherits the host's color here, so set it too. */
+    color: var(--md-sys-color-on-error);
     --m3e-filled-button-container-color: var(--md-sys-color-error);
     --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
     --m3e-filled-button-icon-color: var(--md-sys-color-on-error);
@@ -230,5 +232,5 @@
     --m3e-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
     --m3e-filled-button-pressed-icon-color: var(--md-sys-color-on-error);
   }
-  .danger { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); }
+  .danger { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); color: var(--md-sys-color-on-error); }
 </style>

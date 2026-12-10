@@ -45,5 +45,5 @@
 <style>
   .choice { display: flex; gap: 8px; align-items: center; color: var(--md-sys-color-on-surface); }
   .choice input { accent-color: var(--md-sys-color-primary); }
-  :global(.danger) { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); }
+  :global(.danger) { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); color: var(--md-sys-color-on-error); }
 </style>
