@@ -507,7 +507,7 @@ export const mock = {
 
 /** Mock of tauri-plugin-updater: always offers a newer version so the update UI can be seen. */
 export const mockUpdate = {
-  version: "0.2.0",
+  version: "1.0.1",
   date: new Date(now - 86400e3).toISOString(),
   body: "## What's new\n- Shortcuts that play an instance through Perfect Launcher\n- Perfect Launcher updates itself\n\n## Fixes\n- Faster library loading",
   async download(onProgress: (done: number, total: number) => void) {

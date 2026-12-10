@@ -29,8 +29,11 @@ export async function loadVersion() {
   if (inTauri) {
     const { getVersion } = await import("@tauri-apps/api/app");
     updater.current = await getVersion().catch(() => "");
-  } else updater.current = "0.1.0";
+  } else updater.current = "1.0.0";
 }
+
+/** The updater's error when the endpoint has no release JSON (e.g. a 404). */
+const noRelease = (e: unknown) => /valid release JSON|\b404\b|not found/i.test(String(e));
 
 /** Check for a new version. `quiet` (the startup check) shows nothing when there's none or it fails. */
 export async function checkForUpdates(quiet = false) {
@@ -49,7 +52,9 @@ export async function checkForUpdates(quiet = false) {
     if (!quiet) updater.dismissed = false;
     if (!quiet && !updater.available) toast("Perfect Launcher is up to date");
   } catch (e) {
-    if (!quiet) toast(`Couldn't check for updates: ${e}`, true);
+    // No release with a latest.json yet (GitHub answers 404): nothing to update to, not an error.
+    if (noRelease(e)) { updater.available = null; if (!quiet) toast("No updates yet"); }
+    else if (!quiet) toast(`Couldn't check for updates: ${e}`, true);
   } finally {
     updater.checking = false;
   }

@@ -92,6 +92,25 @@ jobs:
           targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile
+      # The app's version comes from the tag (v1.2.3 -> 1.2.3; semver pre-releases like 1.2.3-beta.1 work),
+      # so the build, its file names and the updater's latest.json all agree with the release.
+      - name: Set the version from the tag
+        shell: bash
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.env.TAG.replace(/^v/, "");
+            if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v)) { console.error(`Not a semver version: ${v}`); process.exit(1); }
+            const json = (f) => { const j = JSON.parse(fs.readFileSync(f, "utf8")); j.version = v; fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n"); };
+            json("src-tauri/tauri.conf.json");
+            json("ui/package.json");
+            for (const f of ["src-tauri/Cargo.toml", "crates/launcher-core/Cargo.toml"]) {
+              fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^version = ".*"$/m, `version = "${v}"`));
+            }
+            console.log(`Building version ${v}`);
+          '
       # Optional: set these secrets to sign with a Developer ID and notarize.
       # Without them the app is ad-hoc signed (macOS asks once: System Settings → Open Anyway).
       # Only secrets that are set are passed on: an empty APPLE_CERTIFICATE makes the bundler fail.
