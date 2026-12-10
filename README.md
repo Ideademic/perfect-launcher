@@ -23,7 +23,7 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 - **Uses the Java you have.** Picks a matching installed Java (Temurin, Zulu, Homebrew, ...) per Minecraft version. If none fits, it offers to download Mojang's own build, native on Apple Silicon, with Rosetta for older versions.
 - **Vanilla, Fabric, Quilt, Forge and NeoForge**, picked from a list when you create an instance.
 - **Modrinth and CurseForge in one search.** Mods, modpacks, resource packs and shaders. Required dependencies come along automatically.
-- **Your own sources too.** Add a git repository (GitHub, GitLab, Codeberg, self-hosted) or a web folder as a source, public or private with an API key, and its mods and modpacks sit beside the big two. See [SOURCES.md](SOURCES.md) to make one.
+- **Your own sources too.** Add a git repository (GitHub, GitLab, Codeberg, self-hosted) or a web folder as a source, public or private with an API key, and its mods and modpacks sit beside the big two. See [SOURCES.md](SOURCES.md) to make one, or use **Perfect Source Tool** (Settings → Advanced) to make and update one on GitHub without writing JSON: forms for every field, files read and uploaded to Releases for you, one commit per change.
 - **Modpack import.** Install from search, or drop a `.mrpack` or CurseForge `.zip` onto the window.
 - **Respects authors.** CurseForge files whose authors opt out of third-party downloads are linked, not scraped.
 - **Material 3 Expressive** with your own accent color, light and dark.

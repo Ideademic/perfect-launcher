@@ -4,6 +4,8 @@ Besides Modrinth and CurseForge, Perfect Launcher can install from **custom sour
 
 A source is static files. You don't need a server, and people don't need git installed.
 
+You can write the files by hand, or let **Perfect Source Tool** write them for you (see [Making a source with Perfect Source Tool](#making-a-source-with-perfect-source-tool)).
+
 ## Layout
 
 ```text
@@ -82,7 +84,7 @@ The JSON is shaped like Modrinth's v2 API (project, version and search hit objec
 }
 ```
 
-`id` and `project_type` must match `index.json`. `icon_url` can be:
+`id` and `project_type` must match `index.json`. Modrinth's `client_side`, `server_side` (`required`, `optional` or `unsupported`), `discord_url`, `wiki_url` and `license` (`{"id": "MIT", "name": "", "url": null}`) are optional and informational. `icon_url` can be:
 
 - an `https://` URL,
 - a `data:image/...` URL, or
@@ -144,6 +146,22 @@ An array, newest first or in any order (the launcher sorts by `date_published`):
 ## Modpack sources
 
 A project with `"project_type": "modpack"` whose version files are `.mrpack` files (Modrinth's modpack format) installs as a new instance and updates the way Modrinth packs do: files the new version dropped are removed, the person's own content stays, edited config files are kept. In the `.mrpack`'s `modrinth.index.json`, each file's `downloads` can be links to Modrinth, to this source, or to anywhere else. If the files come from this or another custom source, also add `perfectlauncher.json` at the zip root so importing knows which source a link belongs to (see [Exports and imports](#exports-and-imports)).
+
+## Making a source with Perfect Source Tool
+
+Perfect Launcher has a built-in editor for sources on GitHub: **Settings → Advanced → Perfect Source Tool → Open**. It opens in its own window and writes everything on this page for you, so you never edit JSON.
+
+1. **Token.** It asks for a GitHub token with write access, kept in the system keychain (never in settings files) and sent only to `api.github.com` and `uploads.github.com`. Make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Contents: read and write** on the source repository (and the files repository, if separate). **Administration: read and write** is only needed to create repositories from the tool. A classic token with the `repo` scope also works.
+2. **Repository.** Create a new one (public or private, under you or an organization you belong to), open one from the list of repositories the token can change, or type `owner/name`. A repository without `source.json` gets a **Set up** form that writes `source.json`, `index.json` and a README.
+3. **Projects.** Title, slug, kind, summary, a Markdown description with preview, an icon (any image; resized to at most 256 px and saved as `icons/<id>.png`), categories, client/server side, links and license.
+4. **Versions.** **Add version** (or drop jar, zip or mrpack files on the window) reads the file: hashes and size, and from `fabric.mod.json`, `quilt.mod.json`, `mods.toml` / `neoforge.mods.toml`, `pack.mcmeta` or `modrinth.index.json` the version number, loaders, Minecraft versions (ranges become concrete versions from Mojang's list) and known library dependencies such as Fabric API. Everything can be changed before saving. Dependencies can be projects of the source, or found on Modrinth or CurseForge with the launcher's own search.
+5. **Files.** New files are uploaded to a GitHub Release of the source repository, or of another repository you choose under **Source details** (for example a private one only for jars). Pick a release or make a new one; its tag defaults to today's date (`12-10-2026-update`). A name already in the release is uploaded as `name-2.jar`, unless you choose to replace it. The version gets the file's `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` link, which works for public and private repositories (see [Files in GitHub Releases](#files-in-github-releases)).
+6. **Saving.** Every change is one commit (blobs → tree → commit through GitHub's Git Data API) with a message like "Add Glow 1.2.0". `index.json` is regenerated and the changed project's `date_modified` refreshed each time, so launchers notice. The result is checked with the same validator the launcher uses: a change that would add errors (a required dependency that's gone, a bad link) isn't saved, and the problems are shown. If the branch moved on GitHub since you opened it, nothing is overwritten: reload and make the change again.
+7. **Deleting** a version or project can also delete its files from the release, when nothing else uses them.
+
+**Check source** lists every problem; **History** shows recent commits; **Preview as a friend** reads the source exactly as Perfect Launcher does (with the read-only token, if you give one) and downloads the newest file of a few projects; **Share** copies the address and instructions for friends.
+
+For a private source, make friends a separate read-only token: a fine-grained token with **Contents: read-only** on the source repository and the files repository, nothing else. They paste it under **API key** when adding the source.
 
 ## Hosting
 
