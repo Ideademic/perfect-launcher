@@ -122,6 +122,9 @@ fn update_instance(s: State<'_, Arc<AppState>>, mut instance: Instance) -> Res<(
     instance.source = current.source;
     instance.minecraft = current.minecraft;
     instance.loader = current.loader;
+    instance.symbol_icon = current.symbol_icon;
+    instance.picture_icon = current.picture_icon;
+    instance.remember_icon();
     instance.save(&s.paths).map_err(e)?;
     clean_icon_images(&s.paths, &instance);
     Ok(())
@@ -135,17 +138,18 @@ use base64::Engine as _;
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 fn icon_file(inst: &Instance) -> Option<&str> {
-    inst.icon.as_deref()?.strip_prefix("image:")
-        .filter(|f| f.starts_with("icon-") && f.ends_with(".png") && !f.contains(['/', '\\']) && !f.contains(".."))
+    launcher_core::instance::icon_picture_file(inst.icon.as_deref()?)
 }
 
-/// Delete stored icon pictures the instance no longer uses.
+/// Delete stored icon pictures the instance no longer uses (the remembered
+/// last picture stays, so switching back to Picture finds it).
 fn clean_icon_images(paths: &Paths, inst: &Instance) {
     let keep = icon_file(inst);
+    let last = inst.picture_icon.as_deref().and_then(launcher_core::instance::icon_picture_file);
     let Ok(rd) = std::fs::read_dir(paths.instance_dir(&inst.id)) else { return };
     for f in rd.flatten() {
         let name = f.file_name().to_string_lossy().to_string();
-        if name.starts_with("icon-") && name.ends_with(".png") && Some(name.as_str()) != keep {
+        if name.starts_with("icon-") && name.ends_with(".png") && Some(name.as_str()) != keep && Some(name.as_str()) != last {
             let _ = std::fs::remove_file(f.path());
         }
     }
@@ -161,16 +165,23 @@ fn set_instance_image(s: State<'_, Arc<AppState>>, id: String, png_base64: Strin
     let name = format!("icon-{}.png", chrono::Utc::now().timestamp_millis());
     std::fs::write(s.paths.instance_dir(&inst.id).join(&name), bytes).map_err(e)?;
     inst.icon = Some(format!("image:{name}"));
+    inst.remember_icon();
     inst.save(&s.paths).map_err(e)?;
     clean_icon_images(&s.paths, &inst);
     Ok(inst)
 }
 
-/// The instance's icon picture as a data URL, if it uses one.
+/// The instance's icon picture as a data URL, if it uses one. With `icon`
+/// ("image:<file>"), that picture: the current one or the remembered last one.
 #[tauri::command]
-fn instance_image(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>> {
+fn instance_image(s: State<'_, Arc<AppState>>, id: String, icon: Option<String>) -> Res<Option<String>> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    let Some(file) = icon_file(&inst) else { return Ok(None) };
+    let file = match icon.as_deref() {
+        Some(i) if inst.icon.as_deref() == Some(i) || inst.picture_icon.as_deref() == Some(i) => launcher_core::instance::icon_picture_file(i),
+        Some(_) => None,
+        None => icon_file(&inst),
+    };
+    let Some(file) = file else { return Ok(None) };
     let bytes = std::fs::read(s.paths.instance_dir(&inst.id).join(file)).map_err(e)?;
     Ok(Some(format!("data:image/png;base64,{}", B64.encode(bytes))))
 }
@@ -402,15 +413,17 @@ fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions>
 }
 
 /// Build a .mrpack at `path`, or (no path) in the cache for `export_bytes` to hand to the UI.
+/// `symbol_png` (base64) is the instance's symbol icon rendered by the UI, for the pack's icon.png.
 #[tauri::command]
-async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: ExportSelection, path: Option<String>) -> Res<Exported> {
+async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: ExportSelection, path: Option<String>, symbol_png: Option<String>) -> Res<Exported> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let dest = match path {
         Some(p) if p.to_lowercase().ends_with(".mrpack") => std::path::PathBuf::from(p),
         Some(p) => std::path::PathBuf::from(format!("{p}.mrpack")),
         None => p2p_export_file(&s.paths, &inst.id),
     };
-    content::export::export_mrpack(&content_api(&s), &s.paths, &inst, &selection, &dest).await.map_err(e)
+    let png = symbol_png.and_then(|b| B64.decode(b.trim()).ok());
+    content::export::export_mrpack(&content_api(&s), &s.paths, &inst, &selection, &dest, png.as_deref()).await.map_err(e)
 }
 
 /// The pack `export_mrpack` built for P2P, as raw bytes (not a JSON array). The cached file is removed.

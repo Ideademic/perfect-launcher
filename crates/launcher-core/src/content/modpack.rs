@@ -334,6 +334,8 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
     inst.source = origin.map(Origin::tag);
     // Saving first claims the id; a failure below removes the half-made instance again.
     inst.save(paths)?;
+    // A pack exported by Perfect Launcher brings its icon (packs from the sites keep the loader badge).
+    if origin.is_none() && restore_icon(&mut z, paths, &mut inst) { inst.save(paths)?; }
     let r = async {
         let game = inst.game_dir(paths);
         let mut jobs = vec![];
@@ -359,6 +361,42 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
             Err(err)
         }
     }
+}
+
+/// Set `inst`'s icons from a pack's root: Perfect Launcher's metadata
+/// (`perfectlauncher.json`, with the picture beside it), else another
+/// launcher's `icon.png` as a picture. Returns whether anything changed.
+fn restore_icon(z: &mut Zip, paths: &Paths, inst: &mut Instance) -> bool {
+    use super::export::{PackMeta, META_FILE};
+    use crate::instance::is_symbol_icon;
+    let mut entry = |name: &str| -> Option<Vec<u8>> {
+        let mut e = z.by_name(name).ok()?;
+        if e.size() > 4 << 20 { return None; }
+        let mut b = vec![];
+        e.read_to_end(&mut b).ok()?;
+        Some(b)
+    };
+    let meta: Option<PackMeta> = entry(META_FILE).and_then(|b| serde_json::from_slice(&b).ok());
+    let picture_bytes = match &meta {
+        Some(m) => m.picture.as_deref().filter(|p| !p.contains(['/', '\\']) && !p.contains("..")).and_then(&mut entry),
+        None => entry("icon.png"),
+    }.filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let picture = picture_bytes.and_then(|b| {
+        let name = format!("icon-{}.png", chrono::Utc::now().timestamp_millis());
+        std::fs::write(paths.instance_dir(&inst.id).join(&name), b).ok()?;
+        Some(format!("image:{name}"))
+    });
+    let symbol = meta.as_ref().and_then(|m| m.symbol.clone()).filter(|s| is_symbol_icon(s));
+    let shown = match meta.as_ref().map(|m| m.icon.as_str()) {
+        Some("symbol") => symbol.clone(),
+        Some("picture") | None => picture.clone(),
+        _ => None,
+    };
+    if shown.is_none() && symbol.is_none() && picture.is_none() { return false; }
+    inst.icon = shown;
+    inst.symbol_icon = symbol;
+    inst.picture_icon = picture;
+    true
 }
 
 /// Download a pack version into the cache; the caller removes it.
@@ -883,7 +921,7 @@ mod tests {
         };
         let out = dir.join(format!("{name}.mrpack"));
         let ov: Vec<String> = overrides.iter().map(|(p, _)| p.to_string()).collect();
-        write_mrpack(&out, &index, &game, &ov).unwrap();
+        write_mrpack(&out, &index, &game, &ov, &[]).unwrap();
         out
     }
 
@@ -964,6 +1002,66 @@ mod tests {
         let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Source::Modrinth, "proj", None, &target, "1.0".into()).await;
         assert!(r.is_err());
         assert_eq!(std::fs::read(inst.game_dir(&paths).join("mods/b.jar")).unwrap(), b"b one");
+    }
+
+    /// Export an instance with these icons, import the pack, and return the new instance.
+    async fn icon_round_trip(icon: Option<&str>, symbol: Option<&str>, picture: bool) -> (tempfile::TempDir, Paths, Instance) {
+        use crate::content::export::{icon_files, write_mrpack, PackIndex};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let paths = Paths::new(dir.join("data"));
+        let mut a = Instance::new(&paths, "Icons", "1.21.1", Loader { kind: LoaderKind::Vanilla, version: None });
+        a.save(&paths).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nPICTURE".to_vec();
+        if picture {
+            std::fs::write(paths.instance_dir(&a.id).join("icon-1.png"), &png).unwrap();
+            a.picture_icon = Some("image:icon-1.png".into());
+        }
+        a.symbol_icon = symbol.map(String::from);
+        a.icon = icon.map(String::from);
+        let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: "1".into(), name: "Icons".into(), files: vec![],
+            dependencies: HashMap::from([("minecraft".into(), "1.21.1".into())]) };
+        let pack = dir.join("icons.mrpack");
+        let rendered = b"\x89PNG\r\n\x1a\nSYMBOL".to_vec();
+        write_mrpack(&pack, &index, &a.game_dir(&paths), &[], &icon_files(&paths, &a, Some(&rendered))).unwrap();
+        // Other launchers get icon.png: the picture, or the rendered symbol.
+        let mut z = open_zip(&pack).unwrap();
+        let root_icon = read_entry(&mut z, "icon.png", &pack).ok();
+        match icon {
+            Some(i) if i.starts_with("image:") => assert_eq!(root_icon.as_deref(), Some(&png[..])),
+            Some(_) => assert_eq!(root_icon.as_deref(), Some(&rendered[..])),
+            None => assert!(root_icon.is_none()),
+        }
+        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        let b = import_file(&c, &paths, &pack).await.unwrap().instance;
+        let b = Instance::load(&paths, &b.id).unwrap();
+        (tmp, paths, b)
+    }
+
+    #[tokio::test]
+    async fn icons_survive_export_and_import() {
+        const SYM: &str = "symbol:cookie9:#e0802b:settings";
+        // No icon, no symbol: the loader badge.
+        let (_t, _, b) = icon_round_trip(None, None, false).await;
+        assert_eq!((b.icon, b.symbol_icon, b.picture_icon), (None, None, None));
+        // A symbol, no picture: that exact symbol.
+        let (_t, _, b) = icon_round_trip(Some(SYM), Some(SYM), false).await;
+        assert_eq!((b.icon.as_deref(), b.symbol_icon.as_deref(), b.picture_icon), (Some(SYM), Some(SYM), None));
+        // A picture, no symbol: the picture, with its bytes.
+        let (_t, paths, b) = icon_round_trip(Some("image:icon-1.png"), None, true).await;
+        let pic = b.picture_icon.clone().unwrap();
+        assert_eq!(b.icon.as_deref(), Some(pic.as_str()));
+        assert_eq!(b.symbol_icon, None);
+        let file = crate::instance::icon_picture_file(&pic).unwrap();
+        assert_eq!(std::fs::read(paths.instance_dir(&b.id).join(file)).unwrap(), b"\x89PNG\r\n\x1a\nPICTURE");
+        // Both, picture shown: the picture, and the symbol kept for the picker.
+        let (_t, _, b) = icon_round_trip(Some("image:icon-1.png"), Some(SYM), true).await;
+        assert!(b.icon.as_deref().is_some_and(|i| i.starts_with("image:icon-")));
+        assert_eq!(b.symbol_icon.as_deref(), Some(SYM));
+        // Both, symbol shown.
+        let (_t, _, b) = icon_round_trip(Some(SYM), Some(SYM), true).await;
+        assert_eq!(b.icon.as_deref(), Some(SYM));
+        assert!(b.picture_icon.is_some());
     }
 
     #[test]

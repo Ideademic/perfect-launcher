@@ -11,10 +11,10 @@ let settings = {
 };
 const now = Date.now();
 let instances: any[] = [
-  { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 40).toISOString(), last_played: new Date(now - 3600e3).toISOString(), source: null, resolution: null, playtime_secs: 43 * 3600 + 1200, last_session_secs: 5400, pinned: true },
-  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: new Date(now - 86400e3 * 90).toISOString(), last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763:cf-pack-2", resolution: [1600, 900], playtime_secs: 12 * 3600, last_session_secs: 3600, pinned: false },
-  { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 10).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false },
-  { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: "modrinth:abc", resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false },
+  { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 40).toISOString(), last_played: new Date(now - 3600e3).toISOString(), source: null, resolution: null, playtime_secs: 43 * 3600 + 1200, last_session_secs: 5400, pinned: true, symbol_icon: null, picture_icon: null },
+  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: new Date(now - 86400e3 * 90).toISOString(), last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763:cf-pack-2", resolution: [1600, 900], playtime_secs: 12 * 3600, last_session_secs: 3600, pinned: false, symbol_icon: "symbol:cookie9:#e0802b:settings", picture_icon: null },
+  { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 10).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false, symbol_icon: null, picture_icon: null },
+  { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: "modrinth:abc", resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false, symbol_icon: null, picture_icon: null },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
 const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
@@ -291,13 +291,15 @@ const handlers: Record<string, (a: any) => unknown> = {
   loader_versions: ({ kind }) => kind === "vanilla" ? [] : kind === "fabric" ? ["0.16.14", "0.16.10", "0.15.11"] : kind === "neoforge" ? ["21.1.77", "21.1.70"] : ["47.3.0", "47.2.0"],
   list_instances: () => structuredClone(instances),
   create_instance: ({ name, minecraft, loader, icon }) => {
-    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: icon ?? null, created: new Date().toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false };
+    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: icon ?? null, created: new Date().toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false, symbol_icon: icon?.startsWith("symbol:") ? icon : null, picture_icon: null };
     instances.push(inst); return inst;
   },
   update_instance: ({ instance }) => {
-    // Like lib.rs: fields the launcher keeps up to date win over the UI's copy.
+    // Like lib.rs: fields the launcher keeps up to date win over the UI's copy; the icon shown is remembered.
     instances = instances.map((i) => (i.id === instance.id ? { ...instance, created: i.created, last_played: i.last_played, playtime_secs: i.playtime_secs,
-      last_session_secs: i.last_session_secs, source: i.source, minecraft: i.minecraft, loader: i.loader } : i));
+      last_session_secs: i.last_session_secs, source: i.source, minecraft: i.minecraft, loader: i.loader,
+      symbol_icon: instance.icon?.startsWith("symbol:") ? instance.icon : i.symbol_icon,
+      picture_icon: instance.icon?.startsWith("image:") ? instance.icon : i.picture_icon } : i));
   },
   delete_instance: ({ id }) => {
     if (busy(id)) throw "Quit Minecraft first: deleting it isn't possible while this instance is running or starting.";
@@ -311,9 +313,9 @@ const handlers: Record<string, (a: any) => unknown> = {
   instance_folder: ({ id }) => `/instances/${id}/minecraft`,
   set_instance_image: ({ id, pngBase64 }) => {
     const inst = instances.find((i) => i.id === id); images[id] = `data:image/png;base64,${pngBase64}`;
-    inst.icon = `image:icon-${Date.now()}.png`; return structuredClone(inst);
+    inst.icon = `image:icon-${Date.now()}.png`; inst.picture_icon = inst.icon; images[`${id}|${inst.icon}`] = images[id]; return structuredClone(inst);
   },
-  instance_image: ({ id }) => images[id] ?? null,
+  instance_image: ({ id, icon }) => (icon ? images[`${id}|${icon}`] : null) ?? images[id] ?? null,
   list_accounts: () => structuredClone(accounts),
   begin_sign_in: () => ({ device_code: "x", user_code: "F7QK-2MZP", verification_uri: "https://www.microsoft.com/link", expires_in: 900, interval: 5, message: null }),
   finish_sign_in: async () => { await new Promise((r) => setTimeout(r, 4000)); accounts.accounts.push({ uuid: "a2", name: "Alex", skin_url: null }); accounts.active = "a2"; return structuredClone(accounts); },

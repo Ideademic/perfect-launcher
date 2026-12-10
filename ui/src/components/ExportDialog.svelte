@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { renderInstanceIcon } from "../lib/iconRender";
+  import { parseIcon } from "../lib/icons";
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { api, kindIcon, openUrl, pickSavePath, type ExportOptions, type Exported, type Instance } from "../lib/api";
@@ -50,19 +52,22 @@
 
   const selection = () => ({ name: name.trim() || instance.name, version: version.trim() || "1.0.0", files: [...files], local: [...local] });
 
+  /** The symbol icon as a PNG for the pack's icon.png (pictures are taken from the instance folder). */
+  const symbolPng = () => (parseIcon(instance.icon).type === "symbol" ? renderInstanceIcon(instance, 256) : Promise.resolve(null));
+
   async function start() {
     if (mode === "mrpack") {
       const sel = selection();
       const path = await pickSavePath(`${sel.name} ${sel.version}.mrpack`.replace(/[\\/:*?"<>|]/g, "-"));
       if (!path) return;
       step = "working";
-      try { result = await api.exportMrpack(instance.id, sel, path); step = "saved"; }
+      try { result = await api.exportMrpack(instance.id, sel, path, await symbolPng()); step = "saved"; }
       catch (e) { toast(String(e), true); step = "choose"; }
     } else {
       step = "working";
       try {
         const sel = selection();
-        result = await api.exportMrpack(instance.id, sel, null);
+        result = await api.exportMrpack(instance.id, sel, null, await symbolPng());
         const bytes = new Uint8Array(await api.exportBytes(instance.id));
         code = newCode();
         const s = await share(code, bytes, { name: sel.name, size: bytes.length },

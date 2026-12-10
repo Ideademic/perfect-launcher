@@ -7,7 +7,7 @@
     const key = `${id}|${icon}`;
     if (key in pictures || loading.has(key)) return;
     loading.add(key);
-    api.instanceImage(id).then((url) => (pictures[key] = url)).catch(() => (pictures[key] = null)).finally(() => loading.delete(key));
+    api.instanceImage(id, icon).then((url) => (pictures[key] = url)).catch(() => (pictures[key] = null)).finally(() => loading.delete(key));
   }
   export function rememberPicture(id: string, icon: string, url: string) { pictures[`${id}|${icon}`] = url; }
 </script>

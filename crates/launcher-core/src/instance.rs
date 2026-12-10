@@ -49,6 +49,25 @@ pub struct Instance {
     /// Pinned to the top of the Library.
     #[serde(default)]
     pub pinned: bool,
+    /// The last symbol icon ("symbol:…"), kept while a picture or the loader badge is shown.
+    #[serde(default)]
+    pub symbol_icon: Option<String>,
+    /// The last picture icon ("image:<file>"), kept (file and all) while another icon is shown.
+    #[serde(default)]
+    pub picture_icon: Option<String>,
+}
+
+/// The picture file of an "image:<file>" icon, when it's a safe name in the instance folder.
+pub fn icon_picture_file(icon: &str) -> Option<&str> {
+    icon.strip_prefix("image:").filter(|f| f.starts_with("icon-") && f.ends_with(".png") && !f.contains(['/', '\\']) && !f.contains(".."))
+}
+
+/// Whether `icon` is a well-formed "symbol:<shape>:<#rrggbb>:<symbol>".
+pub fn is_symbol_icon(icon: &str) -> bool {
+    let p: Vec<&str> = icon.split(':').collect();
+    let word = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    p.len() == 4 && p[0] == "symbol" && word(p[1]) && word(p[3])
+        && p[2].len() == 7 && p[2].starts_with('#') && p[2][1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn slug(name: &str) -> String {
@@ -119,16 +138,28 @@ impl Instance {
             memory_mb: None, java_path: None, jvm_args: vec![], icon: None,
             created: Some(chrono::Utc::now()), last_played: None, source: None,
             resolution: None, playtime_secs: 0, last_session_secs: None, pinned: false,
+            symbol_icon: None, picture_icon: None,
         }
     }
 
     pub fn game_dir(&self, paths: &Paths) -> std::path::PathBuf { paths.instance_dir(&self.id).join("minecraft") }
 
+    /// Remember the current icon as the last symbol or picture, so switching away keeps it.
+    pub fn remember_icon(&mut self) {
+        match self.icon.as_deref() {
+            Some(i) if is_symbol_icon(i) => self.symbol_icon = Some(i.to_string()),
+            Some(i) if icon_picture_file(i).is_some() => self.picture_icon = Some(i.to_string()),
+            _ => {}
+        }
+    }
+
     pub fn save(&self, paths: &Paths) -> Result<()> {
+        let mut this = self.clone();
+        this.remember_icon();
         let dir = paths.instance_dir(&self.id);
         std::fs::create_dir_all(self.game_dir(paths)).at(&dir)?;
         let file = dir.join("instance.json");
-        let json = serde_json::to_vec_pretty(self).map_err(|e| Error::Other(e.to_string()))?;
+        let json = serde_json::to_vec_pretty(&this).map_err(|e| Error::Other(e.to_string()))?;
         let tmp = file.with_extension("json.tmp");
         std::fs::write(&tmp, json).at(&tmp)?;
         std::fs::rename(&tmp, &file).at(&file)

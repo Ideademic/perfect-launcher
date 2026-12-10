@@ -292,8 +292,54 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance) -> Result<(Vec<PackFi
     Ok((files, overrides, skipped))
 }
 
-/// Write the `.mrpack` zip. `overrides` are game-dir relative files or folders.
-pub(crate) fn write_mrpack(dest: &Path, index: &PackIndex, game: &Path, overrides: &[String]) -> Result<u64> {
+/// Perfect Launcher's own metadata at the root of a pack (outside `overrides/`,
+/// so it never lands in the game folder and other launchers ignore it).
+pub const META_FILE: &str = "perfectlauncher.json";
+/// The instance's picture icon in a pack, next to [`META_FILE`].
+pub const META_PICTURE: &str = "perfectlauncher-icon.png";
+
+/// What [`META_FILE`] says about the instance's icon.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PackMeta {
+    pub version: u32,
+    /// The icon shown: "symbol", "picture" or "default" (the loader badge).
+    pub icon: String,
+    /// The last symbol icon ("symbol:…"), shown or not.
+    pub symbol: Option<String>,
+    /// [`META_PICTURE`] when the instance has a picture icon, shown or not.
+    pub picture: Option<String>,
+}
+
+/// The root files that carry an instance's icon: [`META_FILE`], the picture
+/// as [`META_PICTURE`], and `icon.png` for other launchers (the picture, or
+/// `symbol_png` — the symbol icon rendered by the UI — when a symbol is shown).
+pub fn icon_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
+    use crate::instance::{icon_picture_file, is_symbol_icon};
+    let mut i = inst.clone();
+    i.remember_icon();
+    let is_png = |b: &[u8]| b.starts_with(b"\x89PNG\r\n\x1a\n");
+    let picture = i.picture_icon.as_deref().and_then(icon_picture_file)
+        .and_then(|f| std::fs::read(paths.instance_dir(&i.id).join(f)).ok()).filter(|b| is_png(b));
+    let symbol = i.symbol_icon.clone().filter(|s| is_symbol_icon(s));
+    let shown = match i.icon.as_deref() {
+        Some(x) if is_symbol_icon(x) => "symbol",
+        Some(x) if icon_picture_file(x).is_some() && picture.is_some() => "picture",
+        _ => "default",
+    };
+    let meta = PackMeta { version: 1, icon: shown.into(), symbol, picture: picture.as_ref().map(|_| META_PICTURE.to_string()) };
+    let mut out = vec![(META_FILE.to_string(), serde_json::to_vec_pretty(&meta).unwrap())];
+    if let Some(p) = &picture { out.push((META_PICTURE.to_string(), p.clone())); }
+    match shown {
+        "picture" => out.push(("icon.png".into(), picture.unwrap())),
+        "symbol" => if let Some(png) = symbol_png.filter(|b| is_png(b)) { out.push(("icon.png".into(), png.to_vec())); },
+        _ => {}
+    }
+    out
+}
+
+/// Write the `.mrpack` zip. `overrides` are game-dir relative files or folders;
+/// `root` are extra files at the zip's root (see [`icon_files`]).
+pub(crate) fn write_mrpack(dest: &Path, index: &PackIndex, game: &Path, overrides: &[String], root: &[(String, Vec<u8>)]) -> Result<u64> {
     use zip::write::SimpleFileOptions;
     ensure_parent(dest).at(dest)?;
     let tmp = dest.with_extension("mrpack.part");
@@ -305,6 +351,10 @@ pub(crate) fn write_mrpack(dest: &Path, index: &PackIndex, game: &Path, override
         let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
         z.start_file("modrinth.index.json", deflate).map_err(zerr)?;
         z.write_all(&serde_json::to_vec_pretty(index).unwrap()).at(&tmp)?;
+        for (name, bytes) in root {
+            z.start_file(name.as_str(), deflate).map_err(zerr)?;
+            z.write_all(bytes).at(&tmp)?;
+        }
 
         let mut seen = HashSet::new();
         let mut files = vec![];
@@ -346,8 +396,9 @@ fn dependencies(inst: &Instance) -> Result<HashMap<String, String>> {
     Ok(d)
 }
 
-/// Remember the selection, then build the pack at `dest`.
-pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection, dest: &Path) -> Result<Exported> {
+/// Remember the selection, then build the pack at `dest`. `symbol_png` is the
+/// instance's symbol icon rendered as a PNG (for other launchers' `icon.png`).
+pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection, dest: &Path, symbol_png: Option<&[u8]>) -> Result<Exported> {
     remember(paths, inst, sel)?;
     let deps = dependencies(inst)?;
     let (files, mut overrides, skipped) = plan(c, paths, inst).await?;
@@ -358,7 +409,7 @@ pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &Ex
     let name = if sel.name.trim().is_empty() { inst.name.clone() } else { sel.name.trim().to_string() };
     let version = if sel.version.trim().is_empty() { "1.0.0".to_string() } else { sel.version.trim().to_string() };
     let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files, dependencies: deps };
-    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides)?;
+    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides, &icon_files(paths, inst, symbol_png))?;
     Ok(Exported { path: dest.display().to_string(), size, skipped })
 }
 
@@ -456,7 +507,7 @@ mod tests {
         assert!(!options(&paths, &inst).files.iter().any(|f| f.path.starts_with("datapacks/")), "data packs are offered as local items, not config");
         let mut overrides = vec!["config/sodium.json".to_string(), "options.txt".into()];
         overrides.extend(local);
-        write_mrpack(&pack, &index, &game, &overrides).unwrap();
+        write_mrpack(&pack, &index, &game, &overrides, &[]).unwrap();
 
         let c = Content { http: Http::new(), curseforge_key: None };
         let r = crate::content::modpack::import_file(&c, &paths, &pack).await.unwrap();

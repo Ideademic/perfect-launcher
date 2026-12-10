@@ -16,6 +16,8 @@ export interface Instance {
   playtime_secs: number; last_session_secs: number | null;
   /** Pinned to the top of the Library. */
   pinned: boolean;
+  /** The last symbol icon and the last picture icon, kept while another icon is shown. */
+  symbol_icon: string | null; picture_icon: string | null;
 }
 /** World backups an instance has (asked about when it's deleted). */
 export interface BackupInfo { count: number; size: number }
@@ -213,7 +215,8 @@ export const api = {
   systemMemory: () => invoke<number>("system_memory"),
   instanceFolder: (id: string) => invoke<string>("instance_folder", { id }),
   setInstanceImage: (id: string, pngBase64: string) => invoke<Instance>("set_instance_image", { id, pngBase64 }),
-  instanceImage: (id: string) => invoke<string | null>("instance_image", { id }),
+  /** The picture of `icon` ("image:<file>": the current or last picture), or of the current icon. */
+  instanceImage: (id: string, icon: string | null = null) => invoke<string | null>("instance_image", { id, icon }),
   listAccounts: () => invoke<AccountList>("list_accounts"),
   beginSignIn: () => invoke<DeviceCode>("begin_sign_in"),
   finishSignIn: (code: DeviceCode) => invoke<AccountList>("finish_sign_in", { code }),
@@ -249,7 +252,10 @@ export const api = {
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
   exportOptions: (id: string) => invoke<ExportOptions>("export_options", { id }),
   /** Build a .mrpack at `path`; with no path it's kept for `exportBytes` (P2P). */
-  exportMrpack: (id: string, selection: ExportSelection, path: string | null = null) => invoke<Exported>("export_mrpack", { id, selection, path }),
+  /** `symbolPng`: the symbol icon rendered as base64 PNG, for the pack's icon.png. The pack also carries
+   *  perfectlauncher.json (+ the picture) so importing restores the icon exactly. */
+  exportMrpack: (id: string, selection: ExportSelection, path: string | null = null, symbolPng: string | null = null) =>
+    invoke<Exported>("export_mrpack", { id, selection, path, symbolPng }),
   /** The pack built by `exportMrpack(id, selection, null)`, as raw bytes. */
   exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
   /** Import a pack from its bytes (received over P2P). */

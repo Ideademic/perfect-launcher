@@ -12,10 +12,13 @@
   // The dialog edits a copy of the icon as it was when opened.
   const start = untrack(() => parseIcon(instance.icon));
   const startLoader = untrack(() => instance.loader.kind);
+  // The symbol tab starts from the current symbol, else the last one used; the picture tab from the last picture.
+  const lastSymbol = untrack(() => (start.type === "symbol" ? start : parseIcon(instance.symbol_icon)));
+  const lastPicture = untrack(() => (start.type === "image" ? instance.icon : parseIcon(instance.picture_icon).type === "image" ? instance.picture_icon : null));
   let mode = $state<"symbol" | "picture" | "default">(start.type === "image" ? "picture" : start.type === "symbol" ? "symbol" : "default");
-  let shape = $state(start.type === "symbol" ? start.shape : "cookie9");
-  let color = $state(start.type === "symbol" ? start.color : "#3d7a4f");
-  let symbol = $state(start.type === "symbol" ? start.symbol : loaderSymbol[startLoader]);
+  let shape = $state(lastSymbol.type === "symbol" ? lastSymbol.shape : "cookie9");
+  let color = $state(lastSymbol.type === "symbol" ? lastSymbol.color : "#3d7a4f");
+  let symbol = $state(lastSymbol.type === "symbol" ? lastSymbol.symbol : loaderSymbol[startLoader]);
   let picture = $state<string | null>(null); // a newly chosen picture, as a PNG data URL
   let query = $state("");
   let names = $state<string[]>([]);
@@ -33,7 +36,7 @@
 
   let previewIcon = $derived(
     mode === "symbol" ? symbolIcon(shape, color, symbol)
-    : mode === "picture" ? (picture ? "image:new" : start.type === "image" ? instance.icon : null)
+    : mode === "picture" ? (picture ? "image:new" : lastPicture)
     : null,
   );
 
@@ -62,7 +65,10 @@
         if (picture) {
           const inst = await api.setInstanceImage(instance.id, picture.slice(picture.indexOf(",") + 1));
           if (inst.icon) rememberPicture(inst.id, inst.icon, picture);
-        } else if (start.type !== "image") { toast("Choose a picture first.", true); busy = false; return; }
+        } else if (lastPicture && start.type !== "image") {
+          // Back to the picture used before.
+          await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon: lastPicture });
+        } else if (!lastPicture) { toast("Choose a picture first.", true); busy = false; return; }
       } else {
         const icon = mode === "symbol" ? symbolIcon(shape, color, symbol) : null;
         await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon });
@@ -131,7 +137,7 @@
       <p>Pick any picture. It's cropped to a square from the center and shown in a rounded frame. Small pixel art stays sharp.</p>
       <div>
         <m3e-button variant="tonal" onclick={() => fileInput?.click()}>
-          <m3e-icon variant="rounded" slot="icon" name="add_photo_alternate"></m3e-icon>{picture || start.type === "image" ? "Choose another picture" : "Choose picture"}
+          <m3e-icon variant="rounded" slot="icon" name="add_photo_alternate"></m3e-icon>{picture || lastPicture ? "Choose another picture" : "Choose picture"}
         </m3e-button>
       </div>
       <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden bind:this={fileInput} onchange={choose} />
