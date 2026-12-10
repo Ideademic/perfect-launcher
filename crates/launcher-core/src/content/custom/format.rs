@@ -97,10 +97,31 @@ pub struct Project {
     pub wiki_url: Option<String>,
     #[serde(default)]
     pub issues_url: Option<String>,
+    /// Modrinth's "required" / "optional" / "unsupported"; informational.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_url: Option<String>,
+    /// Modrinth's license object (`{"id": "MIT", "name": "", "url": null}`); informational.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<License>,
     #[serde(default)]
     pub published: String,
     #[serde(default)]
     pub updated: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct License {
+    /// An SPDX id ("MIT", "LGPL-3.0-only") or "LicenseRef-..." for others.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// An element of `projects/<id>/versions.json`, shaped like Modrinth's Version.

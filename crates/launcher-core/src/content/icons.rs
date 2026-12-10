@@ -110,7 +110,9 @@ pub fn embedded_icon(path: &Path, kind: Kind) -> Option<String> {
     };
     let mut candidates: Vec<String> = vec![];
     if kind == Kind::Mod {
-        if let Some(j) = text("fabric.mod.json").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+        // Fabric tolerates raw newlines inside strings; serde doesn't.
+        let lenient = |s: String| serde_json::from_str::<serde_json::Value>(&s).ok().or_else(|| serde_json::from_str(&s.replace(['\n', '\r', '\t'], " ")).ok());
+        if let Some(j) = text("fabric.mod.json").and_then(lenient) {
             candidates.extend(icon_field(&j["icon"]));
         }
         if let Some(j) = text("quilt.mod.json").and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
@@ -152,7 +154,7 @@ pub(crate) fn data_url(name: &str, data: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64(data))
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {

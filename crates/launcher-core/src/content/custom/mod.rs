@@ -8,8 +8,11 @@
 //! [`Content`] is made. A copy of each custom source's files is cached in
 //! `<data>/cache/sources/<id>.json` (see [`snapshot`]).
 
+pub mod fileinfo;
 pub mod format;
+pub mod github;
 pub mod host;
+pub mod publish;
 pub mod snapshot;
 
 use super::{Content, Source};
