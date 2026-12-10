@@ -9,10 +9,13 @@
   import Skins from "./views/Skins.svelte";
   import Head from "./components/Head.svelte";
   import JavaPrompt from "./components/JavaPrompt.svelte";
+  import UpdateBanner from "./components/UpdateBanner.svelte";
+  import { startupCheck, bannerShown } from "./lib/updates.svelte";
 
   let ready = $state(false);
   onMount(async () => {
     await init(); ready = true;
+    startupCheck();
     // Drop a .mrpack or CurseForge .zip anywhere on the window to import it.
     if (inTauri) {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
@@ -91,9 +94,14 @@
   {#if dropping}
     <div class="drop"><m3e-icon variant="rounded" name="move_to_inbox"></m3e-icon>Drop a modpack to import it</div>
   {/if}
+  <UpdateBanner />
   {#if app.toast}
-    <div class="toast" class:error={app.toast.error} role="status">
+    <div class="toast" class:error={app.toast.error} class:raised={bannerShown()} role="status">
       <span>{app.toast.text}</span>
+      {#if app.toast.action}
+        {@const action = app.toast.action}
+        <button class="toast-action" onclick={() => { action.run(); app.toast = null; }}>{action.label}</button>
+      {/if}
       <m3e-icon-button onclick={() => (app.toast = null)} aria-label="Dismiss"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
     </div>
   {/if}
@@ -134,6 +142,13 @@
     animation: pop 350ms cubic-bezier(.2,1.4,.4,1);
     --m3e-icon-button-icon-color: var(--md-sys-color-inverse-on-surface);
   }
+  .toast-action {
+    font: inherit; font-weight: 600; font-size: 14px; border: 0; background: none; cursor: pointer; white-space: nowrap;
+    color: var(--md-sys-color-inverse-primary); padding: 8px 10px; border-radius: 12px;
+  }
+  .toast-action:hover { background: color-mix(in srgb, var(--md-sys-color-inverse-primary) 12%, transparent); }
+  .toast.error .toast-action { color: inherit; }
+  .toast.raised { bottom: 108px; }
   .toast.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
   .drop {
     position: fixed; inset: 16px; border-radius: 32px; border: 3px dashed var(--md-sys-color-primary);

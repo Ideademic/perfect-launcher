@@ -1,5 +1,6 @@
 mod retarget;
 mod skins;
+mod shortcuts;
 mod store;
 mod worlds;
 
@@ -136,6 +137,7 @@ fn instance_image(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>
 #[tauri::command]
 fn delete_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
     if id.is_empty() || id.contains('/') || id.contains("..") { return Err("Invalid instance".into()); }
+    shortcuts::remove_all(&s.paths, &id);
     std::fs::remove_dir_all(s.paths.instance_dir(&id)).map_err(e)
 }
 
@@ -544,6 +546,11 @@ pub fn run() {
     let settings = Settings::load(&paths);
     let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()) });
     tauri::Builder::default()
+        // First: a second copy (e.g. started by a shortcut) hands its arguments over and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| shortcuts::on_second_instance(app, argv)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .manage(shortcuts::LaunchRequests::from_args(std::env::args()))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
@@ -561,6 +568,7 @@ pub fn run() {
             worlds::list_worlds, worlds::world_folder, worlds::world_backup, worlds::world_backup_all, worlds::world_backups, worlds::world_restore, worlds::world_delete_backup,
             worlds::world_duplicate, worlds::world_rename, worlds::world_delete, worlds::world_datapacks, worlds::world_set_datapack, worlds::instance_datapacks_folder,
             worlds::list_servers, worlds::edit_servers, worlds::list_screenshots, worlds::delete_screenshot, worlds::screenshot_bytes,
+            shortcuts::take_launch_requests, shortcuts::shortcut_options, shortcuts::create_shortcut, shortcuts::reveal_shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

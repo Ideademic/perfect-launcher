@@ -7,6 +7,7 @@ const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p
 let settings = {
   accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
   close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null, curseforge_key: null,
+  auto_check_updates: true,
 };
 const now = Date.now();
 let instances: any[] = [
@@ -363,6 +364,19 @@ const handlers: Record<string, (a: any) => unknown> = {
     localFiles[inst.id] = structuredClone(localFiles[id] ?? []);
     return structuredClone(inst);
   },
+  take_launch_requests: () => {
+    // Try a shortcut in the browser with ?launch=<instance id>.
+    const id = new URLSearchParams(location.search).get("launch");
+    if (id) history.replaceState(null, "", location.pathname);
+    return id ? [id] : [];
+  },
+  shortcut_options: () => ({ destinations: [{ id: "applications", label: "Applications folder" }, { id: "desktop", label: "Desktop" }], icon_size: 1024 }),
+  create_shortcut: ({ id, destination }) => {
+    const name = instances.find((i) => i.id === id)?.name;
+    if (!name) throw "That instance no longer exists.";
+    return destination === "desktop" ? `~/Desktop/${name}.app` : `~/Applications/${name}.app`;
+  },
+  reveal_shortcut: () => {},
   stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
   ...skinHandlers(
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",
@@ -381,5 +395,16 @@ export const mock = {
     if (!listeners.has(event)) listeners.set(event, new Set());
     listeners.get(event)!.add(cb);
     return () => listeners.get(event)!.delete(cb);
+  },
+};
+
+/** Mock of tauri-plugin-updater: always offers a newer version so the update UI can be seen. */
+export const mockUpdate = {
+  version: "0.2.0",
+  date: new Date(now - 86400e3).toISOString(),
+  body: "## What's new\n- Shortcuts that play an instance through Perfect Launcher\n- Perfect Launcher updates itself\n\n## Fixes\n- Faster library loading",
+  async download(onProgress: (done: number, total: number) => void) {
+    const total = 18e6;
+    for (let d = 0; d <= total; d += 1.5e6) { onProgress(Math.min(d, total), total); await new Promise((r) => setTimeout(r, 120)); }
   },
 };

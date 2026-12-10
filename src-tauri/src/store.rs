@@ -23,6 +23,8 @@ pub struct Settings {
     /// Advanced override for the Azure app client ID. Empty or None uses the built-in one.
     pub client_id: Option<String>,
     pub curseforge_key: Option<String>,
+    /// Look for a new Perfect Launcher version on startup.
+    pub auto_check_updates: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             resolution: None,
             client_id: None,
             curseforge_key: None,
+            auto_check_updates: true,
         }
     }
 }

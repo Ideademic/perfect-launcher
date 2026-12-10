@@ -23,6 +23,8 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "material-symbols": "^0.50.0",
     "skinview3d": "^3.4.2",
     "trystero": "^0.27.0"

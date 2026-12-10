@@ -11,6 +11,7 @@
   import SettingsTab from "./instance/SettingsTab.svelte";
   import WorldsTab from "./instance/WorldsTab.svelte";
   import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
+  import { addShortcut, shortcutOptions } from "../lib/shortcuts";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "worlds" | "screenshots" | "logs" | "settings">("content");
@@ -31,6 +32,8 @@
   async function folder() {
     try { await openPath(await api.instanceFolder(instance.id)); } catch (e) { toast(String(e), true); }
   }
+  let shortcutDests = $state<{ id: string; label: string }[]>([]);
+  shortcutOptions().then((o) => (shortcutDests = o.destinations));
 </script>
 
 
@@ -70,6 +73,19 @@
     <m3e-menu id="instance-menu">
       <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
       <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
+      {#if shortcutDests.length}
+        <m3e-menu-item>
+          <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
+          <m3e-menu-trigger for="shortcut-menu">Add shortcut</m3e-menu-trigger>
+        </m3e-menu-item>
+      {/if}
+    </m3e-menu>
+    <m3e-menu id="shortcut-menu">
+      {#each shortcutDests as d (d.id)}
+        <m3e-menu-item onclick={() => addShortcut(instance, d.id)}>
+          <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{d.label}
+        </m3e-menu-item>
+      {/each}
     </m3e-menu>
   </div>
 

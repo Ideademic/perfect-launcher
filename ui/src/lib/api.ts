@@ -15,6 +15,8 @@ export interface Settings {
   accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
   show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; auto_download_java: boolean; jvm_args: string[];
   resolution: [number, number] | null; client_id: string | null; curseforge_key: string | null;
+  /** Look for a new Perfect Launcher version on startup. */
+  auto_check_updates: boolean;
 }
 export interface SystemJava { path: string; home: string; major: number; version: string; vendor: string | null; arch: string; source: string }
 /** Launch failed because no installed Java fits; offer to download Mojang's. */
@@ -105,6 +107,9 @@ export type ServerEdit =
   | { op: "remove"; index: number; ip: string }
   | { op: "move"; index: number; ip: string; by: number };
 export interface Screenshot { name: string; path: string; modified: number; size: number }
+
+/** Where shortcuts can go on this system; `icon_size` is the PNG size to render the icon at. */
+export interface ShortcutOptions { destinations: { id: string; label: string }[]; icon_size: number }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -246,6 +251,12 @@ export const api = {
   listScreenshots: (id: string) => invoke<Screenshot[]>("list_screenshots", { id }),
   deleteScreenshot: (id: string, name: string) => invoke<void>("delete_screenshot", { id, name }),
   screenshotBytes: (id: string, name: string) => invoke<ArrayBuffer>("screenshot_bytes", { id, name }),
+  /** Instance ids asked for by shortcuts (`--launch <id>`) not yet handled. */
+  takeLaunchRequests: () => invoke<string[]>("take_launch_requests"),
+  shortcutOptions: () => invoke<ShortcutOptions>("shortcut_options"),
+  /** Create a shortcut that plays instance `id` through Perfect Launcher; returns its path. */
+  createShortcut: (id: string, destination: string, iconPng: string | null) => invoke<string>("create_shortcut", { id, destination, iconPng }),
+  revealShortcut: (path: string) => invoke<void>("reveal_shortcut", { path }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
