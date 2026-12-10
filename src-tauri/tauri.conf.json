@@ -51,6 +51,13 @@
         "Resources/Assets.car": "icons/Assets.car"
       }
     },
+    "linux": {
+      "appimage": { "bundleMediaFramework": false },
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"],
+        "files": { "/usr/share/metainfo/com.ideademic.PerfectLauncher.metainfo.xml": "../flatpak/com.ideademic.PerfectLauncher.metainfo.xml" }
+      }
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"

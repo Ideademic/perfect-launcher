@@ -95,7 +95,10 @@ pub fn shortcut_options() -> ShortcutOptions {
             Destination { id: "start-menu", label: "Start menu" },
         ], icon_size: 256 }
     } else {
-        ShortcutOptions { destinations: vec![], icon_size: 256 }
+        ShortcutOptions { destinations: vec![
+            Destination { id: "applications", label: "Applications menu" },
+            Destination { id: "desktop", label: "Desktop" },
+        ], icon_size: 256 }
     }
 }
 
@@ -138,6 +141,7 @@ fn is_ours(p: &Path, id: &str) -> bool {
         }
         #[cfg(windows)]
         Some("lnk") => win::lnk_launches(p, id),
+        Some("desktop") => std::fs::read_to_string(p).is_ok_and(|t| linux::entry_instance(&t).as_deref() == Some(id)),
         _ => false,
     }
 }
@@ -214,8 +218,82 @@ fn platform_create(app: &tauri::AppHandle, paths: &Paths, inst: &Instance, desti
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn platform_create(_: &tauri::AppHandle, _: &Paths, _: &Instance, _: &str, _: Option<&[u8]>) -> Res<PathBuf> {
-    Err("Shortcuts aren't supported on this system.".into())
+fn platform_create(app: &tauri::AppHandle, paths: &Paths, inst: &Instance, destination: &str, png: Option<&[u8]>) -> Res<PathBuf> {
+    let home = app.path().home_dir().map_err(|_| "Couldn't find your home folder.".to_string())?;
+    let dir = match destination {
+        "applications" => std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share")).join("applications"),
+        "desktop" => app.path().desktop_dir().unwrap_or_else(|_| home.join("Desktop")),
+        _ => return Err("Unknown shortcut location.".into()),
+    };
+    linux::create_entry(&dir, paths, inst, png, destination == "desktop")
+}
+
+/// Linux: a freedesktop `.desktop` entry that runs Perfect Launcher with `--launch <id>`.
+/// Compiled everywhere so its text handling is tested on every platform.
+#[allow(dead_code)]
+pub(crate) mod linux {
+    use super::*;
+
+    const KEY: &str = "X-PerfectLauncher-Instance=";
+
+    /// The instance a .desktop entry we made launches.
+    pub fn entry_instance(text: &str) -> Option<String> {
+        text.lines().find_map(|l| l.strip_prefix(KEY)).map(|v| v.trim().to_string())
+    }
+
+    /// Quote one argument for a desktop entry's Exec key (spec: double quotes, with \\ " ` $ escaped),
+    /// then escape backslashes again for the string value itself.
+    fn exec_arg(s: &str) -> String {
+        let mut q = String::from("\"");
+        for c in s.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') { q.push('\\'); }
+            q.push(c);
+        }
+        q.push('"');
+        q.replace('\\', "\\\\")
+    }
+
+    /// One line of a desktop entry value: no newlines, and `%` doubled where Exec would expand it.
+    fn value(s: &str) -> String { s.replace(['\n', '\r'], " ") }
+
+    /// How to start this copy of Perfect Launcher: the AppImage file, `flatpak run <id>`, or this program.
+    pub fn launcher_command() -> Result<Vec<String>, String> {
+        if let Ok(id) = std::env::var("FLATPAK_ID") { return Ok(vec!["flatpak".into(), "run".into(), id]); }
+        if let Some(img) = std::env::var_os("APPIMAGE") { return Ok(vec![PathBuf::from(img).display().to_string()]); }
+        let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Perfect Launcher's program file: {e}"))?;
+        Ok(vec![exe.display().to_string()])
+    }
+
+    pub fn entry(name: &str, id: &str, command: &[String], icon: &str) -> String {
+        let exec = command.iter().map(|a| exec_arg(a)).chain(["--launch".into(), exec_arg(id)]).collect::<Vec<_>>().join(" ").replace('%', "%%");
+        format!("[Desktop Entry]\nType=Application\nVersion=1.0\nName={}\nComment=Play {} with Perfect Launcher\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Game;\nStartupNotify=true\n{KEY}{}\n",
+            value(name), value(name), value(icon), value(id))
+    }
+
+    pub fn create_entry(dir: &Path, paths: &Paths, inst: &Instance, png: Option<&[u8]>, on_desktop: bool) -> Res<PathBuf> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+        let file = super::free_path(dir, &format!("perfect-launcher-{}", file_name(&inst.name).replace(' ', "-")), ".desktop", &inst.id);
+        let icon = match png {
+            Some(png) => {
+                let f = paths.instance_dir(&inst.id).join(".perfectlauncher").join("shortcut.png");
+                if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+                std::fs::write(&f, png).map_err(|e| format!("Couldn't save the shortcut icon: {e}"))?;
+                f.display().to_string()
+            }
+            None => "com.ideademic.perfect-launcher".into(),
+        };
+        let text = entry(&inst.name, &inst.id, &launcher_command()?, &icon);
+        std::fs::write(&file, text).map_err(|e| format!("Couldn't create the shortcut: {e}"))?;
+        #[cfg(unix)]
+        { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)); }
+        // GNOME only runs desktop-folder launchers marked trusted; best effort.
+        if on_desktop {
+            let _ = std::process::Command::new("gio").arg("set").arg(&file).arg("metadata::trusted").arg("true")
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        }
+        Ok(file)
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -400,6 +478,20 @@ mod win {
             return Err(format!("Couldn't create the shortcut: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
         Ok(lnk)
+    }
+}
+
+#[cfg(test)]
+mod linux_tests {
+    use super::linux::*;
+    #[test]
+    fn desktop_entry_quotes_and_names_the_instance() {
+        let t = entry("My \"Pack\" 100%", "my-pack", &["/home/a b/Perfect Launcher.AppImage".into()], "/x/icon.png");
+        assert!(t.contains("Exec=\"/home/a b/Perfect Launcher.AppImage\" --launch \"my-pack\"\n"), "{t}");
+        assert!(t.contains("Name=My \"Pack\" 100%\n"));
+        assert_eq!(entry_instance(&t).as_deref(), Some("my-pack"));
+        let f = entry("F", "f", &["flatpak".into(), "run".into(), "com.ideademic.PerfectLauncher".into()], "i");
+        assert!(f.contains("Exec=\"flatpak\" \"run\" \"com.ideademic.PerfectLauncher\" --launch \"f\""));
     }
 }
 

@@ -205,7 +205,9 @@ fn candidate_homes() -> Vec<(PathBuf, String)> {
             }
         }
     } else {
-        scan(&mut out, "/usr/lib/jvm".into(), "");
+        // Debian/Ubuntu/Arch, Fedora/openSUSE, Oracle, hand-unpacked, IntelliJ downloads.
+        for dir in ["/usr/lib/jvm", "/usr/lib64/jvm", "/usr/java", "/opt/java", "/opt/jdk"] { scan(&mut out, dir.into(), ""); }
+        scan(&mut out, home.join(".jdks"), "");
     }
     scan(&mut out, home.join(".sdkman/candidates/java"), "");
     if let Some(jh) = std::env::var_os("JAVA_HOME") { out.push((PathBuf::from(jh), "JAVA_HOME".into())); }

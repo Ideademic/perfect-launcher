@@ -1,0 +1,60 @@
+# Flatpak build of Perfect Launcher, built from this repository by the release workflow
+# (flatpak-builder with network access for cargo and pnpm, so not a Flathub-style offline build).
+id: com.ideademic.PerfectLauncher
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.node22
+command: perfect-launcher
+finish-args:
+  - --share=ipc
+  - --share=network
+  # The launcher's window, and Minecraft's (GLFW uses X11, through XWayland on Wayland).
+  - --socket=wayland
+  - --socket=x11
+  - --device=dri
+  # Game sound.
+  - --socket=pulseaudio
+  # Sign-ins are kept in the Secret Service (GNOME Keyring / KWallet).
+  - --talk-name=org.freedesktop.secrets
+  # A second start (e.g. a shortcut) hands its request to the running app over D-Bus.
+  - --own-name=com.ideademic.perfect-launcher.SingleInstance
+  # Instance shortcuts on the Desktop and in the applications menu.
+  - --filesystem=xdg-desktop
+  - --filesystem=xdg-data/applications:create
+modules:
+  - name: perfect-launcher
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/node22/bin:/run/build/perfect-launcher/npm/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/perfect-launcher/cargo
+        npm_config_prefix: /run/build/perfect-launcher/npm
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - node_modules
+          - ui/node_modules
+          - ui/dist
+          - smoke-data
+          - .claude
+          - .flatpak-builder
+          - flatpak-build
+    build-commands:
+      - npm install -g pnpm@10
+      - pnpm install --frozen-lockfile
+      - pnpm --dir ui install --frozen-lockfile
+      - pnpm tauri build --no-bundle
+      - install -Dm755 target/release/perfect-launcher /app/bin/perfect-launcher
+      - install -Dm644 flatpak/com.ideademic.PerfectLauncher.desktop /app/share/applications/com.ideademic.PerfectLauncher.desktop
+      - install -Dm644 flatpak/com.ideademic.PerfectLauncher.metainfo.xml /app/share/metainfo/com.ideademic.PerfectLauncher.metainfo.xml
+      - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/com.ideademic.PerfectLauncher.png
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/com.ideademic.PerfectLauncher.png
+      - install -Dm644 src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/com.ideademic.PerfectLauncher.png
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.ideademic.PerfectLauncher.png

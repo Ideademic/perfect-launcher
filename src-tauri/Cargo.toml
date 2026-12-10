@@ -31,4 +31,5 @@ keyring = { version = "3", features = ["apple-native"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["linux-native"] }
+# Kernel keyring as a cache, saved in the Secret Service (GNOME Keyring / KWallet) so sign-ins survive a reboot.
+keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-rust"] }

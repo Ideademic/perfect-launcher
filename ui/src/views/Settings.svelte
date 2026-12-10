@@ -93,7 +93,11 @@
       <div class="row">
         <span>Perfect Launcher {updater.current}
           {#if updater.available}<span class="note"> · {updater.available.version} is available</span>{/if}</span>
-        {#if updater.available}
+        {#if updater.mode === "flatpak"}
+          <span class="note">Updated by Flatpak (your software center, or <code>flatpak update</code>)</span>
+        {:else if updater.mode === "package"}
+          <span class="note">Updated by your package manager</span>
+        {:else if updater.available}
           <m3e-button variant="filled" size="small" disabled={updater.phase !== "idle"} onclick={updateAndRestart}>
             {updater.phase === "downloading" ? "Downloading…" : updater.phase === "waiting" ? "Installs after the game closes" : updater.phase === "installing" ? "Installing…" : "Update and restart"}
           </m3e-button>
@@ -101,8 +105,8 @@
           <m3e-button variant="outlined" size="small" disabled={updater.checking} onclick={() => checkForUpdates()}>{updater.checking ? "Checking…" : "Check for updates"}</m3e-button>
         {/if}
       </div>
-      <label class="row"><span>Check for updates automatically</span>
-        <input type="checkbox" class="switch" checked={s.auto_check_updates} onchange={(e) => saveSettings({ auto_check_updates: (e.target as HTMLInputElement).checked })} /></label>
+      {#if updater.mode === "auto"}<label class="row"><span>Check for updates automatically</span>
+        <input type="checkbox" class="switch" checked={s.auto_check_updates} onchange={(e) => saveSettings({ auto_check_updates: (e.target as HTMLInputElement).checked })} /></label>{/if}
       {#if updater.available?.notes}
         <div class="notes"><b>What's new in {updater.available.version}</b>
           <div>{#each updater.available.notes.split("\n") as line}{#if /^#+\s/.test(line)}<strong>{line.replace(/^#+\s*/, "")}</strong>{:else}{line.replace(/^\s*[-*]\s+/, "• ")}{/if}{"\n"}{/each}</div></div>

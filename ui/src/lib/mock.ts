@@ -290,6 +290,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   data_dir: () => "~/Library/Application Support/Perfect Launcher",
   list_versions: () => ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2", "1.8.9"]
     .map((id) => ({ id, kind: "release", release_time: "" })).concat([{ id: "25w02a", kind: "snapshot", release_time: "" }]),
+  self_update_mode: () => "auto",
   loader_versions: ({ kind }) => (kind === "vanilla" ? [] : kind === "fabric" ? ["0.16.14", "0.16.10", "0.15.11"] : kind === "quilt" ? ["0.27.0-beta.1", "0.26.4"]
     : kind === "neoforge" ? ["21.1.80-beta", "21.1.77", "21.1.70"] : ["47.3.0", "47.2.0"]).map((version) => ({ version, pre: /beta|alpha|-rc|-pre/.test(version) })),
   list_instances: () => structuredClone(instances),

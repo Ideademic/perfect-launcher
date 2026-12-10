@@ -34,6 +34,7 @@ Download the latest build from [Releases](https://github.com/LazerThings/perfect
 
 - **macOS 11+:** the `.dmg`. Drag Perfect Launcher to Applications.
 - **Windows 10 and 11 (64-bit):** the `-setup.exe`. It installs for your user only, no admin prompt. If SmartScreen warns about an unknown publisher, choose **More info → Run anyway**.
+- **Linux (64-bit):** the `.AppImage` (make it executable and run it; it updates itself), the `.flatpak` (`flatpak install Perfect-Launcher.flatpak`; updates through Flatpak), or the `.deb` for Debian and Ubuntu. Signing in uses your desktop's keyring (GNOME Keyring or KWallet).
 
 > **First launch on macOS:** until releases are notarized by Apple, macOS asks you to confirm once. Open the app, then go to **System Settings → Privacy & Security** and click **Open Anyway**. You never need Terminal or `xattr`.
 

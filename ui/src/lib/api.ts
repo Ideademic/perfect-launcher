@@ -224,6 +224,8 @@ export const api = {
   dataDir: () => invoke<string>("data_dir"),
   listVersions: () => invoke<VersionItem[]>("list_versions"),
   /** Newest first; `pre` marks betas/alphas/release candidates (and Forge builds before a recommended one). */
+  /** "auto": updates itself; "flatpak" / "package": updated by Flatpak or the package manager (Linux). */
+  selfUpdateMode: () => invoke<"auto" | "flatpak" | "package">("self_update_mode"),
   loaderVersions: (kind: LoaderKind, minecraft: string) => invoke<LoaderVersionItem[]>("loader_versions", { kind, minecraft }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   createInstance: (name: string, minecraft: string, loader: Loader, icon: string | null = null) => invoke<Instance>("create_instance", { name, minecraft, loader, icon }),

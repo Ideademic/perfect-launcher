@@ -79,6 +79,16 @@ fn system_memory() -> u64 { launcher_core::platform::total_memory_mb().unwrap_or
 #[derive(Serialize)]
 struct VersionItem { id: String, kind: String, release_time: String }
 
+/// How Perfect Launcher gets updated: "auto" (it updates itself: macOS, Windows, the Linux
+/// AppImage), "flatpak" (flatpak update), or "package" (a .deb from the package manager).
+#[tauri::command]
+fn self_update_mode() -> &'static str {
+    if !cfg!(target_os = "linux") { return "auto"; }
+    if std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists() { "flatpak" }
+    else if std::env::var_os("APPIMAGE").is_some() { "auto" }
+    else { "package" }
+}
+
 #[tauri::command]
 async fn list_versions(s: State<'_, Arc<AppState>>) -> Res<Vec<VersionItem>> {
     let m = install::version_manifest(&s.http, &s.paths).await.map_err(e)?;
@@ -685,7 +695,7 @@ pub fn run() {
         .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, data_dir, system_memory,
-            list_versions, loader_versions,
+            list_versions, loader_versions, self_update_mode,
             list_instances, create_instance, update_instance, delete_instance, instance_backups, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, check_java, install_java,

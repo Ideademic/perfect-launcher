@@ -52,9 +52,10 @@ jobs:
           flags=""
           case "$TAG" in *-*) flags="--prerelease" ;; esac
           [ "$PRERELEASE" = "true" ] && flags="--prerelease"
-          printf '%s\n\n%s\n' \
+          printf '%s\n\n%s\n\n%s\n' \
             '**macOS:** download the `.dmg` and drag Perfect Launcher into Applications. First launch: open it, then System Settings → Privacy & Security → Open Anyway.' \
-            '**Windows 10 and 11 (64-bit):** download the `-setup.exe` and run it. If SmartScreen warns, choose More info → Run anyway.' > notes.md
+            '**Windows 10 and 11 (64-bit):** download the `-setup.exe` and run it. If SmartScreen warns, choose More info → Run anyway.' \
+            '**Linux (64-bit):** the `.AppImage` (make it executable; it updates itself), `Perfect-Launcher.flatpak` (`flatpak install Perfect-Launcher.flatpak`), or the `.deb`.' > notes.md
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --verify-tag $flags --title "Perfect Launcher $TAG" --notes-file notes.md
           fi
@@ -72,6 +73,11 @@ jobs:
           - os: windows-latest
             targets: x86_64-pc-windows-msvc
             args: --target x86_64-pc-windows-msvc --bundles nsis
+          # Linux: an AppImage (updates itself) and a .deb. Built on the oldest supported Ubuntu
+          # so the AppImage runs on older glibc too. The Flatpak is its own job below.
+          - os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+            args: --bundles appimage,deb
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +93,11 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             ui/pnpm-lock.yaml
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev libfuse2
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
@@ -142,16 +153,52 @@ jobs:
         with:
           releaseId: ${{ needs.release.outputs.id }}
           args: ${{ matrix.args }}
-          # Upload latest.json for the in-app updater; both jobs merge into the same file
-          # (the universal macOS build fills darwin-aarch64 and darwin-x86_64; Windows uses the NSIS installer).
+          # Upload latest.json for the in-app updater; the jobs merge into the same file
+          # (the universal macOS build fills darwin-aarch64 and darwin-x86_64; Windows uses the NSIS installer;
+          # Linux uses the AppImage).
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
 
+  # A Flatpak bundle (install with: flatpak install Perfect-Launcher.flatpak). It updates through
+  # Flatpak, not the in-app updater, so it isn't in latest.json.
+  flatpak:
+    needs: release
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - name: Set the version from the tag
+        shell: bash
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          v="${TAG#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Not a semver version: $v"; exit 1; }
+          sed -i -E "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$v\"/" src-tauri/tauri.conf.json ui/package.json
+          sed -i -E "0,/^version = \".*\"$/s//version = \"$v\"/" src-tauri/Cargo.toml crates/launcher-core/Cargo.toml
+          echo "Building version $v"
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Perfect-Launcher.flatpak
+          manifest-path: flatpak/com.ideademic.PerfectLauncher.yml
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: true
+
   publish:
-    needs: [release, build]
+    needs: [release, build, flatpak]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Perfect-Launcher.flatpak*
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: |
+          gh release upload "$TAG" Perfect-Launcher.flatpak --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

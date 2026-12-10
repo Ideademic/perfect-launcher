@@ -1,0 +1,54 @@
+name: Linux packages
+
+# Builds the AppImage/.deb and the Flatpak without releasing anything, to check packaging
+# changes before a release. Runs by hand, and when the packaging files change.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - flatpak/**
+      - .github/workflows/linux-packages.yml
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev libfuse2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            ui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile
+      # No signing key here, so no updater artifacts.
+      - run: pnpm tauri build --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bundles
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Perfect-Launcher.flatpak
+          manifest-path: flatpak/com.ideademic.PerfectLauncher.yml
+          cache-key: flatpak-builder-${{ github.sha }}

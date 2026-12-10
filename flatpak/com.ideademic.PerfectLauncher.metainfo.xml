@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.ideademic.PerfectLauncher</id>
+  <launchable type="desktop-id">com.ideademic.PerfectLauncher.desktop</launchable>
+  <name>Perfect Launcher</name>
+  <summary>A Minecraft launcher that just works</summary>
+  <developer id="com.ideademic">
+    <name>Ideademic</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/Ideademic/perfect-launcher</url>
+  <url type="bugtracker">https://github.com/Ideademic/perfect-launcher/issues</url>
+  <description>
+    <p>
+      Perfect Launcher installs and plays Minecraft: Java Edition with mods from Modrinth and
+      CurseForge side by side, Fabric, Quilt, Forge and NeoForge, modpack import and export,
+      world backups, skins and capes, and a crash helper that points at the mod at fault.
+    </p>
+  </description>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-10"/>
+  </releases>
+</component>

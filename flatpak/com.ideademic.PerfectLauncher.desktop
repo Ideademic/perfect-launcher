@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Perfect Launcher
+Comment=A Minecraft launcher that just works
+Exec=perfect-launcher %U
+Icon=com.ideademic.PerfectLauncher
+Terminal=false
+Categories=Game;
+Keywords=Minecraft;Modrinth;CurseForge;Fabric;Forge;NeoForge;Quilt;
+StartupWMClass=perfect-launcher

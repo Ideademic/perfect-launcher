@@ -1,6 +1,6 @@
 // Perfect Launcher's own updates (tauri-plugin-updater; latest.json on GitHub Releases).
 // In the browser a mock update is offered so the UI can be seen.
-import { inTauri, listen } from "./api";
+import { api, inTauri, listen } from "./api";
 import { mockUpdate } from "./mock";
 import { app, toast } from "./state.svelte";
 import type { Update } from "@tauri-apps/plugin-updater";
@@ -8,6 +8,8 @@ import type { Update } from "@tauri-apps/plugin-updater";
 export const updater = $state({
   /** This app's version. */
   current: "",
+  /** "auto" when the app updates itself; on Linux Flatpak and .deb installs are updated from outside. */
+  mode: "auto" as "auto" | "flatpak" | "package",
   available: null as { version: string; notes: string | null; date: string | null } | null,
   checking: false,
   /** "downloading", then "waiting" (a game is running) or "installing" (then restart). */
@@ -26,6 +28,7 @@ let downloaded = false;
 
 export async function loadVersion() {
   if (updater.current) return;
+  updater.mode = await api.selfUpdateMode().catch(() => "auto" as const);
   if (inTauri) {
     const { getVersion } = await import("@tauri-apps/api/app");
     updater.current = await getVersion().catch(() => "");
@@ -37,7 +40,7 @@ const noRelease = (e: unknown) => /valid release JSON|\b404\b|not found/i.test(S
 
 /** Check for a new version. `quiet` (the startup check) shows nothing when there's none or it fails. */
 export async function checkForUpdates(quiet = false) {
-  if (updater.checking || updater.phase !== "idle") return;
+  if (updater.checking || updater.phase !== "idle" || updater.mode !== "auto") return;
   updater.checking = true;
   try {
     if (inTauri) {
