@@ -1,3 +1,4 @@
+mod crash_cmds;
 mod store;
 
 use launcher_core::auth::{Authenticator, DeviceCode};
@@ -18,6 +19,8 @@ pub struct AppState {
     settings: Mutex<Settings>,
     /// Instance id -> process id of a running game.
     running: Mutex<HashMap<String, u32>>,
+    /// Stop requests, output tails and last crashes for the crash helper.
+    crash: crash_cmds::CrashState,
 }
 
 type Res<T> = Result<T, String>;
@@ -357,7 +360,7 @@ struct LaunchProgress { instance: String, stage: String, done: u64, total: u64 }
 struct GameLog { instance: String, line: String }
 
 #[derive(Clone, Serialize)]
-struct GameExit { instance: String, code: Option<i32>, crashed: bool }
+struct GameExit { instance: String, code: Option<i32>, crashed: bool, crash: Option<launcher_core::crash::CrashInfo> }
 
 #[tauri::command]
 fn running_instances(s: State<'_, Arc<AppState>>) -> Vec<String> { s.running.lock().unwrap().keys().cloned().collect() }
@@ -475,10 +478,12 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     }
     let app2 = app.clone();
     tokio::spawn(async move {
+        let started = std::time::SystemTime::now();
         let status = child.wait().await.ok();
         state.running.lock().unwrap().remove(&id);
         let code = status.and_then(|s| s.code());
-        let _ = app2.emit("game-exit", GameExit { instance: id, code, crashed: code.is_some_and(|c| c != 0) });
+        let crash = crash_cmds::on_exit(&state, &id, status, started).await;
+        let _ = app2.emit("game-exit", GameExit { instance: id, code, crashed: crash.is_some(), crash });
         if let Some(w) = app2.get_webview_window("main") { let _ = w.show(); }
     });
     Ok(())
@@ -509,6 +514,7 @@ async fn install_java(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, instan
 #[tauri::command]
 fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
     let pid = s.running.lock().unwrap().get(&id).copied().ok_or("Not running")?;
+    crash_cmds::mark_stopping(&s, &id);
     #[cfg(unix)]
     { std::process::Command::new("kill").arg(pid.to_string()).status().map_err(e)?; }
     #[cfg(windows)]
@@ -524,11 +530,12 @@ fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
 pub fn run() {
     let paths = Paths::new(Paths::default_root());
     let settings = Settings::load(&paths);
-    let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()) });
+    let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()), crash: Default::default() });
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
+        .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, data_dir,
             list_versions, loader_versions,
@@ -537,6 +544,7 @@ pub fn run() {
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
+            crash_cmds::last_crash, crash_cmds::analyze_last_crash, crash_cmds::crash_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

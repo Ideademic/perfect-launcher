@@ -25,7 +25,12 @@ export interface DeviceCode { device_code: string; user_code: string; verificati
 export interface VersionItem { id: string; kind: string; release_time: string }
 export interface LaunchProgress { instance: string; stage: string; done: number; total: number }
 export interface GameLog { instance: string; line: string }
-export interface GameExit { instance: string; code: number | null; crashed: boolean }
+export interface GameExit { instance: string; code: number | null; crashed: boolean; crash: CrashInfo | null }
+/** A mod that likely caused a crash. `path` is "" when it isn't an enabled mod of the instance. */
+export interface Suspect { path: string; title: string; reason: string; confidence: "high" | "medium" | "low" }
+/** What the crash helper found. `file` is relative to the game folder. */
+export interface CrashInfo { file: string | null; kind: "game" | "native" | "launch" | "unknown"; summary: string; suspects: Suspect[]; details: string[] }
+export interface CrashFile { path: string; text: string }
 
 export type Source = "modrinth" | "curseforge";
 export type Kind = "mod" | "modpack" | "resourcepack" | "shader";
@@ -142,6 +147,12 @@ export const api = {
   exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
   /** Import a pack from its bytes (received over P2P). */
   importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
+  /** The last crash seen this run (from game-exit). */
+  lastCrash: (id: string) => invoke<CrashInfo | null>("last_crash", { id }),
+  /** Analyse the instance's newest crash files again; null when there are none. */
+  analyzeLastCrash: (id: string) => invoke<CrashInfo | null>("analyze_last_crash", { id }),
+  /** A crash file's full path and text (`file` as in CrashInfo). */
+  crashFile: (id: string, file: string) => invoke<CrashFile>("crash_file", { id, file }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */

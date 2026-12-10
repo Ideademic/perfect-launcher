@@ -50,6 +50,24 @@ function fakeVersions(source: string, id: string, minecraft: string, loader: str
   });
 }
 
+/** Mock: "Survival" crashes a few seconds after it starts unless stopped, so the crash panel can be seen. */
+const fakeCrash = () => ({
+  file: "crash-reports/crash-2026-12-05_10.57.15-client.txt", kind: "game",
+  summary: "java.lang.RuntimeException: Mixin transformation of net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer failed",
+  suspects: [
+    { path: "mods/iris.jar", title: "Iris Shaders", reason: "One of its mixins failed to apply", confidence: "high" },
+    { path: "mods/my-tweaks-1.0.jar", title: "My Tweaks", reason: "Its code is at the top of the crash's stack trace", confidence: "medium" },
+    { path: "mods/sodium.jar", title: "Sodium", reason: "Its code is in the crash's stack trace", confidence: "low" },
+    { path: "", title: "Voxy", reason: "Its mixin is in the stack trace. It isn't an enabled mod in this instance", confidence: "low" },
+  ],
+  details: [
+    "Root cause: org.spongepowered.asm.mixin.injection.throwables.InjectionError: Critical injection failure: Callback method iris$injectRender(…) in mixins.iris.json:MixinDefaultChunkRenderer from mod iris failed injection check",
+    "This kind of error usually means a mod was made for a different version of Minecraft, the mod loader or another mod. Updating or removing the suspect usually fixes it.",
+  ],
+});
+const lastCrash: Record<string, unknown> = {};
+const crashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+
 let javaInstalled = false;
 const MOCK_PACK_SIZE = 6 * 1024 * 1024;
 const exportPrefs: Record<string, { version: string; files: string[]; excludedLocal: string[] }> = {};
@@ -96,7 +114,20 @@ const handlers: Record<string, (a: any) => unknown> = {
     emit("launch-progress", { instance: id, stage: "running", done: 0, total: 0 });
     emit("game-log", { instance: id, line: "[main/INFO]: Setting user: Steve" });
     emit("game-log", { instance: id, line: "[Render thread/INFO]: Backend library: LWJGL version 3.3.3" });
+    if (id === "survival") crashTimers[id] = setTimeout(() => {
+      running.delete(id);
+      for (const line of ["[Render thread/ERROR]: Reported exception thrown!", "java.lang.RuntimeException: Mixin transformation of net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer failed", "\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)"])
+        emit("game-log", { instance: id, line });
+      lastCrash[id] = fakeCrash();
+      emit("game-exit", { instance: id, code: -1, crashed: true, crash: fakeCrash() });
+    }, 4000);
   },
+  last_crash: ({ id }) => structuredClone(lastCrash[id] ?? null),
+  analyze_last_crash: async ({ id }) => { await new Promise((r) => setTimeout(r, 400)); return id === "survival" ? (lastCrash[id] = fakeCrash()) : null; },
+  crash_file: ({ id, file }) => ({
+    path: `/instances/${id}/minecraft/${file}`,
+    text: "---- Minecraft Crash Report ----\n// Mock crash report\n\nDescription: Unexpected error\n\njava.lang.RuntimeException: Mixin transformation failed\n\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)\n",
+  }),
   search_content: ({ query }) => ({
     hits: fakeHits.filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
       .map(([source, id, title, author, summary, downloads, other]) => ({
@@ -173,7 +204,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     instances.push(inst);
     return { instance: inst, manual: [] };
   },
-  stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
+  stop_instance: ({ id }) => { clearTimeout(crashTimers[id]); running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false, crash: null }); },
 };
 
 export const mock = {

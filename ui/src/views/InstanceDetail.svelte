@@ -6,6 +6,8 @@
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
   import ExportDialog from "../components/ExportDialog.svelte";
+  import CrashPanel from "./instance/CrashPanel.svelte";
+  import { showLastCrash } from "../lib/state.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "logs" | "settings">("content");
@@ -154,6 +156,10 @@
     </m3e-menu>
   </div>
 
+  {#if app.crashOpen[instance.id] && app.crashes[instance.id]}
+    <CrashPanel {instance} crash={app.crashes[instance.id]!} onchange={() => { if (tab === "content") loadContent(); }} />
+  {/if}
+
   <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 
   {#if tab === "content"}
@@ -264,7 +270,12 @@
         {#each logs as line}<div class:err={line.includes("ERROR") || line.startsWith("[stderr]")} class:warn={line.includes("WARN")}>{line}</div>{/each}
       {/if}
     </div>
-    {#if logs.length}<div class="logbar"><m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button></div>{/if}
+    <div class="logbar">
+      {#if !app.crashOpen[instance.id]}
+        <m3e-button variant="text" size="small" onclick={() => showLastCrash(instance.id)}><m3e-icon variant="rounded" slot="icon" name="bug_report"></m3e-icon>Last crash</m3e-button>
+      {/if}
+      {#if logs.length}<m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button>{/if}
+    </div>
   {:else}
     <div class="form">
       <Field label="Name"><input bind:value={name} /></Field>

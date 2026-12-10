@@ -30,6 +30,7 @@ Engine smoke tests that hit the real network and write into `./smoke-data` (giti
 ```sh
 cargo run -p launcher-core --example smoke -- 1.21.4 fabric [loader-version]   # install a version + loader, no launch
 cargo run -p launcher-core --example content [-- <curseforge-key>]            # search both sites, install mods + a modpack
+cargo run -p launcher-core --example crash -- <game dir> [crash files...]      # run the crash analyzer (read-only)
 ```
 
 Releases: `.github/workflows/release.yml` runs on a pushed `v*` tag, or by hand (workflow_dispatch with a `version` input, which creates the tag). It creates a draft GitHub Release, builds a universal macOS `.dmg` and a Windows x64 NSIS `-setup.exe` with `tauri-action` into it, then publishes it. Tags containing `-` become pre-releases. Apple signing/notarization secrets are optional; without them the app is ad-hoc signed. CI also runs `cargo test` on `windows-latest`, the only place Windows compilation is checked. Child processes on Windows get `platform::CREATE_NO_WINDOW` so no console windows flash.
@@ -57,7 +58,8 @@ Cargo workspace with two crates plus the UI:
 
 - `AppState` holds `Paths`, a shared `Http` client, `Settings`, and a map of running instance id → PID.
 - `launch_instance` is the main orchestration: refresh the account token first (so sign-in problems surface before downloads), resolve the version, choose Java (instance override → settings override → `pick_java` → installed Mojang runtime → download only if `auto_download_java`), ensure the loader profile, install, spawn, then stream stdout/stderr as events with the access token scrubbed.
-- Events to the UI: `launch-progress` (`{instance, stage, done, total}`), `game-log`, `game-exit`.
+- Events to the UI: `launch-progress` (`{instance, stage, done, total}`), `game-log`, `game-exit` (`{instance, code, crashed, crash}`).
+- Crash helper: `crash.rs` (engine) analyses the session's newest `crash-reports/crash-*.txt`, then `hs_err_pid*.log`, then `logs/latest.log` / the output tail, and ranks suspect mods by scored evidence (Suspected Mods lines, mixin failures, dependency errors, stack frames mapped to jars by class package / mixin handler names / Forge module, native libs in jars); fixtures in `crates/launcher-core/tests/fixtures`. `src-tauri/src/crash_cmds.rs` keeps the last 2000 output lines per instance (by listening to its own `game-log` events), remembers Stop presses, and decides "crashed" on exit: non-zero code, an unrequested signal (unix), or a new crash file. The UI shows `ui/src/views/instance/CrashPanel.svelte` at the top of the instance and a toast with "View"; Log → "Last crash" reopens it or calls `analyze_last_crash`.
 - Commands return `Result<T, String>`; the string is shown to the user, so write it as a user-facing sentence. One structured error exists: `NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}`, which the UI parses (`parseNeedsJava` in `ui/src/lib/api.ts`) to open the Java download prompt, which then calls `install_java`.
 - `store.rs`: `settings.json` and `accounts.json` (summaries only) in the data dir; tokens live in the OS keychain via `keyring`. The Azure client ID resolves as settings override → `PERFECT_LAUNCHER_CLIENT_ID` at build time → `DEFAULT_CLIENT_ID`.
 
