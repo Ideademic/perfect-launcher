@@ -6,6 +6,7 @@
   import Field from "../components/Field.svelte";
   import Choice from "../components/Choice.svelte";
   import ExportDialog from "../components/ExportDialog.svelte";
+  import RetargetDialog from "../components/RetargetDialog.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let tab = $state<"content" | "logs" | "settings">("content");
@@ -119,6 +120,15 @@
   async function folder() {
     try { await openPath(await api.instanceFolder(instance.id)); } catch (e) { toast(String(e), true); }
   }
+  let retargeting = $state(false);
+  async function duplicate() {
+    try {
+      const copy = await api.duplicateInstance(instance.id);
+      await refreshInstances();
+      app.selected = copy.id;
+      toast(`Made ${copy.name}`);
+    } catch (e) { toast(String(e), true); }
+  }
   function copyLog() { navigator.clipboard.writeText(logs.join("\n")); toast("Log copied"); }
 </script>
 
@@ -151,6 +161,13 @@
     <m3e-menu id="export-menu">
       <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
       <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
+    </m3e-menu>
+    <m3e-icon-button aria-label="More actions" title="More">
+      <m3e-menu-trigger for="instance-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
+    </m3e-icon-button>
+    <m3e-menu id="instance-menu">
+      <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
+      <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
     </m3e-menu>
   </div>
 
@@ -267,6 +284,13 @@
     {#if logs.length}<div class="logbar"><m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button></div>{/if}
   {:else}
     <div class="form">
+      <div class="row version">
+        <div>
+          <div class="vlabel">Version</div>
+          <div>Minecraft {instance.minecraft} · {loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</div>
+        </div>
+        <m3e-button variant="tonal" size="small" onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change…</m3e-button>
+      </div>
       <Field label="Name"><input bind:value={name} /></Field>
       <div class="row"><span>Icon</span>
         <m3e-button variant="tonal" size="small" onclick={() => (pickingIcon = true)}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>Change icon</m3e-button></div>
@@ -295,6 +319,11 @@
 
 {#if pickingIcon}
   <IconPicker {instance} onclose={() => (pickingIcon = false)} />
+{/if}
+{#if retargeting}
+  {#key instance.id}
+    <RetargetDialog {instance} onclose={() => { retargeting = false; loadContent(); }} />
+  {/key}
 {/if}
 {#if exporting}
   {#key instance.id}
@@ -365,6 +394,8 @@
   .form { display: flex; flex-direction: column; gap: 18px; overflow: auto; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .version { padding: 14px 16px; border-radius: 20px; background: var(--md-sys-color-surface-container); }
+  .vlabel { font-size: 13px; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
   .grow { flex: 1; }
   .warn-text { flex: 1; color: var(--md-sys-color-error); font-size: 14px; }
   .danger { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); }
