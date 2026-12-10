@@ -1,7 +1,7 @@
 // Perfect Launcher's own updates (tauri-plugin-updater; latest.json on GitHub Releases).
 // In the browser a mock update is offered so the UI can be seen.
 import { api, inTauri, listen } from "./api";
-import { mockUpdate } from "./mock";
+const mockUpdate = () => import("./mock").then((m) => m.mockUpdate);
 import { app, toast } from "./state.svelte";
 import type { Update } from "@tauri-apps/plugin-updater";
 
@@ -49,7 +49,8 @@ export async function checkForUpdates(quiet = false) {
       updater.available = handle ? { version: handle.version, notes: handle.body ?? null, date: handle.date ?? null } : null;
     } else {
       await new Promise((r) => setTimeout(r, 400));
-      updater.available = { version: mockUpdate.version, notes: mockUpdate.body, date: mockUpdate.date };
+      const m = await mockUpdate();
+      updater.available = { version: m.version, notes: m.body, date: m.date };
     }
     downloaded = false;
     if (!quiet) updater.dismissed = false;
@@ -84,7 +85,7 @@ export async function updateAndRestart() {
           else if (ev.event === "Progress") updater.done += ev.data.chunkLength;
         });
       } else {
-        await mockUpdate.download((d, t) => { updater.done = d; updater.total = t; });
+        await (await mockUpdate()).download((d, t) => { updater.done = d; updater.total = t; });
       }
       downloaded = true;
     } catch (e) {

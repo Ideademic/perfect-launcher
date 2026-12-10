@@ -2,7 +2,8 @@
 // without Tauri) a mock backend is used so the UI can be developed alone.
 import { invoke as tauriInvoke, convertFileSrc, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
-import { mock } from "./mock";
+// The mock is only loaded in a plain browser, so the app never ships it in its startup code.
+const mock = () => import("./mock").then((m) => m.mock);
 
 export type LoaderKind = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
 export interface Loader { kind: LoaderKind; version: string | null }
@@ -167,11 +168,11 @@ export interface ShortcutOptions { destinations: { id: string; label: string }[]
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
-  return inTauri ? tauriInvoke<T>(cmd, args) : mock.invoke<T>(cmd, args);
+  return inTauri ? tauriInvoke<T>(cmd, args) : mock().then((m) => m.invoke<T>(cmd, args));
 }
 
 export function listen<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
-  return inTauri ? tauriListen<T>(event, (e) => cb(e.payload)) : mock.listen(event, cb as (p: unknown) => void);
+  return inTauri ? tauriListen<T>(event, (e) => cb(e.payload)) : mock().then((m) => m.listen(event, cb as (p: unknown) => void));
 }
 
 export async function openUrl(url: string) {

@@ -7,7 +7,8 @@
   import Library from "./views/Library.svelte";
   import Settings from "./views/Settings.svelte";
   import Browse from "./views/Browse.svelte";
-  import Skins from "./views/Skins.svelte";
+  // Skins pulls in three.js for the 3D preview: load it only when the view is opened.
+  const loadSkins = () => import("./views/Skins.svelte");
   import AccountMenu from "./components/AccountMenu.svelte";
   import SignInDialog from "./components/SignInDialog.svelte";
   import AccountsDialog from "./components/AccountsDialog.svelte";
@@ -116,7 +117,11 @@
       {:else if app.view === "browse"}
         <Browse />
       {:else if app.view === "skins"}
-        <Skins />
+        {#await loadSkins()}
+          <div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>
+        {:then { default: Skins }}
+          <Skins />
+        {/await}
       {:else}
         <Settings />
       {/if}
