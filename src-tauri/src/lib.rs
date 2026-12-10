@@ -4,6 +4,7 @@ mod shortcuts;
 mod crash_cmds;
 mod content_cmds;
 mod sources_cmds;
+mod source_tool;
 mod store;
 mod window;
 mod worlds;
@@ -719,6 +720,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
+        .manage(source_tool::ToolState::default())
         .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, system_locales, data_dir, system_memory,
@@ -743,6 +745,11 @@ pub fn run() {
             sources_cmds::list_sources, sources_cmds::add_source, sources_cmds::update_source, sources_cmds::reorder_sources,
             sources_cmds::set_source_key, sources_cmds::refresh_source, sources_cmds::remove_source, sources_cmds::has_pack_source,
             sources_cmds::retry_pending, sources_cmds::remove_pending,
+            source_tool::open_source_tool, source_tool::tool_account, source_tool::tool_set_token, source_tool::tool_forget_token,
+            source_tool::tool_repos, source_tool::tool_orgs, source_tool::tool_recent, source_tool::tool_open, source_tool::tool_reload,
+            source_tool::tool_set_files_repo, source_tool::tool_create_repo, source_tool::tool_save, source_tool::tool_check, source_tool::tool_history,
+            source_tool::tool_releases, source_tool::tool_create_release, source_tool::tool_upload, source_tool::tool_delete_assets,
+            source_tool::tool_inspect_files, source_tool::tool_preview,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");
