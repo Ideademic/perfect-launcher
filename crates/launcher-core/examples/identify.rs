@@ -17,7 +17,7 @@ async fn main() -> launcher_core::Result<()> {
         let p = std::path::Path::new(&f);
         std::fs::copy(p, mods.join(p.file_name().unwrap())).unwrap();
     }
-    let c = Content { http: Http::new(), curseforge_key: std::env::var("PL_CF_KEY").ok() };
+    let c = Content::new(Http::new(), std::env::var("PL_CF_KEY").ok());
     let r = c.identify_local(&paths, &inst, false).await?;
     for i in &r.items { println!("{:?} {} ({}) <- {}", i.source, i.title, i.version_name, i.path); }
     for n in &r.notices { println!("notice: {n}"); }

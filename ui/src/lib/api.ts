@@ -26,7 +26,7 @@ export interface BackupInfo { count: number; size: number }
 export interface Settings {
   accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
   show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; auto_download_java: boolean; jvm_args: string[];
-  resolution: [number, number] | null; client_id: string | null; curseforge_key: string | null;
+  resolution: [number, number] | null; client_id: string | null;
   /** Look for a new Perfect Launcher version on startup. */
   auto_check_updates: boolean;
   /** UI language ("es-419"); null follows the system. */
@@ -61,7 +61,21 @@ export interface Suspect { path: string; title: string; reason: string; confiden
 export interface CrashInfo { file: string | null; kind: "game" | "native" | "launch" | "unknown"; summary: string; suspects: Suspect[]; details: string[] }
 export interface CrashFile { path: string; text: string }
 
-export type Source = "modrinth" | "curseforge";
+/** "modrinth", "curseforge", or "custom:<id>" for a custom source (Settings → Sources). */
+export type Source = "modrinth" | "curseforge" | `custom:${string}`;
+export type HostKind = "github" | "gitlab" | "gitea" | "plain";
+export interface SourceProblem { level: "error" | "warning"; file: string; message: string }
+/** What's cached about a custom source. Times are RFC 3339. */
+export interface SourceStatus { description: string; refreshed: string | null; checked: string | null; error: string | null; projects: number; problems: SourceProblem[] }
+/** An entry of Settings → Sources (in priority order). `key` is the Source value; the API key itself never leaves Rust. */
+export interface SourceInfo {
+  id: string; name: string; color: string; enabled: boolean; url?: string | null; git_ref?: string | null; host?: HostKind | null;
+  key: Source; builtin: boolean; has_key: boolean; host_label: string | null; page: string | null; status: SourceStatus | null;
+}
+/** A custom source named by a pack (perfectlauncher.json): enough to add it. Never a key. */
+export interface PackSource { id: string; name: string; url: string; git_ref?: string | null; host?: HostKind | null; files: string[] }
+/** A pack file an import couldn't download; waits to be tried again or removed. */
+export interface Pending { path: string; urls: string[]; sha1: string | null; sha512: string | null; size: number | null; source: PackSource | null; error: string }
 export type Kind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
 /** Material Symbol for a kind of content, when it has no icon of its own. */
 export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : k === "modpack" ? "deployed_code" : "palette");
@@ -82,14 +96,14 @@ export interface ProjectRef { source: Source; id: string }
 export interface FileRef {
   source: Source; project_id: string; version_id: string; version_name: string; filename: string;
   url: string | null; sha1: string | null; size: number | null; required_deps: string[]; page: string;
-  published: string; game_versions: string[]; loaders: string[];
+  published: string; game_versions: string[]; loaders: string[]; sha512?: string | null; external_deps?: ProjectRef[];
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
 export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
 /** `requires`: project ids (on `source`) the installed version needs. */
 export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null; requires: string[] }
 export interface LocalFile { name: string; kind: Kind; path: string }
-export interface ContentList { items: InstalledItem[]; local: LocalFile[] }
+export interface ContentList { items: InstalledItem[]; local: LocalFile[]; pending: Pending[] }
 export interface Update { source: Source; project_id: string; title: string; current: string; latest: string; kind?: Kind }
 /** `required_by`: content path → titles of enabled items needing it. `orphans`: dependencies nothing needs any more. */
 export interface DepInfo { required_by: Record<string, string[]>; orphans: InstalledItem[] }
@@ -106,13 +120,18 @@ export interface PackUpdateResult {
 export interface UpdateCheck { updates: Update[]; notices: string[] }
 export interface ManualDownload { name: string; url: string }
 export interface UpdateResult { updated: Update[]; notices: string[]; manual: ManualDownload[] }
-export interface ImportResult { instance: Instance; manual: ManualDownload[] }
+/** `pending`: files that couldn't be downloaded (the instance was made anyway); `missing_sources`: custom sources the pack uses that aren't added. */
+export interface ImportResult { instance: Instance; manual: ManualDownload[]; pending: Pending[]; missing_sources: PackSource[] }
 /** A config or other file in the game folder that can go into an exported pack. */
 export interface ExportFile { path: string; size: number; selected: boolean }
-/** A file the launcher didn't install; exported in overrides unless turned off. */
-export interface ExportLocal { name: string; kind: Kind; path: string; selected: boolean }
-export interface ExportOptions { name: string; version: string; files: ExportFile[]; local: ExportLocal[] }
-export interface ExportSelection { name: string; version: string; files: string[]; local: string[] }
+/** What happens to a content item in an exported pack: a download link, the file itself in overrides/, or left out. */
+export type ExportChoice = "reference" | "file" | "skip";
+/** A section of the export dialog: a source (`key` is its Source) or "local" (the person's own files). */
+export interface ExportSection { key: string; name: string; choice: ExportChoice; choices: ExportChoice[] }
+/** A content file; `section` is its section's key. */
+export interface ExportItem { path: string; title: string; kind: Kind; section: string; choice: ExportChoice }
+export interface ExportOptions { name: string; version: string; files: ExportFile[]; sections: ExportSection[]; items: ExportItem[] }
+export interface ExportSelection { name: string; version: string; files: string[]; sections: Record<string, ExportChoice>; items: Record<string, ExportChoice> }
 /** Left out of an exported pack (e.g. the CurseForge author blocks other apps). */
 export interface Skipped { title: string; reason: string; url: string | null }
 export interface Exported { path: string; size: number; skipped: Skipped[] }
@@ -365,6 +384,25 @@ export const api = {
   packStatus: (id: string) => invoke<PackStatus | null>("pack_status", { id }),
   /** Move to `version` of the pack (the newest fitting one when null); older versions downgrade. */
   updatePack: (id: string, version: string | null = null) => invoke<PackUpdateResult>("update_pack", { id, version }),
+
+  // Settings → Sources (src-tauri/src/sources_cmds.rs). The list order is the priority order.
+  listSources: () => invoke<SourceInfo[]>("list_sources"),
+  /** Read a repository and add it (last). Rejects with a sentence (not found, needs a key, invalid). */
+  addSource: (url: string, gitRef: string | null, host: HostKind | null, name: string | null, color: string | null, apiKey: string | null) =>
+    invoke<SourceInfo>("add_source", { url, gitRef, host, name, color, apiKey }),
+  updateSource: (id: string, change: { name?: string; color?: string; enabled?: boolean }) =>
+    invoke<SourceInfo[]>("update_source", { id, name: change.name ?? null, color: change.color ?? null, enabled: change.enabled ?? null }),
+  reorderSources: (ids: string[]) => invoke<SourceInfo[]>("reorder_sources", { ids }),
+  /** Save the API key in the keychain (null removes it). */
+  setSourceKey: (id: string, apiKey: string | null) => invoke<SourceInfo[]>("set_source_key", { id, apiKey }),
+  refreshSource: (id: string) => invoke<SourceInfo>("refresh_source", { id }),
+  /** Content installed from it stays, as local files. */
+  removeSource: (id: string) => invoke<SourceInfo[]>("remove_source", { id }),
+  /** The Source key of a pack's custom source when it's added, else null. */
+  hasPackSource: (source: PackSource) => invoke<string | null>("has_pack_source", { source }),
+  /** Try an import's failed downloads again (all, or `paths`); returns what's still pending. */
+  retryPending: (id: string, paths: string[] | null = null) => invoke<Pending[]>("retry_pending", { id, paths }),
+  removePending: (id: string, path: string) => invoke<Pending[]>("remove_pending", { id, path }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
@@ -375,7 +413,7 @@ export function parseNeedsJava(instance: string, err: unknown): NeedsJava | null
 
 /** A project's page on its site. */
 export const projectUrl = (source: Source, id: string) =>
-  source === "modrinth" ? `https://modrinth.com/project/${id}` : `https://www.curseforge.com/projects/${id}`;
+  source === "modrinth" ? `https://modrinth.com/project/${id}` : source === "curseforge" ? `https://www.curseforge.com/projects/${id}` : "";
 
 export const loaderLabel: Record<LoaderKind, string> = {
   get vanilla() { return t("common.vanilla"); }, fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { kindIcon, api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
   import { t, formatDate } from "../lib/i18n/index.svelte";
+  import { sourceName } from "../lib/sources.svelte";
+  import SourceBadges from "./SourceBadges.svelte";
 
   let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope }: {
     hit: Hit; kind: Kind; inst: Instance | undefined;
@@ -26,7 +28,7 @@
   });
 
   const vkey = (f: FileRef) => `${f.source}:${f.version_id}`;
-  const site = (s: string) => (s === "modrinth" ? "Modrinth" : "CurseForge");
+  const site = sourceName;
   function date(s: string) {
     const d = new Date(s);
     return isNaN(+d) ? "" : formatDate(d, { year: "numeric", month: "short", day: "numeric" });
@@ -50,9 +52,9 @@
     <div class="titles">
       <h2 id="vd-title">{hit.title}</h2>
       <div class="sub">
-        {#if both}<span class="both">{t("versions.bothPlatforms")}</span>{/if}
+        {#if both}<SourceBadges keys={[hit.source, ...hit.others.map((o) => o.source)]} />{/if}
         {#each [hit, ...hit.others] as r}
-          <button class="link" onclick={() => openUrl(r.url)}>{site(r.source)}<m3e-icon variant="rounded" name="open_in_new"></m3e-icon></button>
+          {#if r.url}<button class="link" onclick={() => openUrl(r.url)}>{site(r.source)}<m3e-icon variant="rounded" name="open_in_new"></m3e-icon></button>{/if}
         {/each}
       </div>
     </div>
@@ -82,7 +84,7 @@
         {@const isIn = installed.has(vkey(f))}
         <div class="ver">
           <div class="vtext">
-            <div class="vname"><span class="src {f.source}">{site(f.source)}</span><span class="name" title={f.filename}>{f.version_name}</span></div>
+            <div class="vname"><SourceBadges keys={[f.source]} /><span class="name" title={f.filename}>{f.version_name}</span></div>
             <div class="vmeta">
               {date(f.published)}{#if detail(f)} · {detail(f)}{/if}
               {#if !f.url}· <m3e-icon variant="rounded" name="open_in_new"></m3e-icon> {t("versions.websiteOnly")}{/if}
@@ -131,15 +133,6 @@
   .vname { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
   .vmeta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; --m3e-icon-size: 13px; }
-  .src { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
-  .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
-  .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
-  /* Same yellow as the search badge: mixed with the theme so it reads in light and dark. */
-  .both {
-    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
-    background: color-mix(in oklab, #ffcc00 34%, var(--md-sys-color-surface));
-    color: color-mix(in oklab, #c79a00 40%, var(--md-sys-color-on-surface));
-  }
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
 </style>

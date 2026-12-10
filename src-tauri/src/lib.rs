@@ -3,6 +3,7 @@ mod skins;
 mod shortcuts;
 mod crash_cmds;
 mod content_cmds;
+mod sources_cmds;
 mod store;
 mod window;
 mod worlds;
@@ -29,6 +30,8 @@ pub struct AppState {
     starting: Mutex<HashSet<String>>,
     /// Stop requests, output tails and last crashes for the crash helper.
     crash: crash_cmds::CrashState,
+    /// Sources' API keys read from the keychain this run, by source id (None: no key).
+    keys: Mutex<HashMap<String, Option<String>>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -61,7 +64,13 @@ impl Drop for Starting {
 fn get_settings(s: State<'_, Arc<AppState>>) -> Settings { s.settings.lock().unwrap().clone() }
 
 #[tauri::command]
-fn set_settings(s: State<'_, Arc<AppState>>, settings: Settings) -> Res<()> {
+fn set_settings(s: State<'_, Arc<AppState>>, mut settings: Settings) -> Res<()> {
+    // Sources and keys change only through their own commands (a stale copy from the UI mustn't undo them).
+    {
+        let cur = s.settings.lock().unwrap();
+        settings.sources = cur.sources.clone();
+        settings.curseforge_key = cur.curseforge_key.clone();
+    }
     settings.save(&s.paths)?;
     *s.settings.lock().unwrap() = settings;
     Ok(())
@@ -291,8 +300,11 @@ fn remove_account(s: State<'_, Arc<AppState>>, uuid: String) -> Res<AccountList>
 
 use launcher_core::content::{self, Content, Kind, SearchQuery, SearchResults, Source};
 
+/// The content sources as Settings → Sources has them, with their keys.
 fn content_api(s: &AppState) -> Content {
-    Content { http: s.http.clone(), curseforge_key: s.settings.lock().unwrap().curseforge_key.clone() }
+    let list = s.settings.lock().unwrap().sources.clone();
+    let keys = s.source_keys(&list);
+    Content::configured(s.http.clone(), &list, &keys, Some(s.paths.cache().join("sources")))
 }
 
 #[tauri::command]
@@ -301,14 +313,14 @@ async fn search_content(s: State<'_, Arc<AppState>>, query: SearchQuery) -> Res<
 }
 
 #[derive(Serialize)]
-struct ContentList { items: Vec<content::Installed>, local: Vec<content::LocalFile> }
+struct ContentList { items: Vec<content::Installed>, local: Vec<content::LocalFile>, pending: Vec<content::modpack::Pending> }
 
 #[tauri::command]
 fn list_content(s: State<'_, Arc<AppState>>, id: String) -> Res<ContentList> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let m = content::Manifest::load(&s.paths, &inst);
     let local = m.local_files(&s.paths, &inst);
-    Ok(ContentList { items: m.items, local })
+    Ok(ContentList { items: m.items, local, pending: content::modpack::PendingList::load(&s.paths, &inst).items })
 }
 
 #[tauri::command]
@@ -327,7 +339,7 @@ struct UpdateResult { updated: Vec<content::Update>, notices: Vec<String>, manua
 async fn update_content(s: State<'_, Arc<AppState>>, id: String, source: Option<Source>, project: Option<String>) -> Res<UpdateResult> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    let only = source.zip(project.as_deref());
+    let only = source.as_ref().zip(project.as_deref());
     let (updated, notices, manual) = content_api(&s).update(&s.paths, &inst, only).await.map_err(e)?;
     Ok(UpdateResult { updated, notices, manual: manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect() })
 }
@@ -335,7 +347,7 @@ async fn update_content(s: State<'_, Arc<AppState>>, id: String, source: Option<
 #[tauri::command]
 fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, locked: bool) -> Res<()> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    content::Manifest::set_locked(&s.paths, &inst, source, &project, locked).map_err(e)
+    content::Manifest::set_locked(&s.paths, &inst, &source, &project, locked).map_err(e)
 }
 
 /// Disable (add ".disabled") or enable a content file; returns its new path.
@@ -373,7 +385,7 @@ async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let others = others.unwrap_or_default();
-    let manual = content_api(&s).install_version(&s.paths, &inst, source, &project, &title, kind, version.as_deref(), &others).await.map_err(e)?;
+    let manual = content_api(&s).install_version(&s.paths, &inst, &source, &project, &title, kind, version.as_deref(), &others).await.map_err(e)?;
     Ok(manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect())
 }
 
@@ -389,19 +401,26 @@ async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind:
 fn remove_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String) -> Res<()> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    content_api(&s).remove(&s.paths, &inst, source, &project).map_err(e)
+    content_api(&s).remove(&s.paths, &inst, &source, &project).map_err(e)
 }
 
 #[derive(Serialize)]
-struct ImportResult { instance: Instance, manual: Vec<ManualDownload> }
+struct ImportResult {
+    instance: Instance,
+    manual: Vec<ManualDownload>,
+    /// Files that couldn't be downloaded; the instance waits for them (see sources_cmds::retry_pending).
+    pending: Vec<content::modpack::Pending>,
+    /// Custom sources the pack uses that aren't in Settings → Sources.
+    missing_sources: Vec<content::export::PackSource>,
+}
 
 fn import_result(r: content::modpack::Imported) -> ImportResult {
-    ImportResult { instance: r.instance, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect() }
+    ImportResult { instance: r.instance, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(), pending: r.pending, missing_sources: r.missing_sources }
 }
 
 #[tauri::command]
 async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String, version: Option<String>) -> Res<ImportResult> {
-    content::modpack::install_version_from(&content_api(&s), &s.paths, source, &project, version.as_deref()).await.map(import_result).map_err(e)
+    content::modpack::install_version_from(&content_api(&s), &s.paths, &source, &project, version.as_deref()).await.map(import_result).map_err(e)
 }
 
 #[tauri::command]
@@ -419,7 +438,7 @@ fn p2p_export_file(paths: &Paths, id: &str) -> std::path::PathBuf { paths.cache(
 #[tauri::command]
 fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    Ok(content::export::options(&s.paths, &inst))
+    Ok(content::export::options(&content_api(&s), &s.paths, &inst))
 }
 
 /// Build a .mrpack at `path`, or (no path) in the cache for `export_bytes` to hand to the UI.
@@ -680,10 +699,12 @@ fn stop_instance(s: State<'_, Arc<AppState>>, id: String, force: Option<bool>) -
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = Paths::new(Paths::default_root());
-    let settings = Settings::load(&paths);
+    let mut settings = Settings::load(&paths);
+    // The CurseForge key moves from settings.json to the keychain (Settings → Sources).
+    settings.migrate_curseforge_key(&paths);
     let state = Arc::new(AppState {
         paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()),
-        starting: Mutex::new(HashSet::new()), crash: Default::default(),
+        starting: Mutex::new(HashSet::new()), crash: Default::default(), keys: Default::default(),
     });
     let app = tauri::Builder::default()
         // First: a second copy (e.g. started by a shortcut) hands its arguments over and exits.
@@ -719,6 +740,9 @@ pub fn run() {
             content_cmds::pack_status, content_cmds::update_pack,
             content_cmds::identify_content, content_cmds::classify_dropped, content_cmds::add_content_files, content_cmds::update_counts,
             crash_cmds::previous_log, crash_cmds::logs_folder,
+            sources_cmds::list_sources, sources_cmds::add_source, sources_cmds::update_source, sources_cmds::reorder_sources,
+            sources_cmds::set_source_key, sources_cmds::refresh_source, sources_cmds::remove_source, sources_cmds::has_pack_source,
+            sources_cmds::retry_pending, sources_cmds::remove_pending,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

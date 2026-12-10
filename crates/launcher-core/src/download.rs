@@ -21,13 +21,16 @@ pub struct Job {
     pub size: Option<u64>,
     pub executable: bool,
     pub headers: Vec<(String, String)>,
+    /// Checked as well as `sha1` when given (custom sources may list only one of them).
+    pub sha512: Option<String>,
 }
 
 impl Job {
     pub fn new(url: impl Into<String>, dest: impl Into<PathBuf>) -> Self {
-        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false, headers: vec![] }
+        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false, headers: vec![], sha512: None }
     }
     pub fn sha1(mut self, s: Option<String>) -> Self { self.sha1 = s; self }
+    pub fn sha512(mut self, s: Option<String>) -> Self { self.sha512 = s; self }
     pub fn size(mut self, s: Option<u64>) -> Self { self.size = s; self }
 }
 
@@ -78,7 +81,7 @@ async fn fetch_one(http: &Http, job: &Job, bytes_done: &AtomicU64) -> Result<()>
         match try_fetch(http, job, &tmp, bytes_done).await {
             Ok(()) => return Ok(()),
             // Don't retry a 404 or a bad checksum from the same URL more than once.
-            Err(e @ Error::Status { status: 404, .. }) => return Err(e),
+            Err(e @ Error::Status { status: 401 | 403 | 404, .. }) => { let _ = tokio::fs::remove_file(&tmp).await; return Err(e) }
             Err(e) => last_err = Some(e),
         }
     }
@@ -87,17 +90,19 @@ async fn fetch_one(http: &Http, job: &Job, bytes_done: &AtomicU64) -> Result<()>
 }
 
 async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -> Result<()> {
-    let mut req = http.client.get(&job.url);
+    let mut req = http.get(&job.url);
     for (k, v) in &job.headers { req = req.header(k, v); }
     let resp = req.send().await.map_err(|e| net_err(&job.url, e))?;
     let resp = Http::check(&job.url, resp).await?;
     let mut file = tokio::fs::File::create(tmp).await.at(tmp)?;
     let mut hasher = Sha1::new();
+    let mut hasher512 = job.sha512.as_ref().map(|_| sha2::Sha512::new());
     let mut stream = resp.bytes_stream();
     let mut written = 0u64;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| { bytes_done.fetch_sub(written, Ordering::Relaxed); net_err(&job.url, e) })?;
         hasher.update(&chunk);
+        if let Some(h) = &mut hasher512 { h.update(&chunk); }
         file.write_all(&chunk).await.at(tmp)?;
         written += chunk.len() as u64;
         bytes_done.fetch_add(chunk.len() as u64, Ordering::Relaxed);
@@ -112,6 +117,14 @@ async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -
             return Err(Error::Checksum { path: job.dest.clone(), expected: expected.clone(), actual });
         }
     }
+    if let (Some(expected), Some(h)) = (&job.sha512, hasher512) {
+        let actual = hex::encode(h.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            bytes_done.fetch_sub(written, Ordering::Relaxed);
+            let _ = tokio::fs::remove_file(tmp).await;
+            return Err(Error::Checksum { path: job.dest.clone(), expected: expected.clone(), actual });
+        }
+    }
     #[cfg(unix)]
     if job.executable {
         use std::os::unix::fs::PermissionsExt;
@@ -119,6 +132,21 @@ async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -
     }
     tokio::fs::rename(tmp, &job.dest).await.at(&job.dest)?;
     Ok(())
+}
+
+/// Download every job, `concurrency` at a time, without stopping at the
+/// first failure. Returns the failures as (job index, error).
+pub async fn download_each(http: &Http, jobs: &[Job], concurrency: usize) -> Vec<(usize, Error)> {
+    async fn one(http: &Http, n: usize, job: &Job, done: &AtomicU64) -> (usize, Result<()>) {
+        if is_valid(job, true) { return (n, Ok(())); }
+        (n, fetch_one(http, job, done).await)
+    }
+    let done = AtomicU64::new(0);
+    let futs: Vec<_> = jobs.iter().enumerate().map(|(n, job)| one(http, n, job, &done)).collect();
+    let results: Vec<(usize, Result<()>)> = futures::stream::iter(futs).buffer_unordered(concurrency.max(1)).collect().await;
+    let mut failed: Vec<(usize, Error)> = results.into_iter().filter_map(|(n, r)| r.err().map(|e| (n, e))).collect();
+    failed.sort_by_key(|(n, _)| *n);
+    failed
 }
 
 /// Download everything that's missing, `concurrency` at a time.
