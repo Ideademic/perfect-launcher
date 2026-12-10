@@ -28,7 +28,9 @@ export interface GameLog { instance: string; line: string }
 export interface GameExit { instance: string; code: number | null; crashed: boolean }
 
 export type Source = "modrinth" | "curseforge";
-export type Kind = "mod" | "modpack" | "resourcepack" | "shader";
+export type Kind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
+/** Material Symbol for a kind of content, when it has no icon of its own. */
+export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : "palette");
 export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
 /** The same project on another platform. */
 export interface HitRef { source: Source; id: string; slug: string; url: string; downloads: number }
@@ -42,10 +44,23 @@ export interface FileRef {
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
 export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
-export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null }
+/** `requires`: project ids (on `source`) the installed version needs. */
+export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null; requires: string[] }
 export interface LocalFile { name: string; kind: Kind; path: string }
 export interface ContentList { items: InstalledItem[]; local: LocalFile[] }
-export interface Update { source: Source; project_id: string; title: string; current: string; latest: string }
+export interface Update { source: Source; project_id: string; title: string; current: string; latest: string; kind?: Kind }
+/** `required_by`: content path → titles of enabled items needing it. `orphans`: dependencies nothing needs any more. */
+export interface DepInfo { required_by: Record<string, string[]>; orphans: InstalledItem[] }
+/** The pack a modpack instance came from. `latest` is set when a newer version fits the instance's loader. */
+export interface PackStatus {
+  source: Source; project: string; title: string; icon: string | null; url: string;
+  current_id: string | null; current: string; latest: FileRef | null; recorded: boolean;
+}
+/** What a pack update did. `kept_changes`: config files the person edited, left alone. */
+export interface PackUpdateResult {
+  instance: Instance; from: string; to: string; changed: number; removed: string[]; kept_changes: string[];
+  locked: string[]; notes: string[]; manual: ManualDownload[];
+}
 export interface UpdateCheck { updates: Update[]; notices: string[] }
 export interface ManualDownload { name: string; url: string }
 export interface UpdateResult { updated: Update[]; notices: string[]; manual: ManualDownload[] }
@@ -142,6 +157,15 @@ export const api = {
   exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
   /** Import a pack from its bytes (received over P2P). */
   importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
+  /** What needs what, and unused dependencies. */
+  contentDeps: (id: string) => invoke<DepInfo>("content_deps", { id }),
+  /** Unused dependencies left behind by removing/disabling something that required `requires`. */
+  contentOrphans: (id: string, source: Source, requires: string[]) => invoke<InstalledItem[]>("content_orphans", { id, source, requires }),
+  removeContentFiles: (id: string, paths: string[]) => invoke<void>("remove_content_files", { id, paths }),
+  /** Null when the instance isn't from a modpack on Modrinth or CurseForge. */
+  packStatus: (id: string) => invoke<PackStatus | null>("pack_status", { id }),
+  /** Move to `version` of the pack (the newest fitting one when null); older versions downgrade. */
+  updatePack: (id: string, version: string | null = null) => invoke<PackUpdateResult>("update_pack", { id, version }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */

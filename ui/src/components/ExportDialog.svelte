@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { api, openUrl, pickSavePath, type ExportOptions, type Exported, type Instance } from "../lib/api";
+  import { api, kindIcon, openUrl, pickSavePath, type ExportOptions, type Exported, type Instance } from "../lib/api";
   import { toast } from "../lib/state.svelte";
   import { formatCode, newCode, share, type PeerState } from "../lib/p2p";
   import Field from "./Field.svelte";
@@ -142,7 +142,7 @@
         <div class="section">Your own files <span>Not from Modrinth or CurseForge, so they're copied into the pack.</span></div>
         {#each opts.local as l (l.path)}
           <label class="row">
-            <m3e-icon variant="rounded" name={l.kind === "mod" ? "extension" : l.kind === "shader" ? "wb_sunny" : "palette"}></m3e-icon>
+            <m3e-icon variant="rounded" name={kindIcon(l.kind)}></m3e-icon>
             <span class="grow">{l.name}<span class="sub">{l.path}</span></span>
             <input type="checkbox" class="switch" checked={local.has(l.path)} onchange={() => toggle(local, l.path)} aria-label="Include {l.name}" />
           </label>

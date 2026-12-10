@@ -22,11 +22,21 @@ pub enum Source { Modrinth, CurseForge }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { Mod, Modpack, ResourcePack, Shader }
+pub enum Kind { Mod, Modpack, ResourcePack, Shader, DataPack }
 
 impl Kind {
+    /// Data packs go to the instance's `datapacks/` folder; worlds get copies from there.
     pub fn folder(&self) -> &'static str {
-        match self { Kind::Mod => "mods", Kind::ResourcePack => "resourcepacks", Kind::Shader => "shaderpacks", Kind::Modpack => "" }
+        match self { Kind::Mod => "mods", Kind::ResourcePack => "resourcepacks", Kind::Shader => "shaderpacks", Kind::DataPack => "datapacks", Kind::Modpack => "" }
+    }
+    /// The kind of a file by its game-dir relative path (a mod when unsure).
+    pub fn of_path(path: &str) -> Kind {
+        match path.split('/').next() {
+            Some("resourcepacks") => Kind::ResourcePack,
+            Some("shaderpacks") => Kind::Shader,
+            Some("datapacks") => Kind::DataPack,
+            _ => Kind::Mod,
+        }
     }
 }
 
@@ -132,6 +142,10 @@ pub struct Installed {
     /// The project's icon URL once looked up; "" when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Project ids (on `source`) this version requires, so removing one of
+    /// those can warn and unused dependencies can be cleaned up.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 /// A disabled file keeps its name with ".disabled" on the end, like Modrinth's app.
@@ -160,6 +174,7 @@ pub(crate) async fn identify_modrinth(http: &Http, manifest: &mut Manifest, game
         item.project_id = k.project_id.clone();
         item.version_id = k.version_id.clone();
         item.version_name = k.version_name.clone();
+        item.requires = k.requires.clone();
         if !k.title.is_empty() { item.title = k.title.clone(); }
         changed = true;
     }
@@ -174,7 +189,11 @@ pub struct Update {
     pub title: String,
     pub current: String,
     pub latest: String,
+    /// What the installed item is (a project can be both a mod and a data pack).
+    #[serde(default = "kind_mod")]
+    pub kind: Kind,
 }
+fn kind_mod() -> Kind { Kind::Mod }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UpdateCheck {
@@ -195,13 +214,67 @@ impl Manifest {
     pub fn has(&self, source: Source, project: &str) -> bool {
         self.items.iter().any(|i| i.source == source && i.project_id == project)
     }
+
+    /// The installed entry a new install of (`source`, `project`) as `kind`
+    /// replaces: one of the same kind, else (unless installing a data pack)
+    /// one of any kind, so updates keep an item's kind. A data pack never
+    /// replaces the same project's mod jar or the other way round.
+    pub(crate) fn find_installed(&self, source: Source, project: &str, kind: Kind) -> Option<usize> {
+        let same = |i: &Installed| i.source == source && i.project_id == project;
+        self.items.iter().position(|i| same(i) && i.kind == kind)
+            .or_else(|| self.items.iter().position(|i| same(i) && kind != Kind::DataPack && i.kind != Kind::DataPack))
+    }
+
+    /// Whether enabled item `o` requires `item`.
+    fn needs(o: &Installed, item: &Installed) -> bool {
+        o.path != item.path && !is_disabled(&o.path) && o.source == item.source
+            && !item.project_id.is_empty() && o.requires.contains(&item.project_id)
+    }
+
+    /// Enabled installed items that require the item at `path`, so removing
+    /// or disabling it would break them.
+    pub fn dependents(&self, path: &str) -> Vec<&Installed> {
+        let Some(item) = self.items.iter().find(|i| i.path == path) else { return vec![] };
+        self.items.iter().filter(|o| Self::needs(o, item)).collect()
+    }
+
+    /// Items installed as dependencies that no enabled item needs any more,
+    /// including ones only needed by other such items.
+    pub fn orphans(&self) -> Vec<&Installed> {
+        let mut gone: HashSet<&str> = HashSet::new();
+        loop {
+            let more: Vec<&str> = self.items.iter()
+                .filter(|i| i.dependency && !gone.contains(i.path.as_str())
+                    && !self.items.iter().any(|o| !gone.contains(o.path.as_str()) && Self::needs(o, i)))
+                .map(|i| i.path.as_str()).collect();
+            if more.is_empty() { break; }
+            gone.extend(more);
+        }
+        self.items.iter().filter(|i| gone.contains(i.path.as_str())).collect()
+    }
+
+    /// The orphans that were (directly or through other orphans) required by
+    /// something requiring `requires` on `source`: what removing or disabling
+    /// that thing left behind.
+    pub fn orphans_of(&self, source: Source, requires: &[String]) -> Vec<&Installed> {
+        let orphans = self.orphans();
+        let mut want: HashSet<&str> = requires.iter().map(String::as_str).collect();
+        let mut picked: HashSet<&str> = HashSet::new();
+        loop {
+            let more: Vec<&Installed> = orphans.iter().copied()
+                .filter(|o| o.source == source && want.contains(o.project_id.as_str()) && !picked.contains(o.path.as_str())).collect();
+            if more.is_empty() { break; }
+            for o in more { picked.insert(o.path.as_str()); want.extend(o.requires.iter().map(String::as_str)); }
+        }
+        orphans.into_iter().filter(|o| picked.contains(o.path.as_str())).collect()
+    }
     /// Files in the content folders that weren't installed from Modrinth or
     /// CurseForge (or a modpack): the person put them there.
     pub fn local_files(&self, paths: &Paths, inst: &Instance) -> Vec<LocalFile> {
         let game = inst.game_dir(paths);
         let known: HashSet<&str> = self.items.iter().map(|i| i.path.as_str()).collect();
         let mut out = vec![];
-        for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader] {
+        for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
             let Ok(rd) = std::fs::read_dir(game.join(kind.folder())) else { continue };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -209,6 +282,8 @@ impl Manifest {
                 let is_file = e.file_type().map(|t| t.is_file()).unwrap_or(false);
                 // Mods are jars; packs and shaders can be zips or folders.
                 if kind == Kind::Mod && !(is_file && (name.ends_with(".jar") || name.ends_with(".jar.disabled"))) { continue; }
+                // Data packs are zips or folders.
+                if kind == Kind::DataPack && is_file && !(name.ends_with(".zip") || name.ends_with(".zip.disabled")) { continue; }
                 let rel = format!("{}/{name}", kind.folder());
                 if !known.contains(rel.as_str()) { out.push(LocalFile { name, kind, path: rel }); }
             }
@@ -261,7 +336,7 @@ impl Manifest {
 /// Only a direct child of a content folder may be renamed or deleted.
 fn check_content_path(path: &str) -> Result<()> {
     let ok = path.split_once('/').is_some_and(|(folder, name)| {
-        ["mods", "resourcepacks", "shaderpacks"].contains(&folder)
+        ["mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder)
             && !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
     });
     if ok { Ok(()) } else { Err(Error::Other(format!("{path} isn't in a content folder."))) }
@@ -336,7 +411,7 @@ pub fn group_hits(hits: Vec<Hit>) -> Vec<Hit> {
 pub struct Compat<'a> { pub minecraft: &'a str, pub loader: Option<LoaderKind> }
 
 impl<'a> Compat<'a> {
-    /// Resource packs and shaders don't depend on the mod loader, and modpacks
+    /// Resource packs, shaders and data packs don't depend on the mod loader, and modpacks
     /// make their own instance, so only mods are filtered by loader.
     pub fn of(inst: Option<&'a Instance>, kind: Kind) -> Option<Self> {
         if kind == Kind::Modpack { return None; }
@@ -387,7 +462,7 @@ impl Content {
     pub async fn versions(&self, source: Source, project: &str, inst: Option<&Instance>, kind: Kind) -> Result<Vec<FileRef>> {
         let compat = Compat::of(inst, kind);
         match source {
-            Source::Modrinth => modrinth::versions(&self.http, project, compat).await,
+            Source::Modrinth => modrinth::versions(&self.http, project, compat, kind).await,
             Source::CurseForge => self.cf()?.files(project, compat).await,
         }
     }
@@ -450,7 +525,7 @@ impl Content {
         while let Some((pid, ptitle, is_dep, version)) = queue.pop() {
             if !seen.insert(pid.clone()) { continue; }
             if is_dep && !forced.contains(&pid) && manifest.has(source, &pid) { continue; }
-            let old = manifest.items.iter().position(|i| i.source == source && i.project_id == pid);
+            let old = manifest.find_installed(source, &pid, kind);
             // An installed project keeps its kind (updates don't know it).
             let kind = old.map(|o| manifest.items[o].kind).unwrap_or(kind);
             let f = match &version {
@@ -475,7 +550,7 @@ impl Content {
             }
             manifest.items.push(Installed {
                 source, project_id: pid.clone(), version_id: f.version_id.clone(), version_name: f.version_name.clone(),
-                title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked, icon,
+                title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked, icon, requires: f.required_deps.clone(),
             });
             for d in &f.required_deps { queue.push((d.clone(), d.clone(), true, None)); }
         }
@@ -498,24 +573,38 @@ impl Content {
     pub async fn check_updates(&self, paths: &Paths, inst: &Instance) -> UpdateCheck {
         let mut manifest = Manifest::load(paths, inst);
         if identify_modrinth(&self.http, &mut manifest, &inst.game_dir(paths)).await { let _ = manifest.save(paths, inst); }
-        let items: Vec<&Installed> = manifest.items.iter().filter(|i| !i.locked && !i.project_id.is_empty()).collect();
+        // Locked items aren't updated, but are looked at once to learn what they require.
+        let items: Vec<(usize, &Installed)> = manifest.items.iter().enumerate()
+            .filter(|(_, i)| !i.project_id.is_empty() && (!i.locked || i.requires.is_empty())).collect();
         // Eight at a time, so a big pack doesn't flood the sites.
         let mut results = vec![];
         for chunk in items.chunks(8) {
-            let rs = futures::future::join_all(chunk.iter().map(|i| self.versions(i.source, &i.project_id, Some(inst), i.kind))).await;
+            let rs = futures::future::join_all(chunk.iter().map(|(_, i)| self.versions(i.source, &i.project_id, Some(inst), i.kind))).await;
             results.extend(chunk.iter().copied().zip(rs));
         }
         let mut out = UpdateCheck::default();
-        for (i, r) in results {
+        let mut requires = vec![];
+        for ((n, i), r) in results {
             match r {
-                Ok(files) => if let Some(f) = files.into_iter().next().filter(|f| f.version_id != i.version_id) {
-                    out.updates.push(Update { source: i.source, project_id: i.project_id.clone(), title: i.title.clone(), current: i.version_name.clone(), latest: f.version_name });
-                },
+                Ok(files) => {
+                    // Backfill what the installed version requires (manifests from before `requires`).
+                    if let Some(cur) = files.iter().find(|f| f.version_id == i.version_id) {
+                        if cur.required_deps != i.requires { requires.push((n, cur.required_deps.clone())); }
+                    }
+                    if i.locked { continue; }
+                    if let Some(f) = files.into_iter().next().filter(|f| f.version_id != i.version_id) {
+                        out.updates.push(Update { source: i.source, project_id: i.project_id.clone(), title: i.title.clone(), current: i.version_name.clone(), latest: f.version_name, kind: i.kind });
+                    }
+                }
                 Err(e) => {
                     let n = prefixed(site(i.source), e);
                     if !out.notices.contains(&n) { out.notices.push(n); }
                 }
             }
+        }
+        if !requires.is_empty() {
+            for (n, r) in requires { manifest.items[n].requires = r; }
+            let _ = manifest.save(paths, inst);
         }
         out.updates.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
         out
@@ -536,13 +625,16 @@ impl Content {
         }
         let manifest = Manifest::load(paths, inst);
         let mut manual = vec![];
+        // Per kind, since a project can be installed both as a mod and as a data pack.
         for source in [Source::Modrinth, Source::CurseForge] {
-            let roots: Vec<_> = check.updates.iter().filter(|u| u.source == source).filter_map(|u| {
-                let item = manifest.items.iter().find(|i| i.source == source && i.project_id == u.project_id)?;
-                Some((item.project_id.clone(), item.title.clone(), item.dependency, None))
-            }).collect();
-            if roots.is_empty() { continue; }
-            manual.extend(self.install_many(paths, inst, source, roots, Kind::Mod, &[]).await?);
+            for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
+                let roots: Vec<_> = check.updates.iter().filter(|u| u.source == source && u.kind == kind).filter_map(|u| {
+                    let item = manifest.items.iter().find(|i| i.source == source && i.project_id == u.project_id && i.kind == kind)?;
+                    Some((item.project_id.clone(), item.title.clone(), item.dependency, None))
+                }).collect();
+                if roots.is_empty() { continue; }
+                manual.extend(self.install_many(paths, inst, source, roots, kind, &[]).await?);
+            }
         }
         Ok((check.updates, check.notices, manual))
     }
@@ -684,6 +776,58 @@ mod tests {
         assert!(!m.items[0].locked && !m.items[0].dependency);
     }
 
+    fn dep_item(path: &str, project: &str, dependency: bool, requires: &[&str]) -> Installed {
+        Installed { source: MR, project_id: project.into(), version_id: "v".into(), version_name: "1".into(), title: project.into(),
+            kind: Kind::of_path(path), path: path.into(), dependency, locked: false, icon: None, requires: requires.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn dependents_and_orphans() {
+        let m = Manifest { items: vec![
+            dep_item("mods/sodium.jar", "sodium", false, &["fabric-api"]),
+            dep_item("mods/iris.jar.disabled", "iris", false, &["fabric-api", "sodium"]),
+            dep_item("mods/fabric-api.jar", "fabric-api", true, &[]),
+            dep_item("mods/cloth.jar", "cloth", true, &["arch"]),
+            dep_item("mods/arch.jar", "arch", true, &[]),
+            dep_item("mods/modmenu.jar", "modmenu", false, &[]),
+        ] };
+        // Disabled Iris doesn't count as needing anything.
+        let d: Vec<&str> = m.dependents("mods/fabric-api.jar").iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(d, ["sodium"]);
+        assert!(m.dependents("mods/sodium.jar").is_empty());
+        // Cloth is needed by nothing; Arch only by Cloth, so it goes too.
+        let o: Vec<&str> = m.orphans().iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(o, ["cloth", "arch"]);
+        // What removing something that needed Cloth left behind.
+        let o: Vec<&str> = m.orphans_of(MR, &["cloth".into()]).iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(o, ["cloth", "arch"]);
+        assert!(m.orphans_of(MR, &["fabric-api".into()]).is_empty());
+        assert!(m.orphans_of(CF, &["cloth".into()]).is_empty());
+
+        // Without Sodium, Fabric API is unused too.
+        let mut m2 = m.clone();
+        m2.items.remove(0);
+        let o: Vec<&str> = m2.orphans_of(MR, &["fabric-api".into()]).iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(o, ["fabric-api"]);
+        // A dependency the person later installed themselves isn't an orphan.
+        m2.items[1].dependency = false;
+        assert!(m2.orphans_of(MR, &["fabric-api".into()]).is_empty());
+    }
+
+    #[test]
+    fn data_packs_and_mods_of_one_project_stay_apart() {
+        let m = Manifest { items: vec![dep_item("mods/terralith.jar", "terralith", false, &[]), dep_item("resourcepacks/x.zip", "x", false, &[])] };
+        assert_eq!(m.find_installed(MR, "terralith", Kind::Mod), Some(0));
+        assert_eq!(m.find_installed(MR, "terralith", Kind::DataPack), None);
+        // Updates ask for a mod and find whatever kind is installed.
+        assert_eq!(m.find_installed(MR, "x", Kind::Mod), Some(1));
+        let m = Manifest { items: vec![dep_item("datapacks/terralith.zip", "terralith", false, &[])] };
+        assert_eq!(m.find_installed(MR, "terralith", Kind::DataPack), Some(0));
+        assert_eq!(m.find_installed(MR, "terralith", Kind::Mod), None);
+        assert_eq!(Kind::of_path("datapacks/a.zip"), Kind::DataPack);
+        assert_eq!(serde_json::to_string(&Kind::DataPack).unwrap(), r#""datapack""#);
+    }
+
     #[test]
     fn disable_enable_and_remove() {
         let dir = tempfile::tempdir().unwrap();
@@ -695,7 +839,7 @@ mod tests {
         std::fs::write(game.join("mods/local.jar"), b"x").unwrap();
         Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
-            title: "A".into(), kind: Kind::Mod, path: "mods/a.jar".into(), dependency: true, locked: false, icon: None,
+            title: "A".into(), kind: Kind::Mod, path: "mods/a.jar".into(), dependency: true, locked: false, icon: None, requires: vec![],
         }] }.save(&paths, &inst).unwrap();
         assert_eq!(Manifest::set_enabled(&paths, &inst, "mods/a.jar", false).unwrap(), "mods/a.jar.disabled");
         assert!(game.join("mods/a.jar.disabled").exists());
@@ -725,7 +869,7 @@ mod tests {
         std::fs::create_dir_all(game.join("resourcepacks/Folder Pack")).unwrap();
         let m = Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
-            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true, icon: None,
+            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true, icon: None, requires: vec![],
         }] };
         let names: Vec<String> = m.local_files(&paths, &inst).into_iter().map(|f| f.path).collect();
         assert_eq!(names, ["resourcepacks/Folder Pack", "mods/mine.jar", "resourcepacks/pack.zip"]);

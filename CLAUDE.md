@@ -52,6 +52,9 @@ Cargo workspace with two crates plus the UI:
 - `content/icons.rs`: list icons are project icons from Modrinth/CurseForge (cached in the manifest's `icon`) or the icon packed in the file (`fabric.mod.json`, `quilt.mod.json`, `mods.toml` `logoFile`, `pack.png`) as data: URLs. Disabling content renames it to `*.disabled`, like Modrinth's app.
 - `auth.rs`: Microsoft OAuth **device code** flow on the consumers endpoint, then Xbox Live → XSTS → Minecraft services. Device code is deliberate: no URL scheme handler or local server is registered.
 - `content/`: Modrinth and CurseForge behind one set of types (`Source`, `Kind`, `Hit`, `SearchResults`) so the UI shows one merged list. Installs resolve required dependencies and record them in a per-instance manifest. CurseForge files whose authors block third-party downloads come back as `ManualDownload` links instead of being fetched. `modpack.rs` imports `.mrpack` and CurseForge `.zip` packs into a new instance.
+  - Data packs (`Kind::DataPack`, folder `datapacks/`, instance-level; worlds get copies): Modrinth search facet `project_type:datapack` and versions filtered with `loaders=["datapack"]` (many data packs are also mod jars of the same project); CurseForge class 6945. A data pack and a mod of the same project are separate manifest entries (`Manifest::find_installed`).
+  - Dependencies: `Installed::requires` (project ids, set at install, backfilled by `check_updates`). `Manifest::dependents` (enabled items needing a path) and `orphans` / `orphans_of` (`dependency: true` items nothing enabled needs) drive the UI's "needed by … remove anyway?" and "remove unused libraries" prompts.
+  - Modpack updates: imports record the pack's files and every override's SHA-1 in `instances/<id>/.perfectlauncher/pack.json` (`PackRecord`). `update_pack` diffs old vs new (`plan_files`, `plan_overrides`): pack files not in the new version are removed, the person's own content stays, locked items keep their version, disabled items stay disabled, edited override files are kept and reported. Instances from before pack.json get their record rebuilt from the installed pack version, or best effort.
 
 ### Shell (src-tauri)
 
@@ -65,6 +68,7 @@ Cargo workspace with two crates plus the UI:
 
 - `ui/src/lib/api.ts` is the typed wrapper over every Tauri command and event, and mirrors the Rust serde types by hand. When you add or change a command or a serialized struct, update `lib.rs`'s `generate_handler!`, `api.ts`, **and** `ui/src/lib/mock.ts`.
 - `mock.ts` is a browser-only fake backend used whenever `__TAURI_INTERNALS__` is absent, so the UI can be developed and screenshotted with plain `pnpm --dir ui dev`.
+- Dependency and modpack-update commands live in `src-tauri/src/content_cmds.rs`.
 - `ui/src/lib/state.svelte.ts` holds the global `$state` store (current view, settings, instances, accounts, progress, logs, toast) and the actions that call the API.
 - Views in `ui/src/views/`, shared pieces in `ui/src/components/`. The whole app sits inside `<m3e-theme>` (seed color and scheme from settings, expressive motion). `@m3e/web` components are imported individually in `main.ts`, so add an import there before using a new `m3e-*` element. Icons are Material Symbols Rounded.
 - `Instance.icon` is a string: `null` (loader badge), `symbol:<shape>:<#rrggbb>:<symbol>`, or `image:<file>` (a PNG in the instance folder). See `ui/src/lib/icons.ts`.

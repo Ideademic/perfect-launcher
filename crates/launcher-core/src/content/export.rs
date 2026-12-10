@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 /// Top-level entries of the game directory never offered for export:
 /// worlds, logs, the content folders (handled item by item) and caches.
 const NEVER: &[&str] = &[
-    "saves", "logs", "crash-reports", "screenshots", "mods", "resourcepacks", "shaderpacks", "versions", "libraries", "assets",
+    "saves", "logs", "crash-reports", "screenshots", "mods", "resourcepacks", "shaderpacks", "datapacks", "versions", "libraries", "assets",
     "natives", "debug", "downloads", ".perfectlauncher", "usercache.json", "usernamecache.json", "realms_persistence.json",
     "command_history.txt", "launcher_profiles.json",
 ];
@@ -431,12 +431,15 @@ mod tests {
         put(&game, "mods/sodium.jar", &jar);
         put(&game, "mods/mine.jar", b"my own mod");
         put(&game, "resourcepacks/Folder Pack/pack.mcmeta", b"{}");
+        put(&game, "datapacks/My DP/pack.mcmeta", b"{}");
+        put(&game, "datapacks/dp.zip", b"zip");
+        put(&game, "datapacks/readme.txt", b"not a data pack");
         put(&game, "config/sodium.json", b"{\"quality\":1}");
         put(&game, "options.txt", b"fov:90");
         put(&game, "saves/World/level.dat", b"world");
         Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "AANobbMI".into(), version_id: "V".into(), version_name: "0.6".into(),
-            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false, icon: None,
+            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false, icon: None, requires: vec![],
         }] }.save(&paths, &inst).unwrap();
 
         // The network-free half of export_mrpack: index entry for the tracked mod, overrides for the rest.
@@ -448,7 +451,11 @@ mod tests {
             dependencies: dependencies(&inst).unwrap(),
         };
         let pack = dir.path().join("out/rt.mrpack");
-        let overrides = ["config/sodium.json", "options.txt", "mods/mine.jar", "resourcepacks/Folder Pack"].map(String::from);
+        let local: Vec<String> = Manifest::load(&paths, &inst).local_files(&paths, &inst).into_iter().map(|l| l.path).collect();
+        assert_eq!(local, ["datapacks/dp.zip", "resourcepacks/Folder Pack", "mods/mine.jar", "datapacks/My DP"]);
+        assert!(!options(&paths, &inst).files.iter().any(|f| f.path.starts_with("datapacks/")), "data packs are offered as local items, not config");
+        let mut overrides = vec!["config/sodium.json".to_string(), "options.txt".into()];
+        overrides.extend(local);
         write_mrpack(&pack, &index, &game, &overrides).unwrap();
 
         let c = Content { http: Http::new(), curseforge_key: None };
@@ -465,12 +472,19 @@ mod tests {
         assert_eq!(std::fs::read(g2.join("config/sodium.json")).unwrap(), b"{\"quality\":1}");
         assert_eq!(std::fs::read(g2.join("options.txt")).unwrap(), b"fov:90");
         assert!(g2.join("resourcepacks/Folder Pack/pack.mcmeta").exists());
+        assert!(g2.join("datapacks/My DP/pack.mcmeta").exists());
+        assert_eq!(std::fs::read(g2.join("datapacks/dp.zip")).unwrap(), b"zip");
         assert!(!g2.join("saves").exists());
         let m = Manifest::load(&paths, &new);
         assert_eq!(m.items.len(), 1);
         assert_eq!(m.items[0].path, "mods/sodium.jar");
         // The imported mod is tracked, so the local list only has the person's own files.
         let local: Vec<String> = m.local_files(&paths, &new).into_iter().map(|l| l.path).collect();
-        assert_eq!(local, ["resourcepacks/Folder Pack", "mods/mine.jar"]);
+        assert_eq!(local, ["datapacks/dp.zip", "resourcepacks/Folder Pack", "mods/mine.jar", "datapacks/My DP"]);
+        // The import recorded what came from the pack, for pack updates.
+        let rec = crate::content::modpack::PackRecord::load(&paths, &new).unwrap();
+        assert_eq!(rec.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["mods/sodium.jar"]);
+        assert!(rec.overrides.iter().any(|f| f.path == "datapacks/My DP/pack.mcmeta"));
+        assert!(rec.overrides.iter().any(|f| f.path == "config/sodium.json"));
     }
 }
