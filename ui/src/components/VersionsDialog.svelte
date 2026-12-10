@@ -1,47 +1,30 @@
 <script lang="ts">
-  import { kindIcon, api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
-  import { t, formatDate } from "../lib/i18n/index.svelte";
+  import { kindIcon, openUrl, type FileRef, type Hit, type Instance, type Kind, type LoaderKind } from "../lib/api";
+  import { t } from "../lib/i18n/index.svelte";
   import { sourceName } from "../lib/sources.svelte";
   import SourceBadges from "./SourceBadges.svelte";
+  import VersionsList from "./VersionsList.svelte";
 
-  let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope }: {
-    hit: Hit; kind: Kind; inst: Instance | undefined;
+  let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope, minecraft = null, loader = null }: {
+    hit: Hit; kind: Kind;
+    /** The instance installs go into: the filters start at its Minecraft version and loader (not for modpacks). */
+    inst: Instance | undefined;
     /** "source:version_id" of what's installed in `inst`. */
     installed: Set<string>;
-    oninstall: (f: FileRef) => Promise<void>;
+    oninstall: (f: FileRef) => Promise<unknown>;
     onclose: () => void;
     /** Labels for other uses (e.g. picking a modpack version for an existing instance). */
     action?: string; busyText?: string; installedText?: string; scope?: string;
+    /** Starting filters when there's no instance (Browse's filters). */
+    minecraft?: string | null; loader?: LoaderKind | null;
   } = $props();
 
-  let list = $state<VersionList | null>(null);
-  let error = $state("");
-  let busy = $state<string | null>(null);
-  // Modpacks install as a new instance, so they're never filtered by one.
-  let filtered = $derived(kind !== "modpack" && !!inst);
-  let both = $derived(hit.others.length > 0);
-
-  $effect(() => {
-    const refs = [{ source: hit.source, id: hit.id }, ...hit.others.map((o) => ({ source: o.source, id: o.id }))];
-    list = null; error = "";
-    api.contentVersions(filtered ? inst!.id : null, kind, refs).then((r) => (list = r)).catch((e) => (error = String(e)));
-  });
-
-  const vkey = (f: FileRef) => `${f.source}:${f.version_id}`;
-  const site = sourceName;
-  function date(s: string) {
-    const d = new Date(s);
-    return isNaN(+d) ? "" : formatDate(d, { year: "numeric", month: "short", day: "numeric" });
-  }
-  function detail(f: FileRef) {
-    const loaders = f.loaders.map((l) => loaderLabel[l as LoaderKind] ?? l).join(", ");
-    const mc = f.game_versions.length > 3 ? `${f.game_versions.slice(0, 3).join(", ")} +${f.game_versions.length - 3}` : f.game_versions.join(", ");
-    return [mc, loaders].filter(Boolean).join(" · ");
-  }
-  async function install(f: FileRef) {
-    busy = vkey(f);
-    try { await oninstall(f); } finally { busy = null; }
-  }
+  // svelte-ignore state_referenced_locally
+  const forInst = kind !== "modpack" && !!inst;
+  // svelte-ignore state_referenced_locally
+  const startMc = forInst ? inst!.minecraft : minecraft;
+  // svelte-ignore state_referenced_locally
+  const startLoader = forInst ? (kind === "mod" && inst!.loader.kind !== "vanilla" ? inst!.loader.kind : null) : loader;
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
@@ -52,62 +35,26 @@
     <div class="titles">
       <h2 id="vd-title">{hit.title}</h2>
       <div class="sub">
-        {#if both}<SourceBadges keys={[hit.source, ...hit.others.map((o) => o.source)]} />{/if}
+        {#if hit.others.length}<SourceBadges keys={[hit.source, ...hit.others.map((o) => o.source)]} />{/if}
         {#each [hit, ...hit.others] as r}
-          {#if r.url}<button class="link" onclick={() => openUrl(r.url)}>{site(r.source)}<m3e-icon variant="rounded" name="open_in_new"></m3e-icon></button>{/if}
+          {#if r.url && r.url !== "#"}<button class="link" onclick={() => openUrl(r.url)}>{sourceName(r.source)}<m3e-icon variant="rounded" name="open_in_new"></m3e-icon></button>{/if}
         {/each}
       </div>
     </div>
     <m3e-icon-button onclick={onclose} aria-label={t("common.close")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
   </div>
 
-  <p class="scope">
-    {#if scope}{scope}
-    {:else if filtered}{kind === "mod" && inst!.loader.kind !== "vanilla"
-      ? t("versions.forInstanceLoader", { name: inst!.name, minecraft: inst!.minecraft, loader: loaderLabel[inst!.loader.kind] })
-      : t("versions.forInstance", { name: inst!.name, minecraft: inst!.minecraft })}
-    {:else if kind === "modpack"}{t("versions.allModpack")}
-    {:else}{t("versions.all")}{/if}
-  </p>
+  {#if scope}<p class="scope">{scope}</p>
+  {:else if kind === "modpack"}<p class="scope">{t("versions.allModpack")}</p>{/if}
 
-  {#if list?.notices.length}<div class="notices">{#each list.notices as n}<div>{n}</div>{/each}</div>{/if}
-
-  <div class="versions">
-    {#if error}
-      <div class="empty">{error}</div>
-    {:else if !list}
-      <div class="empty"><m3e-loading-indicator></m3e-loading-indicator></div>
-    {:else if list.versions.length === 0}
-      <div class="empty">{filtered ? t("versions.noneFor", { minecraft: inst!.minecraft }) : t("versions.none")}</div>
-    {:else}
-      {#each list.versions as f (vkey(f))}
-        {@const isIn = installed.has(vkey(f))}
-        <div class="ver">
-          <div class="vtext">
-            <div class="vname"><SourceBadges keys={[f.source]} /><span class="name" title={f.filename}>{f.version_name}</span></div>
-            <div class="vmeta">
-              {date(f.published)}{#if detail(f)} · {detail(f)}{/if}
-              {#if !f.url}· <m3e-icon variant="rounded" name="open_in_new"></m3e-icon> {t("versions.websiteOnly")}{/if}
-            </div>
-          </div>
-          {#if isIn}
-            <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{installedText ?? t("common.installed")}</m3e-button>
-          {:else}
-            <m3e-button variant="outlined" size="small" disabled={busy !== null || (kind !== "modpack" && !inst)} onclick={() => install(f)}>
-              {#if busy === vkey(f)}{busyText ?? t("common.installing")}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{action ?? t("common.install")}{/if}
-            </m3e-button>
-          {/if}
-        </div>
-      {/each}
-    {/if}
-  </div>
+  <VersionsList {hit} {kind} {installed} {oninstall} {action} {busyText} {installedText} minecraft={startMc} loader={startLoader} />
 </div>
 
 <style>
   .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .32); animation: fade 200ms; z-index: 10; }
   .dialog {
     position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 64px); padding: 24px 16px 16px; border-radius: 28px;
+    width: min(720px, calc(100vw - 48px)); height: min(720px, calc(100vh - 64px)); padding: 24px 16px 16px; border-radius: 28px;
     background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);
     display: flex; flex-direction: column; gap: 12px;
     animation: rise 400ms cubic-bezier(.2, 1.3, .4, 1);
@@ -117,22 +64,13 @@
   .ph { display: grid; place-items: center; color: var(--md-sys-color-on-surface-variant); }
   .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   h2 { margin: 0; font-size: 22px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .sub { display: flex; align-items: center; gap: 10px; font-size: 13px; flex-wrap: wrap; }
   .link {
     font: inherit; display: inline-flex; align-items: center; gap: 2px; background: none; border: 0; padding: 0; cursor: pointer;
     color: var(--md-sys-color-primary); --m3e-icon-size: 14px;
   }
   .link:hover { text-decoration: underline; }
   .scope { margin: 0; padding: 0 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
-  .notices { margin: 0 8px; padding: 8px 14px; border-radius: 14px; font-size: 13px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
-  .versions { flex: 1; min-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-  .empty { display: grid; place-items: center; padding: 32px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; }
-  .ver { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 16px; transition: background 200ms; }
-  .ver:hover { background: var(--md-sys-color-surface-container-highest); }
-  .vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .vname { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
-  .vmeta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; --m3e-icon-size: 13px; }
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
 </style>

@@ -3,6 +3,7 @@ mod skins;
 mod shortcuts;
 mod crash_cmds;
 mod content_cmds;
+mod browse_cmds;
 mod sources_cmds;
 mod source_tool;
 mod store;
@@ -391,11 +392,17 @@ async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source
 }
 
 /// Versions of a project from every platform in `refs`, newest first; only
-/// ones that fit instance `id` when given.
+/// ones that fit instance `id` when given, else ones for `minecraft` and/or
+/// `loader` when given.
 #[tauri::command]
-async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind: Kind, refs: Vec<content::ProjectRef>) -> Res<content::VersionList> {
-    let inst = match id { Some(id) => Some(Instance::load(&s.paths, &id).map_err(e)?), None => None };
-    Ok(content_api(&s).project_versions(&refs, inst.as_ref(), kind).await)
+async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind: Kind, refs: Vec<content::ProjectRef>,
+                          minecraft: Option<String>, loader: Option<LoaderKind>) -> Res<content::VersionList> {
+    let c = content_api(&s);
+    match id {
+        Some(id) => { let inst = Instance::load(&s.paths, &id).map_err(e)?; Ok(c.project_versions(&refs, Some(&inst), kind).await) }
+        None if minecraft.is_some() || loader.is_some() => Ok(c.filtered_versions(&refs, minecraft.as_deref(), loader, kind).await),
+        None => Ok(c.project_versions(&refs, None, kind).await),
+    }
 }
 
 #[tauri::command]
@@ -740,6 +747,7 @@ pub fn run() {
             crash_cmds::last_crash, crash_cmds::analyze_last_crash, crash_cmds::crash_file,
             content_cmds::content_deps, content_cmds::content_orphans, content_cmds::remove_content_files,
             content_cmds::pack_status, content_cmds::update_pack,
+            browse_cmds::content_categories, browse_cmds::project_details, browse_cmds::version_changelog, browse_cmds::compatible_instances,
             content_cmds::identify_content, content_cmds::classify_dropped, content_cmds::add_content_files, content_cmds::update_counts,
             crash_cmds::previous_log, crash_cmds::logs_folder,
             sources_cmds::list_sources, sources_cmds::add_source, sources_cmds::update_source, sources_cmds::reorder_sources,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { app, init, launch, refreshInstances, toast } from "./lib/state.svelte";
+  import { app, init, launch, leaveInstanceMode, refreshInstances, toast } from "./lib/state.svelte";
   import { api, inTauri, type Dropped, type Kind } from "./lib/api";
   import { packReady } from "./lib/instanceActions";
   import { loadSources, reviewImport, sources } from "./lib/sources.svelte";
@@ -91,6 +91,15 @@
   let dropName = $derived(app.dropTarget ? app.instances.find((i) => i.id === app.dropTarget)?.name : app.view === "library" && app.selected ? app.instances.find((i) => i.id === app.selected)?.name : null);
   let dropping = $state(false);
 
+  /** The rail: Browse opened from it isn't for any instance (and a second click leaves a project page). */
+  function openView(id: typeof app.view) {
+    if (id === "browse") {
+      if (app.view === "browse") app.browse.project = null;
+      else leaveInstanceMode();
+    }
+    app.view = id;
+  }
+
   const nav = [
     { id: "library", icon: "stacks" },
     { id: "browse", icon: "explore" },
@@ -105,7 +114,7 @@
       <div class="traffic-space" data-tauri-drag-region></div>
       <m3e-nav-rail>
         {#each nav as item}
-          <m3e-nav-item selected={app.view === item.id} onclick={() => (app.view = item.id)} role="link" tabindex="0">
+          <m3e-nav-item selected={app.view === item.id} onclick={() => openView(item.id)} role="link" tabindex="0">
             <m3e-icon variant="rounded" slot="icon" name={item.icon}></m3e-icon>
             <m3e-icon variant="rounded" slot="selected-icon" name={item.icon} filled></m3e-icon>
             {t(`nav.${item.id}`)}

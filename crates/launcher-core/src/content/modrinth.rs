@@ -20,7 +20,14 @@ pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
     let mut facets = vec![format!(r#"["project_type:{ptype}"]"#)];
     if let Some(mc) = &q.minecraft { facets.push(format!(r#"["versions:{mc}"]"#)); }
     if (q.kind == Kind::Mod || q.kind == Kind::Modpack)
-        && let Some(l) = q.loader.and_then(loader_slug) { facets.push(format!(r#"["categories:{l}"]"#)); }
+        && let Some(l) = q.loader.and_then(loader_slug) {
+        // Quilt runs Fabric mods too.
+        facets.push(if l == "quilt" { r#"["categories:quilt","categories:fabric"]"#.to_string() } else { format!(r#"["categories:{l}"]"#) });
+    }
+    // Tags: each one must match (one facet group per tag).
+    for c in q.categories.get(&Source::Modrinth).into_iter().flatten() {
+        facets.push(serde_json::to_string(&[format!("categories:{c}")]).unwrap());
+    }
     let url = format!("{API}/search?query={}&facets={}&limit={}&offset={}&index={}",
         enc(&q.text), enc(&format!("[{}]", facets.join(","))), q.limit.clamp(1, 100), q.offset,
         match q.sort() { super::Sort::Downloads => "downloads", super::Sort::Updated => "updated", super::Sort::Relevance => "relevance" });
@@ -60,7 +67,7 @@ pub async fn versions(http: &Http, project: &str, compat: Option<Compat<'_>>, ki
     let mut url = format!("{API}/project/{}/version", enc(project));
     let mut query = vec![];
     if let Some(c) = compat {
-        query.push(format!("game_versions={}", enc(&format!(r#"["{}"]"#, c.minecraft))));
+        if let Some(mc) = c.minecraft { query.push(format!("game_versions={}", enc(&format!(r#"["{mc}"]"#)))); }
         // Quilt can run Fabric mods.
         let loaders = match c.loader {
             Some(LoaderKind::Quilt) => r#"["quilt","fabric"]"#.to_string(),

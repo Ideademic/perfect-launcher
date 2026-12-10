@@ -10,7 +10,7 @@ async fn main() -> Result<()> {
     let paths = paths::Paths::new(std::env::current_dir().unwrap().join("smoke-data"));
     let c = Content::new(http::Http::new(), std::env::args().nth(1));
 
-    let q = SearchQuery { text: "sodium".into(), kind: Kind::Mod, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 5, sort: None };
+    let q = SearchQuery { text: "sodium".into(), kind: Kind::Mod, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 5, sort: None, sources: None, categories: Default::default() };
     let r = c.search(&q).await;
     println!("search: total={} notices={:?}", r.total, r.notices);
     for h in &r.hits {
@@ -18,7 +18,7 @@ async fn main() -> Result<()> {
         for o in &h.others { println!("      also [{:?}] {} ({} downloads) {}", o.source, o.slug, o.downloads, o.id); }
     }
     for text in ["jei", "jade", "create", "waystones"] {
-        let r = c.search(&SearchQuery { text: text.into(), kind: Kind::Mod, minecraft: None, loader: None, offset: 0, limit: 20, sort: None }).await;
+        let r = c.search(&SearchQuery { text: text.into(), kind: Kind::Mod, minecraft: None, loader: None, offset: 0, limit: 20, sort: None, sources: None, categories: Default::default() }).await;
         let both: Vec<String> = r.hits.iter().filter(|h| !h.others.is_empty())
             .map(|h| format!("{} [{:?} {} + {:?} {}]", h.title, h.source, h.slug, h.others[0].source, h.others[0].slug)).collect();
         println!("search {text:?}: {} results, on both: {both:?}", r.hits.len());
@@ -39,7 +39,7 @@ async fn main() -> Result<()> {
     println!("installed Iris; manual={manual:?}");
     for i in Manifest::load(&paths, &inst).items { println!("  {} {} -> {} (dep={})", i.title, i.version_name, i.path, i.dependency); }
 
-    let pack = c.search(&SearchQuery { text: "fabulously optimized".into(), kind: Kind::Modpack, minecraft: None, loader: None, offset: 0, limit: 1, sort: None }).await;
+    let pack = c.search(&SearchQuery { text: "fabulously optimized".into(), kind: Kind::Modpack, minecraft: None, loader: None, offset: 0, limit: 1, sort: None, sources: None, categories: Default::default() }).await;
     if let Some(h) = pack.hits.iter().find(|h| h.source == Source::Modrinth) {
         let imp = modpack::install_from(&c, &paths, &Source::Modrinth, &h.id).await?;
         let mods = std::fs::read_dir(imp.instance.game_dir(&paths).join("mods")).map(|d| d.count()).unwrap_or(0);

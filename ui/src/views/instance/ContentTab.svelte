@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, kindIcon, kindFolder, openUrl, revealPath, type DepInfo, type FileRef, type Hit, type Instance, type InstalledItem,
     type Kind, type LocalFile, type ManualDownload, type PackStatus, type Pending, type PackUpdateResult, type Update } from "../../lib/api";
-  import { app, refreshInstances, toast } from "../../lib/state.svelte";
+  import { app, browseFor, refreshInstances, toast } from "../../lib/state.svelte";
   import { movedToTrash, showInFiles, modKey } from "../../lib/platform";
   import { t, formatList } from "../../lib/i18n/index.svelte";
   import Prompt from "../../components/Prompt.svelte";
@@ -488,7 +488,7 @@
       </div>
     {/each}
     {#if items.length === 0 && local.length === 0 && pending.length === 0}
-      <div class="nolog">{#each t(instance.loader.kind === "vanilla" ? "content.emptyVanilla" : "content.empty", { browse: "\u0000" }).split("\u0000") as part, n}{#if n}<button class="inline" onclick={() => { app.selected = instance.id; app.view = "browse"; }}>{t("content.browseMods")}</button>{/if}{part}{/each}</div>
+      <div class="nolog">{#each t(instance.loader.kind === "vanilla" ? "content.emptyVanilla" : "content.empty", { browse: "\u0000" }).split("\u0000") as part, n}{#if n}<button class="inline" onclick={() => browseFor(instance.id, kindFilter === "all" ? null : kindFilter)}>{t("content.browseMods")}</button>{/if}{part}{/each}</div>
     {:else if order.length === 0}
       <div class="nolog">{t("content.noMatch")} <button class="inline" onclick={() => { query = ""; kindFilter = "all"; onlyDisabled = onlyUpdates = onlyLocal = false; }}>{t("content.showEverything")}</button></div>
     {:else}
@@ -596,7 +596,7 @@
     {:else if items.some((i) => i.project_id)}
       <m3e-button variant="text" size="small" disabled={checking} onclick={checkUpdates}><m3e-icon variant="rounded" slot="icon" name="refresh"></m3e-icon>{t("content.checkForUpdates")}</m3e-button>
     {/if}
-    <m3e-button variant="tonal" size="small" onclick={() => { app.selected = instance.id; app.view = "browse"; }}><m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>{t("content.addContent")}</m3e-button>
+    <m3e-button variant="tonal" size="small" onclick={() => browseFor(instance.id, kindFilter === "all" ? null : kindFilter)}><m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>{t("content.addContent")}</m3e-button>
     <m3e-icon-button aria-label={t("content.moreActions")}>
       <m3e-menu-trigger for="content-more-menu"><m3e-icon variant="rounded" name="more_vert"></m3e-icon></m3e-menu-trigger>
     </m3e-icon-button>

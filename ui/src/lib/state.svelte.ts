@@ -25,8 +25,14 @@ export const app = $state({
   contentAdded: {} as Record<string, number>,
   /** A dialog the detail view should open (asked for by the Library's right-click menu). */
   instanceAction: null as { id: string; action: import("./instanceActions").InstanceAction } | null,
-  /** Browse's search, kept while switching views. `target` is the instance to install into. */
-  browse: { text: "", kind: "mod" as import("./api").Kind, page: 0, target: "", sort: "relevance" as import("./api").SearchSort, allVersions: false },
+  /** Browse's search and filters, kept while switching views. Empty `sources` and null `loader`/`minecraft`
+   *  mean everything. `instance`: filtering for (and installing into) that instance. `project`: the open project page. */
+  browse: {
+    text: "", kind: "mod" as import("./api").Kind, page: 0, sort: "relevance" as import("./api").SearchSort,
+    sources: [] as import("./api").Source[], loader: null as import("./api").LoaderKind | null, minecraft: null as string | null,
+    tags: {} as Record<string, string[]>, instance: null as string | null,
+    project: null as import("./api").Hit | null,
+  },
   /** The Library row files are being dragged over. */
   dropTarget: null as string | null,
   /** Updates available per instance, for the Library's badges. */
@@ -39,6 +45,27 @@ export const app = $state({
   now: Date.now(),
 });
 setInterval(() => (app.now = Date.now()), 20000);
+
+/** Open Browse filtering for instance `id` (its Minecraft version and loader); installs go straight into it. */
+export function browseFor(id: string, kind: import("./api").Kind | null = null) {
+  const inst = app.instances.find((i) => i.id === id);
+  if (!inst) return;
+  const b = app.browse;
+  b.instance = id;
+  const k = kind && kind !== "modpack" ? kind : b.kind === "modpack" ? "mod" : b.kind;
+  if (k !== b.kind) { b.kind = k; b.tags = {}; }
+  b.minecraft = inst.minecraft;
+  b.loader = inst.loader.kind === "vanilla" ? null : inst.loader.kind;
+  b.page = 0; b.project = null;
+  app.view = "browse";
+}
+
+/** Stop filtering for an instance: the version and loader filters go back to everything. */
+export function leaveInstanceMode() {
+  const b = app.browse;
+  if (!b.instance) return;
+  b.instance = null; b.minecraft = null; b.loader = null; b.page = 0;
+}
 
 /** Stop a game; a second press (while it says "Stopping…") force-quits it. */
 export async function stopGame(id: string) {

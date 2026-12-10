@@ -20,3 +20,22 @@ input, textarea { user-select: text; }
 
 /* Dialogs take focus themselves (see lib/dialogKeys.ts) so Enter submits them; no ring for that. */
 [role="dialog"]:focus { outline: none; }
+
+/* Rendered descriptions and changelogs (lib/richText.ts): already sanitized HTML. */
+.rich { line-height: 1.55; color: var(--md-sys-color-on-surface); user-select: text; overflow-wrap: anywhere; }
+.rich > :first-child { margin-top: 0; }
+.rich h1, .rich h2, .rich h3, .rich h4 { line-height: 1.25; margin: 1.2em 0 .5em; font-weight: 600; }
+.rich h1 { font-size: 1.6em; } .rich h2 { font-size: 1.35em; } .rich h3 { font-size: 1.15em; } .rich h4, .rich h5, .rich h6 { font-size: 1em; }
+.rich p, .rich ul, .rich ol, .rich blockquote, .rich pre, .rich table, .rich details { margin: .6em 0; }
+.rich ul, .rich ol { padding-left: 1.4em; }
+.rich img { max-width: 100%; height: auto; border-radius: 8px; vertical-align: middle; }
+.rich a { color: var(--md-sys-color-primary); text-decoration: underline; cursor: pointer; }
+.rich a.embed::before { content: "▶ "; }
+.rich code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; padding: .1em .35em; border-radius: 6px; background: var(--md-sys-color-surface-container-highest); }
+.rich pre { padding: 12px 14px; border-radius: 12px; overflow: auto; background: var(--md-sys-color-surface-container-highest); }
+.rich pre code { padding: 0; background: none; }
+.rich blockquote { padding: 4px 14px; border-left: 4px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); }
+.rich table { border-collapse: collapse; display: block; overflow-x: auto; }
+.rich th, .rich td { padding: 6px 12px; border: 1px solid var(--md-sys-color-outline-variant); }
+.rich hr { border: 0; border-top: 1px solid var(--md-sys-color-outline-variant); margin: 1.2em 0; }
+.rich summary { cursor: pointer; font-weight: 500; }

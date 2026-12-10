@@ -14,7 +14,9 @@ pub const MINECRAFT: u32 = 432;
 
 pub struct Client<'a> { pub http: &'a Http, pub key: &'a str }
 
-fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack => 4471, Kind::ResourcePack => 12, Kind::Shader => 6552, Kind::DataPack => DATA_PACKS } }
+fn enc(s: &str) -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() }
+
+pub(crate) fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack => 4471, Kind::ResourcePack => 12, Kind::Shader => 6552, Kind::DataPack => DATA_PACKS } }
 /// CurseForge's "Data Packs" class.
 pub const DATA_PACKS: u32 = 6945;
 pub fn loader_type(k: LoaderKind) -> Option<u32> {
@@ -54,9 +56,12 @@ impl<'a> Client<'a> {
             class_id(q.kind), url::form_urlencoded::byte_serialize(q.text.as_bytes()).collect::<String>(),
             // 1 relevance ("featured"), 3 last updated, 6 total downloads.
             match q.sort() { super::Sort::Downloads => 6, super::Sort::Updated => 3, super::Sort::Relevance => 1 }, q.limit.clamp(1, 50), q.offset);
-        if let Some(mc) = &q.minecraft { path.push_str(&format!("&gameVersion={mc}")); }
+        if let Some(mc) = &q.minecraft { path.push_str(&format!("&gameVersion={}", enc(mc))); }
         if matches!(q.kind, Kind::Mod | Kind::Modpack)
             && let Some(t) = q.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
+        // Tags: CurseForge category ids (at most 10).
+        let cats: Vec<u64> = q.categories.get(&Source::CurseForge).into_iter().flatten().filter_map(|c| c.parse().ok()).take(10).collect();
+        if !cats.is_empty() { path.push_str(&format!("&categoryIds={}", enc(&serde_json::to_string(&cats).unwrap()))); }
         let r: Data<Vec<Mod>> = self.get(&path).await?;
         let total = r.pagination.map(|p| p.total_count).unwrap_or(0);
         Ok((r.data.into_iter().map(hit).collect(), total))
@@ -64,13 +69,16 @@ impl<'a> Client<'a> {
 
     pub async fn files(&self, project: &str, compat: Option<Compat<'_>>) -> Result<Vec<FileRef>> {
         let mut path = format!("/mods/{project}/files?pageSize=50");
+        let quilt = compat.is_some_and(|c| c.loader == Some(LoaderKind::Quilt));
         if let Some(c) = compat {
-            path.push_str(&format!("&gameVersion={}", c.minecraft));
-            if let Some(t) = c.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
+            if let Some(mc) = c.minecraft { path.push_str(&format!("&gameVersion={}", enc(mc))); }
+            // Quilt runs Fabric mods too: ask for any loader and keep both below.
+            if !quilt && let Some(t) = c.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
         }
         let r: Data<Vec<File>> = self.get(&path).await?;
         let page = format!("https://www.curseforge.com/projects/{project}");
-        Ok(r.data.into_iter().map(|f| file_ref(f, &page)).collect())
+        Ok(r.data.into_iter().map(|f| file_ref(f, &page))
+            .filter(|f| !quilt || f.loaders.is_empty() || f.loaders.iter().any(|l| l == "quilt" || l == "fabric")).collect())
     }
 
     pub async fn file(&self, project: &str, file: &str) -> Result<FileRef> {
@@ -154,7 +162,7 @@ pub(crate) async fn fingerprints(c: &Client<'_>, fps: &[u32]) -> Result<std::col
     Ok(out)
 }
 
-fn hit(m: Mod) -> Hit {
+pub(crate) fn hit(m: Mod) -> Hit {
     Hit {
         source: Source::CurseForge, id: m.id.to_string(), slug: m.slug.clone(), title: m.name, summary: m.summary,
         author: m.authors.first().map(|a| a.name.clone()).unwrap_or_default(),

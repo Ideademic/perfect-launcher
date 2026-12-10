@@ -185,6 +185,35 @@ impl Snapshot {
         }
     }
 
+    /// A project's categories: its own and the index's.
+    fn categories_of<'a>(&'a self, e: &'a Entry) -> HashSet<&'a str> {
+        let ix = self.hits.iter().find(|h| h.project_id == e.project.id);
+        e.project.categories.iter().chain(ix.into_iter().flat_map(|h| h.categories.iter())).map(String::as_str).collect()
+    }
+
+    /// Every category used by projects of `kind`, sorted.
+    pub fn categories(&self, kind: Kind) -> Vec<String> {
+        let mut all: Vec<String> = self.projects.values().filter(|e| Self::is_kind(e, kind))
+            .flat_map(|e| self.categories_of(e).into_iter().map(String::from).collect::<Vec<_>>())
+            .filter(|c| !c.trim().is_empty()).collect();
+        all.sort_by_key(|c| c.to_lowercase());
+        all.dedup();
+        all
+    }
+
+    /// A project's page details (description is Markdown).
+    pub fn entry_of(&self, project: &str) -> Option<&Entry> { self.entry(project) }
+
+    /// A version's changelog (Markdown), "" when it has none.
+    pub fn changelog(&self, project: &str, version: &str) -> Option<String> {
+        self.entry(project)?.versions.iter().find(|v| v.id == version).map(|v| v.changelog.clone())
+    }
+
+    /// The project with this id or slug as a search hit, when it's of `kind`.
+    pub fn hit_of_kind(&self, source: &Source, page: &str, project: &str, kind: Kind) -> Option<Hit> {
+        self.entry(project).filter(|e| Self::is_kind(e, kind)).map(|e| self.hit(e, source, page))
+    }
+
     /// One project as a search hit.
     pub fn project_hit(&self, source: &Source, page: &str, project: &str) -> Option<Hit> { self.entry(project).map(|e| self.hit(e, source, page)) }
 
@@ -197,7 +226,12 @@ impl Snapshot {
             Some(k) => loader_slug(k).into_iter().collect(),
             None => vec![],
         };
+        let want_tags: Vec<&str> = q.categories.get(source).into_iter().flatten().map(String::as_str).collect();
         let mut found: Vec<(u32, &Entry)> = self.projects.values().filter(|e| Self::is_kind(e, q.kind)).filter_map(|e| {
+            if !want_tags.is_empty() {
+                let has = self.categories_of(e);
+                if !want_tags.iter().all(|t| has.contains(t)) { return None; }
+            }
             let (mc, loaders) = Self::tags(e);
             if let Some(v) = &q.minecraft && !mc.is_empty() && !mc.contains(v.as_str()) { return None; }
             if !want_loaders.is_empty() && !loaders.is_empty() && !want_loaders.iter().any(|l| loaders.contains(l)) { return None; }
@@ -246,7 +280,7 @@ impl Snapshot {
         let datapack = kind == Kind::DataPack;
         let mut out: Vec<FileRef> = e.versions.iter().filter(|v| {
             if let Some(c) = compat {
-                if !v.game_versions.is_empty() && !v.game_versions.iter().any(|g| g == c.minecraft) { return false; }
+                if let Some(mc) = c.minecraft && !v.game_versions.is_empty() && !v.game_versions.iter().any(|g| g == mc) { return false; }
                 let ok = |l: &str| v.loaders.iter().any(|x| x == l);
                 match c.loader {
                     Some(LoaderKind::Quilt) if !v.loaders.is_empty() && !(ok("quilt") || ok("fabric")) => return false,

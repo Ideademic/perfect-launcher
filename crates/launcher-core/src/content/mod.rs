@@ -1,6 +1,7 @@
 //! Mods, resource packs, shaders and modpacks from Modrinth and CurseForge,
 //! behind one set of types so the UI shows a single combined list.
 
+pub mod browse;
 pub mod curseforge;
 pub mod custom;
 pub mod dropped;
@@ -98,6 +99,15 @@ pub struct SearchQuery {
     /// "relevance" (the default), "downloads" or "updated".
     #[serde(default)]
     pub sort: Option<String>,
+    /// Only these sources' results (None: every enabled source). Other
+    /// sources are still asked whether they have the same projects (badges).
+    #[serde(default)]
+    pub sources: Option<Vec<Source>>,
+    /// Tags per source (Modrinth category names, CurseForge category ids,
+    /// a custom source's categories): results must have all of a source's
+    /// tags, and once any tag is picked only sources with tags are searched.
+    #[serde(default)]
+    pub categories: std::collections::BTreeMap<Source, Vec<String>>,
 }
 
 /// How a search is ordered on both sites.
@@ -105,6 +115,19 @@ pub struct SearchQuery {
 pub enum Sort { Relevance, Downloads, Updated }
 
 impl SearchQuery {
+    /// Everything of `kind` matching `text`, first page of 20.
+    pub fn new(text: &str, kind: Kind) -> Self {
+        SearchQuery { text: text.into(), kind, minecraft: None, loader: None, offset: 0, limit: 20, sort: None, sources: None, categories: Default::default() }
+    }
+
+    /// The sources this query searches, out of `order` (enabled, by priority).
+    pub fn searched(&self, order: &[Source]) -> Vec<Source> {
+        let tagged = self.categories.values().any(|v| !v.is_empty());
+        order.iter().filter(|s| self.sources.as_ref().is_none_or(|w| w.contains(s)))
+            .filter(|s| !tagged || self.categories.get(s).is_some_and(|v| !v.is_empty()))
+            .cloned().collect()
+    }
+
     pub fn sort(&self) -> Sort {
         match self.sort.as_deref() {
             Some("downloads") => Sort::Downloads,
@@ -159,6 +182,10 @@ pub struct VersionList {
 pub struct SearchResults {
     pub hits: Vec<Hit>,
     pub total: u64,
+    /// A source has more results after this page (paging; grouping and
+    /// other-source lookups change how many hits there are).
+    #[serde(default)]
+    pub has_more: bool,
     /// Per-source problems (e.g. CurseForge key missing); the other source still returns.
     pub notices: Vec<String>,
 }
@@ -538,9 +565,9 @@ pub fn group_hits(hits: Vec<Hit>, order: &[Source]) -> Vec<Hit> {
     }).collect()
 }
 
-/// What versions must work with: a Minecraft version and, for mods, a loader.
+/// What versions must work with: a Minecraft version (any when None) and, for mods, a loader.
 #[derive(Debug, Clone, Copy)]
-pub struct Compat<'a> { pub minecraft: &'a str, pub loader: Option<LoaderKind> }
+pub struct Compat<'a> { pub minecraft: Option<&'a str>, pub loader: Option<LoaderKind> }
 
 impl<'a> Compat<'a> {
     /// Resource packs, shaders and data packs don't depend on the mod loader, and modpacks
@@ -549,7 +576,7 @@ impl<'a> Compat<'a> {
         if kind == Kind::Modpack { return None; }
         let i = inst?;
         let loader = Some(i.loader.kind).filter(|k| kind == Kind::Mod && *k != LoaderKind::Vanilla);
-        Some(Compat { minecraft: &i.minecraft, loader })
+        Some(Compat { minecraft: Some(&i.minecraft), loader })
     }
 }
 
@@ -656,12 +683,17 @@ impl Content {
     }
 
     pub async fn search(&self, q: &SearchQuery) -> SearchResults {
-        let results = futures::future::join_all(self.order.iter().map(|s| self.search_one(s, q))).await;
+        let searched = q.searched(&self.order);
+        let results = futures::future::join_all(searched.iter().map(|s| self.search_one(s, q))).await;
         let mut out = SearchResults::default();
         let mut lists = vec![];
-        for (s, r) in self.order.iter().zip(results) {
+        for (s, r) in searched.iter().zip(results) {
             match r {
-                Ok((h, t)) => { out.total += t; lists.push(h) }
+                Ok((h, t)) => {
+                    out.total += t;
+                    if u64::from(q.offset) + (h.len() as u64) < t && !h.is_empty() { out.has_more = true; }
+                    lists.push(h)
+                }
                 // No CurseForge key: just Modrinth (and the rest), as before.
                 Err(e) => out.notices.push(prefixed(&self.name_of(s), e)),
             }
@@ -669,6 +701,8 @@ impl Content {
         let max = lists.iter().map(Vec::len).max().unwrap_or(0);
         for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
         out.hits = group_hits(out.hits, &self.order);
+        // A project on several sources may have made only one source's page: look for it on the others.
+        out.hits = self.enrich(std::mem::take(&mut out.hits), q.kind).await;
         // Every source sorted by downloads: one list by downloads too (stable, so ties keep the interleave).
         if q.sort() == Sort::Downloads { out.hits.sort_by_key(|h| std::cmp::Reverse(h.downloads)); }
         out
@@ -1128,7 +1162,7 @@ mod tests {
         let inst = Instance::new(&paths, "T", "1.21.4", Loader { kind: LoaderKind::Fabric, version: None });
         assert_eq!(Compat::of(Some(&inst), Kind::Mod).unwrap().loader, Some(LoaderKind::Fabric));
         assert_eq!(Compat::of(Some(&inst), Kind::ResourcePack).unwrap().loader, None);
-        assert_eq!(Compat::of(Some(&inst), Kind::Shader).unwrap().minecraft, "1.21.4");
+        assert_eq!(Compat::of(Some(&inst), Kind::Shader).unwrap().minecraft, Some("1.21.4"));
         assert!(Compat::of(Some(&inst), Kind::Modpack).is_none());
         assert!(Compat::of(None, Kind::Mod).is_none());
     }

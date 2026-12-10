@@ -148,7 +148,7 @@ fn fabric_instance(paths: &Paths) -> Instance {
 }
 
 fn q(kind: Kind, text: &str) -> SearchQuery {
-    SearchQuery { text: text.into(), kind, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 20, sort: None }
+    SearchQuery { text: text.into(), kind, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 20, sort: None, sources: None, categories: Default::default() }
 }
 
 // ---------- tests ----------

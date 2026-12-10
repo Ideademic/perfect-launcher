@@ -82,7 +82,30 @@ export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shade
 /** The game-dir folder a kind of content goes in. */
 export const kindFolder = (k: string) => (k === "resourcepack" ? "resourcepacks" : k === "shader" ? "shaderpacks" : k === "datapack" ? "datapacks" : "mods");
 export type SearchSort = "relevance" | "downloads" | "updated";
-export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number; sort?: SearchSort }
+/** `sources`: only these sources' results (null: all enabled). `categories`: tags per Source key; a source's
+ *  results must have all of its tags, and once any tag is picked only sources with tags are searched. */
+export interface SearchQuery {
+  text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number; sort?: SearchSort;
+  sources?: Source[] | null; categories?: Partial<Record<Source, string[]>>;
+}
+/** A tag to filter by. `id` is what search takes; `group` heads tags of one kind ("features", a parent category). */
+export interface Category { id: string; name: string; group: string | null }
+export interface SourceCategories { source: Source; categories: Category[] }
+export interface CategoryList { sources: SourceCategories[]; notices: string[] }
+/** Markdown (Modrinth, custom sources) or HTML (CurseForge), not yet sanitized. */
+export interface RichText { text: string; format: "markdown" | "html" }
+export interface GalleryImage { url: string; thumbnail: string; title: string; description: string }
+export interface ProjectLink { kind: "website" | "source" | "issues" | "wiki" | "discord" | "donation"; url: string }
+/** A project page from one source: Modrinth when the project is there, else CurseForge, else a custom source. */
+export interface ProjectPage {
+  source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null;
+  body: string; body_format: "markdown" | "html"; gallery: GalleryImage[]; links: ProjectLink[]; categories: string[];
+  downloads: number; followers: number | null; published: string; updated: string;
+  license: { id: string; name: string; url: string | null } | null; client_side: string | null; server_side: string | null; notices: string[];
+}
+/** For one instance: the version it would get (null: none fits) and what it has installed. */
+export interface InstanceFit { instance: string; file: FileRef | null; installed: { source: Source; version_id: string; version_name: string } | null }
+export interface Compatibility { instances: InstanceFit[]; versions: FileRef[]; notices: string[] }
 /** Untracked files that were identified on Modrinth or CurseForge (now tracked). */
 export interface Identified { items: InstalledItem[]; notices: string[] }
 /** A dropped file: `kind` is what's inside, or null with `could_be` when that's unclear. */
@@ -99,7 +122,8 @@ export interface FileRef {
   published: string; game_versions: string[]; loaders: string[]; sha512?: string | null; external_deps?: ProjectRef[];
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
-export interface SearchResults { hits: Hit[]; total: number; notices: string[] }
+/** `has_more`: a source has results after this page. */
+export interface SearchResults { hits: Hit[]; total: number; has_more: boolean; notices: string[] }
 /** `requires`: project ids (on `source`) the installed version needs. */
 export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null; requires: string[] }
 export interface LocalFile { name: string; kind: Kind; path: string }
@@ -349,8 +373,18 @@ export const api = {
   /** `version` picks a specific version (newest compatible when null); `others` are the same project on the other platform, replaced if installed. */
   installContent: (id: string, source: Source, project: string, title: string, kind: Kind, version: string | null = null, others: ProjectRef[] = []) =>
     invoke<ManualDownload[]>("install_content", { id, source, project, title, kind, version, others }),
-  /** Versions from every platform in `refs`, newest first; only ones that fit instance `id` when given. */
-  contentVersions: (id: string | null, kind: Kind, refs: ProjectRef[]) => invoke<VersionList>("content_versions", { id, kind, refs }),
+  /** Versions from every platform in `refs`, newest first; only ones that fit instance `id` when given,
+   *  else ones for `minecraft` and/or `loader` when given. */
+  contentVersions: (id: string | null, kind: Kind, refs: ProjectRef[], minecraft: string | null = null, loader: LoaderKind | null = null) =>
+    invoke<VersionList>("content_versions", { id, kind, refs, minecraft, loader }),
+  /** Tags each enabled source has for `kind` (cached). */
+  contentCategories: (kind: Kind) => invoke<CategoryList>("content_categories", { kind }),
+  /** A project's page (Modrinth first, then CurseForge, then custom sources). */
+  projectDetails: (kind: Kind, refs: ProjectRef[]) => invoke<ProjectPage>("project_details", { kind, refs }),
+  /** A version's changelog, or null. */
+  versionChangelog: (source: Source, project: string, version: string) => invoke<RichText | null>("version_changelog", { source, project, version }),
+  /** Every instance with the version of the project it would get and what it has; only `version` when given. */
+  compatibleInstances: (kind: Kind, refs: ProjectRef[], version: FileRef | null = null) => invoke<Compatibility>("compatible_instances", { kind, refs, version }),
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
   /** Disable (adds ".disabled") or enable a content file, installed or local; returns its new path. */
   setContentEnabled: (id: string, path: string, enabled: boolean) => invoke<string>("set_content_enabled", { id, path, enabled }),

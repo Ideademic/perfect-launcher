@@ -2,6 +2,7 @@
 import { mockSkinFor, skinHandlers } from "./mockSkinHandlers";
 import { mockPending, sourceHandlers } from "./mockSources";
 import { toolHandlers } from "./mockSourceTool";
+import { browseHandlers } from "./mockBrowse";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
@@ -89,43 +90,6 @@ function orphansOf(items: any[], source: string, requires: string[]) {
   }
   return all.filter((o) => picked.has(o.path));
 }
-// [source, id, title, author, summary, downloads, the same project on the other platform]
-type FakeRef = { source: string; id: string; downloads: number };
-const fakeHits: [string, string, string, string, string, number, (FakeRef | FakeRef[])?][] = [
-  ["modrinth", "AANobbMI", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6, [{ source: "curseforge", id: "394468", downloads: 41e6 }, { source: "custom:friends-mods", id: "sodium", downloads: 12 }]],
-  ["custom:friends-mods", "glow", "Glow Mod", "friend", "Glowing blocks for our server. From Friends' Mods, a private GitHub source.", 41],
-  ["curseforge", "238222", "Just Enough Items (JEI)", "mezz", "View Items and Recipes", 410e6, { source: "modrinth", id: "u6dRKJwZ", downloads: 12e6 }],
-  ["modrinth", "YL57xq9U", "Iris Shaders", "coderbot", "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", 61e6],
-  ["curseforge", "324717", "Jade 🔍", "Snownee", "Shows information about what you are looking at. (Hwyla/Waila fork)", 220e6],
-  ["modrinth", "gvQqBUqZ", "Lithium", "jellysquid3", "No-compromises game logic optimization mod.", 52e6, { source: "curseforge", id: "360438", downloads: 30e6 }],
-  ["curseforge", "328085", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
-  ["modrinth", "mOgUt4GM", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
-  ["curseforge", "245755", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
-];
-const fakeModpacks: typeof fakeHits = [
-  ["curseforge", "542763", "Create: Above and Beyond", "simibubi", "Engineer your way through a world of automation.", 9e6],
-  ["modrinth", "1KVo5zza", "Fabulously Optimized", "robotkoer", "Improve your graphics and performance with this simple modpack.", 14e6],
-  ["custom:friends-mods", "friends-pack", "Friends Pack", "friend", "Our server's modpack, from Friends' Mods.", 7],
-];
-const fakeDataPacks: typeof fakeHits = [
-  ["modrinth", "8oi3bsk5", "Terralith", "Stardust Labs", "Explore almost 100 new biomes consisting of both realism and light fantasy, using just Vanilla blocks.", 9e6, { source: "curseforge", id: "513688", downloads: 6e6 }],
-  ["modrinth", "tpehi7ww", "Dungeons and Taverns", "nova", "Adds new structures to the game, while keeping the vanilla style.", 4e6],
-  ["curseforge", "561539", "Incendium", "Stardust Labs", "A Nether overhaul that adds new biomes, structures, mobs and items.", 3e6],
-];
-/** Mock: a few versions per platform, CurseForge ones shifted so the merged list interleaves. */
-function fakeVersions(source: string, id: string, minecraft: string, loader: string | null) {
-  const count = source === "modrinth" ? 5 : 4;
-  return Array.from({ length: count }, (_, n) => {
-    const name = `${source === "modrinth" ? "mc" : ""}${minecraft}-0.${6 - n}.${source === "modrinth" ? 2 : 1}`;
-    return {
-      source, project_id: id, version_id: `${source}-${id}-${n}`, version_name: source === "modrinth" ? name : `${name} (${loader ?? "Any"})`,
-      filename: `mod-${name}.jar`, url: n === 2 && source === "curseforge" ? null : "#", sha1: null, size: 1e6, required_deps: [],
-      page: "#", published: new Date(now - 86400e3 * (n * 20 + (source === "curseforge" ? 9 : 0))).toISOString(),
-      game_versions: [minecraft], loaders: loader ? [loader] : [],
-    };
-  });
-}
-
 const loaderNames: Record<string, string> = { vanilla: "Minecraft", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" };
 const targetLabel = (minecraft: string, kind: string) => `${loaderNames[kind] ?? kind} ${minecraft}`;
 /** Mock: what changing an instance's version would do. Every status shows up with the sample content. */
@@ -287,7 +251,9 @@ const crashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 let javaInstalled = false;
 const MOCK_PACK_SIZE = 6 * 1024 * 1024;
 const images: Record<string, string> = {};
+const browse = browseHandlers({ instances: () => instances, content });
 const handlers: Record<string, (a: any) => unknown> = {
+  ...browse,
   get_settings: () => structuredClone(settings),
   list_system_javas: () => [
     { path: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java", home: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home", major: 25, version: "25.0.5", vendor: "Eclipse Adoptium", arch: "aarch64", source: "/Library/Java/JavaVirtualMachines" },
@@ -377,22 +343,10 @@ const handlers: Record<string, (a: any) => unknown> = {
     path: `/instances/${id}/minecraft/${file}`,
     text: "---- Minecraft Crash Report ----\n// Mock crash report\n\nDescription: Unexpected error\n\njava.lang.RuntimeException: Mixin transformation failed\n\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)\n",
   }),
-  search_content: ({ query }) => ({
-    hits: (query.kind === "datapack" ? fakeDataPacks : query.kind === "modpack" ? fakeModpacks : fakeHits).filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
-      .map(([source, id, title, author, summary, downloads, other]) => ({
-        source, id, slug: id, title, author, summary, downloads: downloads + [other ?? []].flat().reduce((n, o) => n + o.downloads, 0), icon: null, url: "#",
-        others: [other ?? []].flat().map((o) => ({ ...o, slug: o.id, url: "#" })),
-      })).sort((a, b) => (query.sort === "downloads" ? b.downloads - a.downloads : query.sort === "updated" ? a.title.localeCompare(b.title) : 0)),
-    total: 8, notices: [],
-  }),
-  content_versions: async ({ id, kind, refs }) => {
-    await new Promise((r) => setTimeout(r, 500));
-    if (kind === "modpack" && refs[0]?.id === "542763") return { versions: structuredClone(packVersions), notices: [] };
-    const inst = id ? instances.find((i) => i.id === id) : null;
-    const loader = kind === "mod" && inst && inst.loader.kind !== "vanilla" ? inst.loader.kind : null;
-    const versions = refs.flatMap((r: any) => fakeVersions(r.source, r.id, inst?.minecraft ?? "1.21.4", loader))
-      .sort((a: any, b: any) => b.published.localeCompare(a.published));
-    return { versions, notices: [] };
+  content_versions: async (args) => {
+    // The create-pack instance's pack has its own fixed versions (see packVersions).
+    if (args.kind === "modpack" && args.refs[0]?.id === "542763") { await new Promise((r) => setTimeout(r, 400)); return { versions: structuredClone(packVersions), notices: [] }; }
+    return browse.content_versions(args);
   },
   list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []), pending: structuredClone(mockPending[id] ?? []) }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
