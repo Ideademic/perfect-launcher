@@ -332,23 +332,33 @@ fn file_name(path: &str) -> String { path.rsplit('/').next().unwrap_or(path).to_
 async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: &Path, origin: Option<&Origin>) -> Result<Imported> {
     let mut inst = Instance::new(paths, &p.name, &p.minecraft, p.loader.clone());
     inst.source = origin.map(Origin::tag);
+    // Saving first claims the id; a failure below removes the half-made instance again.
     inst.save(paths)?;
-    let game = inst.game_dir(paths);
-    let mut jobs = vec![];
-    let mut manual = vec![];
-    let mut manifest = Manifest::default();
-    for f in &p.files {
-        match &f.url {
-            Some(url) => jobs.push(pack_job(c, f, url, game.join(&f.path))),
-            None => manual.push((file_name(&f.path), f.page.clone())),
+    let r = async {
+        let game = inst.game_dir(paths);
+        let mut jobs = vec![];
+        let mut manual = vec![];
+        let mut manifest = Manifest::default();
+        for f in &p.files {
+            match &f.url {
+                Some(url) => jobs.push(pack_job(c, f, url, game.join(&f.path))),
+                None => manual.push((file_name(&f.path), f.page.clone())),
+            }
+            manifest.items.push(f.item.clone());
         }
-        manifest.items.push(f.item.clone());
+        download_all(&c.http, jobs, 12, None).await?;
+        for o in &p.overrides { write_override(&mut z, o, &game, file)?; }
+        manifest.save(paths, &inst)?;
+        p.record(origin).save(paths, &inst)?;
+        Ok(manual)
+    }.await;
+    match r {
+        Ok(manual) => Ok(Imported { instance: inst, manual }),
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(paths.instance_dir(&inst.id));
+            Err(err)
+        }
     }
-    download_all(&c.http, jobs, 12, None).await?;
-    for o in &p.overrides { write_override(&mut z, o, &game, file)?; }
-    manifest.save(paths, &inst)?;
-    p.record(origin).save(paths, &inst)?;
-    Ok(Imported { instance: inst, manual })
 }
 
 /// Download a pack version into the cache; the caller removes it.
@@ -657,21 +667,39 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     let new_overrides = p.override_entries();
     let oplan = plan_overrides(old_overrides.as_deref(), &new_overrides, &disk);
 
-    // New files first: if a download fails, nothing has been removed yet.
+    // New files first: if a download fails, nothing has been removed yet. A
+    // changed file at the same path downloads beside it and replaces it after.
+    let staging = paths.instance_dir(&inst.id).join(".perfectlauncher").join("staging")
+        .join(format!("pack-{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()));
     let mut jobs = vec![];
+    let mut swaps = vec![];
     let mut manual = vec![];
     for (n, dest) in &plan.download {
         let f = &p.files[*n];
         match &f.url {
             Some(url) => {
-                // The downloader trusts a file of the right size; this one is known to differ.
-                if disk(dest).is_some() { remove_any(&game, dest); }
-                jobs.push(pack_job(c, f, url, game.join(dest)));
+                if std::fs::symlink_metadata(game.join(dest)).is_ok() {
+                    let tmp = staging.join(format!("{}-{}", swaps.len(), file_name(dest)));
+                    jobs.push(pack_job(c, f, url, tmp.clone()));
+                    swaps.push((tmp, dest.clone()));
+                } else {
+                    jobs.push(pack_job(c, f, url, game.join(dest)));
+                }
             }
             None => manual.push((file_name(&f.path), f.page.clone())),
         }
     }
-    download_all(&c.http, jobs, 12, None).await?;
+    if let Err(err) = download_all(&c.http, jobs, 12, None).await {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+    let swapped = swaps.iter().try_for_each(|(tmp, dest)| {
+        remove_any(&game, dest);
+        std::fs::rename(tmp, game.join(dest)).at(game.join(dest))
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Some(parent) = staging.parent() { let _ = std::fs::remove_dir(parent); }
+    swapped?;
     for rel in &plan.delete { remove_any(&game, rel); }
     for &n in &oplan.write { write_override(&mut z, &p.overrides[n], &game, zip)?; }
     for rel in &oplan.delete { remove_any(&game, rel); }
@@ -833,24 +861,7 @@ mod tests {
     }
 
     /// Serve files by URL path on localhost.
-    fn serve(files: HashMap<String, Vec<u8>>) -> String {
-        use std::io::Write;
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for s in l.incoming() {
-                let Ok(mut s) = s else { continue };
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_string();
-                let body = files.get(&path).cloned().unwrap_or_default();
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = s.write_all(&body);
-            }
-        });
-        format!("http://127.0.0.1:{port}")
-    }
+    use super::super::tests::serve;
 
     fn sha1_hex(b: &[u8]) -> String { sha1_of(&mut &b[..]).unwrap() }
 
@@ -930,6 +941,29 @@ mod tests {
         let rec = PackRecord::load(&paths, &inst).unwrap();
         assert_eq!(rec.version_name.as_deref(), Some("2.0"));
         assert_eq!(rec.overrides.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn failed_downloads_leave_things_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("data"));
+        let base = serve(HashMap::from([("a1".to_string(), b"a one".to_vec()), ("b1".into(), b"b one".to_vec())]));
+        // "missing" isn't served, so its checksum fails.
+        let broken = make_pack(dir.path(), "broken", "1.21.1", &base, &[("mods/a.jar", "a1", b"a one"), ("mods/m.jar", "missing", b"m")], &[]);
+        let c = Content { http: crate::http::Http::new(), curseforge_key: None };
+        assert!(import_file(&c, &paths, &broken).await.is_err());
+        assert!(Instance::list(&paths).is_empty(), "a failed import leaves no half instance");
+
+        let v1 = make_pack(dir.path(), "v1", "1.21.1", &base, &[("mods/b.jar", "b1", b"b one")], &[]);
+        let inst = import_file(&c, &paths, &v1).await.unwrap().instance;
+        // v2 changes b.jar (same path) to a file that can't be downloaded.
+        let v2 = make_pack(dir.path(), "v2", "1.21.1", &base, &[("mods/b.jar", "missing", b"b two")], &[]);
+        let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
+            filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
+            published: String::new(), game_versions: vec![], loaders: vec![] };
+        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Source::Modrinth, "proj", None, &target, "1.0".into()).await;
+        assert!(r.is_err());
+        assert_eq!(std::fs::read(inst.game_dir(&paths).join("mods/b.jar")).unwrap(), b"b one");
     }
 
     #[test]

@@ -59,11 +59,7 @@ pub fn on_second_instance(app: &tauri::AppHandle, argv: Vec<String>) {
     }
     // Come forward so the launch progress (or a "no longer exists" message) is seen.
     // With "Hide while playing" the window hides again once the game starts.
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    crate::window::show_main(app);
 }
 
 /// Pending launch requests; the UI calls this on start and on each "launch-request" event.
@@ -120,9 +116,11 @@ fn remember(paths: &Paths, id: &str, path: &Path) {
 }
 
 /// Delete the shortcuts made for instance `id` (called before the instance is deleted).
+/// Only ones that still launch exactly this instance: a copied list, or a
+/// shortcut since replaced by someone else's file, is left alone.
 pub fn remove_all(paths: &Paths, id: &str) {
     for p in load_list(paths, id) {
-        if is_ours(&p) {
+        if is_ours(&p, id) {
             let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
         }
     }
@@ -130,13 +128,37 @@ pub fn remove_all(paths: &Paths, id: &str) {
 
 const SHORTCUT_ID_PREFIX: &str = "com.ideademic.perfect-launcher.shortcut.";
 
-/// Only touch files this feature made: our .app bundles, or .lnk files.
-fn is_ours(p: &Path) -> bool {
+/// Whether `p` is a shortcut this feature made for instance `id`: our .app
+/// bundle naming that instance, or a .lnk to our program with `--launch <id>`.
+fn is_ours(p: &Path, id: &str) -> bool {
     match p.extension().and_then(|e| e.to_str()) {
-        Some("app") => std::fs::read_to_string(p.join("Contents/Info.plist")).is_ok_and(|s| s.contains(SHORTCUT_ID_PREFIX)),
-        Some("lnk") => p.is_file(),
+        Some("app") => {
+            let plist = std::fs::read_to_string(p.join("Contents/Info.plist")).unwrap_or_default();
+            plist.contains(SHORTCUT_ID_PREFIX) && plist_instance(&plist).as_deref() == Some(id)
+        }
+        #[cfg(windows)]
+        Some("lnk") => win::lnk_launches(p, id),
         _ => false,
     }
+}
+
+/// The `PerfectLauncherInstance` value of a shortcut's Info.plist.
+fn plist_instance(plist: &str) -> Option<String> {
+    let rest = plist.split("<key>PerfectLauncherInstance</key>").nth(1)?;
+    let v = rest.trim_start().strip_prefix("<string>")?.split("</string>").next()?;
+    Some(v.replace("&quot;", "\"").replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&"))
+}
+
+/// `<dir>/<name><ext>`, or `<name> (2)<ext>` and so on when that's taken by
+/// something that isn't this instance's own shortcut.
+fn free_path(dir: &Path, name: &str, ext: &str, id: &str) -> PathBuf {
+    let mut p = dir.join(format!("{name}{ext}"));
+    let mut n = 2;
+    while p.exists() && !is_ours(&p, id) {
+        p = dir.join(format!("{name} ({n}){ext}"));
+        n += 1;
+    }
+    p
 }
 
 /// A file name from the instance name: no path separators or characters Windows forbids.
@@ -244,15 +266,12 @@ pub(crate) mod mac {
 "#, prefix = SHORTCUT_ID_PREFIX, bid = xml_escape(&bundle_part(&inst.id)), name = xml_escape(&inst.name), id = xml_escape(&inst.id))
     }
 
-    /// Write `<dir>/<instance name>.app`. Replaces an earlier shortcut of ours with that name,
-    /// but never someone else's app.
+    /// Write `<dir>/<instance name>.app`. Replaces this instance's earlier shortcut with that
+    /// name; anything else there (another app, another instance's shortcut) gets a " (2)" name instead.
     pub fn create_app(dir: &Path, inst: &Instance, app_bundle_id: &str, png: Option<&[u8]>) -> Res<PathBuf> {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
-        let app = dir.join(format!("{}.app", file_name(&inst.name)));
+        let app = free_path(dir, &file_name(&inst.name), ".app", &inst.id);
         if app.exists() {
-            if !is_ours(&app) {
-                return Err(format!("There's already an app called “{}” there.", app.file_name().unwrap().to_string_lossy()));
-            }
             std::fs::remove_dir_all(&app).map_err(|e| format!("Couldn't replace the old shortcut: {e}"))?;
         }
         let fail = |e: std::io::Error| format!("Couldn't create the shortcut: {e}");
@@ -322,10 +341,37 @@ mod win {
         ico
     }
 
+    /// What a .lnk points at: (target path, arguments), read through WScript.Shell.
+    fn lnk_info(lnk: &Path) -> Option<(String, String)> {
+        let script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:PL_LNK); \
+                      [Console]::Out.Write($s.TargetPath + [char]10 + $s.Arguments)";
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .env("PL_LNK", lnk)
+            .creation_flags(launcher_core::platform::CREATE_NO_WINDOW)
+            .output().ok()?;
+        if !out.status.success() { return None; }
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let (target, args) = text.split_once('\n')?;
+        Some((target.trim().to_string(), args.trim().to_string()))
+    }
+
+    /// A .lnk to Perfect Launcher that launches instance `id`.
+    pub fn lnk_launches(lnk: &Path, id: &str) -> bool {
+        if !lnk.is_file() { return false; }
+        let Some((target, args)) = lnk_info(lnk) else { return false };
+        let ours = std::env::current_exe().ok().is_some_and(|exe| {
+            let t = Path::new(&target);
+            t == exe.as_path() || t.file_name().zip(exe.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        });
+        ours && super::launch_arg(args.split_whitespace().map(|a| a.trim_matches('"').to_string())).as_deref() == Some(id)
+    }
+
     pub fn create_lnk(dir: &Path, paths: &Paths, inst: &Instance, png: Option<&[u8]>) -> Res<PathBuf> {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
         let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Perfect Launcher's program file: {e}"))?;
-        let lnk = dir.join(format!("{}.lnk", file_name(&inst.name)));
+        // Never overwrite a shortcut that isn't this instance's own.
+        let lnk = super::free_path(dir, &file_name(&inst.name), ".lnk", &inst.id);
         let icon = match png {
             Some(png) => {
                 let f = paths.instance_dir(&inst.id).join(".perfectlauncher").join("shortcut.ico");
@@ -377,6 +423,13 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_instance_from_a_plist() {
+        let inst = Instance::new(&Paths::new(std::env::temp_dir()), "A & B", "1.21.4", launcher_core::instance::Loader { kind: launcher_core::instance::LoaderKind::Vanilla, version: None });
+        assert_eq!(plist_instance(&mac::info_plist(&inst)).as_deref(), Some(inst.id.as_str()));
+        assert_eq!(plist_instance("<plist></plist>"), None);
+    }
+
+    #[test]
     fn script_quotes_id() {
         let s = mac::script("com.ideademic.perfect-launcher", "it's");
         assert!(s.contains("open -n -b 'com.ideademic.perfect-launcher' --args --launch 'it'\\''s'"));
@@ -394,9 +447,16 @@ mod tests {
         let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
         assert!(plist.contains("com.ideademic.perfect-launcher.shortcut.planet-smp") && plist.contains("Planet &lt;SMP&gt;"));
         assert!(std::fs::metadata(app.join("Contents/Resources/icon.icns")).unwrap().len() > 0);
-        assert!(is_ours(&app));
+        assert!(is_ours(&app, &inst.id));
+        assert!(!is_ours(&app, "another-instance"));
         // Making it again replaces it.
-        mac::create_app(&dir, &inst, "com.ideademic.perfect-launcher", None).unwrap();
+        assert_eq!(mac::create_app(&dir, &inst, "com.ideademic.perfect-launcher", None).unwrap(), app);
+        // Another instance with the same name gets its own shortcut, and deleting it leaves this one.
+        let mut other = inst.clone();
+        other.id = "planet-smp-2".into();
+        let app2 = mac::create_app(&dir, &other, "com.ideademic.perfect-launcher", None).unwrap();
+        assert!(app2.ends_with("Planet SMP (2).app"));
+        assert!(is_ours(&app2, "planet-smp-2") && !is_ours(&app2, &inst.id));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

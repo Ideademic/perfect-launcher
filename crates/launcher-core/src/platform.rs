@@ -4,6 +4,42 @@
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Installed memory (RAM) in MB, if it can be found out.
+#[cfg(target_os = "macos")]
+pub fn total_memory_mb() -> Option<u64> {
+    let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+    let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(bytes / (1024 * 1024))
+}
+
+/// Installed memory (RAM) in MB, if it can be found out.
+#[cfg(windows)]
+pub fn total_memory_mb() -> Option<u64> {
+    // MEMORYSTATUSEX, as GlobalMemoryStatusEx (kernel32) fills it.
+    #[repr(C)]
+    struct MemoryStatusEx {
+        length: u32, memory_load: u32, total_phys: u64, avail_phys: u64, total_page_file: u64,
+        avail_page_file: u64, total_virtual: u64, avail_virtual: u64, avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32; }
+    let mut m = MemoryStatusEx {
+        length: std::mem::size_of::<MemoryStatusEx>() as u32, memory_load: 0, total_phys: 0, avail_phys: 0, total_page_file: 0,
+        avail_page_file: 0, total_virtual: 0, avail_virtual: 0, avail_extended_virtual: 0,
+    };
+    // SAFETY: `m` is a properly sized MEMORYSTATUSEX with its length set, as the API requires.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
+    (ok != 0 && m.total_phys > 0).then(|| m.total_phys / (1024 * 1024))
+}
+
+/// Installed memory (RAM) in MB, if it can be found out.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn total_memory_mb() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kb: u64 = info.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os { MacOs, Windows, Linux }
 
@@ -64,5 +100,14 @@ impl Platform {
             }
         }
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn knows_installed_memory() {
+        let mb = super::total_memory_mb().expect("installed memory");
+        assert!(mb >= 1024, "{mb} MB");
     }
 }

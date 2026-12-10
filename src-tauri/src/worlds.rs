@@ -19,7 +19,7 @@ fn dirs(s: &AppState, id: &str) -> Res<(PathBuf, PathBuf)> {
 
 /// Files the game holds open can't be changed safely while it runs.
 fn not_running(s: &AppState, id: &str, what: &str) -> Res<()> {
-    if s.running.lock().unwrap().contains_key(id) {
+    if s.busy(id) {
         return Err(format!("Quit Minecraft first: {what} while the game is running could lose your changes or damage the world."));
     }
     Ok(())

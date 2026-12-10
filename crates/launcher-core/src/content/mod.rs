@@ -21,6 +21,11 @@ use std::collections::HashSet;
 #[serde(rename_all = "lowercase")]
 pub enum Source { Modrinth, CurseForge }
 
+impl Source {
+    /// The other site.
+    pub fn other(self) -> Source { match self { Source::Modrinth => Source::CurseForge, Source::CurseForge => Source::Modrinth } }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind { Mod, Modpack, ResourcePack, Shader, DataPack }
@@ -216,6 +221,22 @@ impl Manifest {
         self.items.iter().any(|i| i.source == source && i.project_id == project)
     }
 
+    /// Whether something installed from `site` looks like the project called
+    /// `title` (slug `slug`) elsewhere: the same normalized title or slug.
+    pub fn same_on_site(&self, site: Source, title: &str, slug: &str) -> bool {
+        let (t, s) = (norm_title(title), norm(slug));
+        self.items.iter().filter(|i| i.source == site && !i.project_id.is_empty()).any(|i| {
+            let it = norm_title(&i.title);
+            (!t.is_empty() && it == t) || (!s.is_empty() && it == s)
+        })
+    }
+
+    /// Add `item`, replacing any entry for the same path (one path, one entry).
+    pub(crate) fn put(&mut self, item: Installed) {
+        self.items.retain(|i| i.path != item.path);
+        self.items.push(item);
+    }
+
     /// The installed entry a new install of (`source`, `project`) as `kind`
     /// replaces: one of the same kind, else (unless installing a data pack)
     /// one of any kind, so updates keep an item's kind. A data pack never
@@ -317,15 +338,10 @@ impl Manifest {
         Ok(new)
     }
 
-    /// Delete a content file, installed or local, and forget it.
+    /// Move a content file, installed or local, to the Trash and forget it.
     pub fn remove_path(paths: &Paths, inst: &Instance, path: &str) -> Result<()> {
         check_content_path(path)?;
-        let full = inst.game_dir(paths).join(path);
-        match std::fs::symlink_metadata(&full) {
-            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&full).at(&full)?,
-            Ok(_) => std::fs::remove_file(&full).at(&full)?,
-            Err(_) => {} // already gone by hand
-        }
+        crate::recycle::remove(&inst.game_dir(paths).join(path))?;
         let mut m = Self::load(paths, inst);
         let before = m.items.len();
         m.items.retain(|i| i.path != path);
@@ -433,6 +449,32 @@ fn sort_newest_first(v: &mut [FileRef]) {
 /// A project to install: (project id, title, is_dependency, specific version).
 pub(crate) type Root = (String, String, bool, Option<String>);
 
+/// A project's title, slug and kind on one site.
+#[derive(Debug, Clone)]
+pub struct ProjectInfo { pub title: String, pub slug: String, pub kind: Kind }
+
+/// What `install_many` did.
+#[derive(Debug, Default)]
+pub(crate) struct ManyResult {
+    /// Files that must be downloaded by hand, as (title, page url).
+    pub manual: Vec<(String, String)>,
+    /// Projects whose new version needs a manual download, so wasn't installed.
+    pub not_installed: Vec<String>,
+}
+
+/// One file `install_many` is putting in.
+struct Planned {
+    item: Installed,
+    /// The entry it replaces.
+    old: Option<Installed>,
+    /// Where it was downloaded to; None when it must be downloaded by hand.
+    staged: Option<std::path::PathBuf>,
+    filename: String,
+}
+
+/// A content path's file name without ".disabled".
+fn file_base(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path).trim_end_matches(".disabled") }
+
 pub struct Content { pub http: Http, pub curseforge_key: Option<String> }
 
 impl Content {
@@ -509,53 +551,89 @@ impl Content {
                                  version: Option<&str>, others: &[ProjectRef]) -> Result<Vec<(String, String)>> {
         let others: Vec<ProjectRef> = others.iter().filter(|o| o.source != source).cloned().collect();
         let root = (project.to_string(), title.to_string(), false, version.map(String::from));
-        self.install_many(paths, inst, source, vec![root], kind, &others).await
+        Ok(self.install_many(paths, inst, source, vec![root], kind, &others).await?.manual)
     }
 
     /// Install each root at its chosen (or newest) version, replacing what's
     /// there, plus any required dependencies not yet installed. Once the files
     /// are in, `replace` (the same projects from another platform) are removed.
-    pub(crate) async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<Vec<(String, String)>> {
+    ///
+    /// New files are downloaded into a staging folder first; only when every
+    /// download worked are old versions removed and the new files moved into
+    /// place, so a failed download changes nothing. A new version that must be
+    /// downloaded by hand leaves the installed one (file and entry) as it is.
+    pub(crate) async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<ManyResult> {
         let mut manifest = Manifest::load(paths, inst);
-        let mut manual = vec![];
+        let mut out = ManyResult::default();
         let forced: HashSet<String> = roots.iter().map(|r| r.0.clone()).collect();
-        let mut queue = roots;
+        // A root's dependencies are mods when it's a mod; otherwise their own kind is looked up
+        // (a shader or resource pack that needs a mod mustn't put the jar in shaderpacks/).
+        let dep_kind = if kind == Kind::Mod { Some(Kind::Mod) } else { None };
+        let mut queue: Vec<(Root, Option<Kind>)> = roots.into_iter().map(|r| (r, Some(kind))).collect();
         let mut seen = HashSet::new();
+        let mut plans: Vec<Planned> = vec![];
         let mut jobs = vec![];
         let game_dir = inst.game_dir(paths);
-        while let Some((pid, ptitle, is_dep, version)) = queue.pop() {
+        let staging = paths.instance_dir(&inst.id).join(".perfectlauncher").join("staging")
+            .join(chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().to_string());
+        let other = source.other();
+        while let Some(((pid, mut ptitle, is_dep, version), want)) = queue.pop() {
             if !seen.insert(pid.clone()) { continue; }
-            if is_dep && !forced.contains(&pid) && manifest.has(source, &pid) { continue; }
-            let old = manifest.find_installed(source, &pid, kind);
+            let loose_dep = is_dep && !forced.contains(&pid);
+            if loose_dep && manifest.has(source, &pid) { continue; }
+            let mut want_kind = want.unwrap_or(Kind::Mod);
+            // Dependencies: learn what they are when it matters, and skip one that's
+            // already installed from the other site (Fabric API from CurseForge, say).
+            if loose_dep && (want.is_none() || manifest.items.iter().any(|i| i.source == other)) {
+                if let Ok(info) = self.project_info(source, &pid).await {
+                    if want.is_none() {
+                        want_kind = match info.kind {
+                            Kind::Modpack => Kind::Mod,
+                            Kind::Mod if kind == Kind::DataPack && inst.loader.kind == LoaderKind::Vanilla => Kind::DataPack,
+                            k => k,
+                        };
+                    }
+                    if manifest.same_on_site(other, &info.title, &info.slug) { continue; }
+                    ptitle = info.title;
+                }
+            }
+            let old = manifest.find_installed(source, &pid, want_kind);
             // An installed project keeps its kind (updates don't know it).
-            let kind = old.map(|o| manifest.items[o].kind).unwrap_or(kind);
+            let kind_here = old.map(|o| manifest.items[o].kind).unwrap_or(want_kind);
             let f = match &version {
                 Some(v) => self.version_file(source, &pid, v).await?,
-                None => match self.versions(source, &pid, Some(inst), kind).await?.into_iter().next() {
+                None => match self.versions(source, &pid, Some(inst), kind_here).await?.into_iter().next() {
                     Some(f) => f,
                     None if is_dep => continue,
                     None => return Err(Error::Other(format!("{ptitle} has no version for Minecraft {} with {:?}.", inst.minecraft, inst.loader.kind))),
                 },
             };
-            // Remove an older version of the same project first, keeping its lock, icon and whether it was disabled.
-            let (mut locked, mut disabled, mut icon) = (false, false, None);
-            if let Some(old) = old {
-                let old = manifest.items.remove(old);
-                let _ = std::fs::remove_file(game_dir.join(&old.path));
-                (locked, disabled, icon) = (old.locked, is_disabled(&old.path), old.icon);
-            }
-            let rel = format!("{}/{}{}", kind.folder(), f.filename, if disabled { ".disabled" } else { "" });
-            match &f.url {
-                Some(url) => jobs.push(self.job(url, game_dir.join(&rel), &f)),
-                None => manual.push((if is_dep { pid.clone() } else { ptitle.clone() }, f.page.clone())),
-            }
-            manifest.items.push(Installed {
+            if loose_dep && manifest.items.iter().any(|i| i.source == other && file_base(&i.path) == f.filename) { continue; }
+            let old = old.map(|o| manifest.items[o].clone());
+            // The new version keeps the old one's lock, icon and whether it was disabled.
+            let disabled = old.as_ref().is_some_and(|o| is_disabled(&o.path));
+            let rel = format!("{}/{}{}", kind_here.folder(), f.filename, if disabled { ".disabled" } else { "" });
+            let staged = match &f.url {
+                Some(url) => {
+                    let s = staging.join(format!("{}-{}", plans.len(), f.filename));
+                    jobs.push(self.job(url, s.clone(), &f));
+                    Some(s)
+                }
+                None => {
+                    out.manual.push((if is_dep { pid.clone() } else { ptitle.clone() }, f.page.clone()));
+                    out.not_installed.push(pid.clone());
+                    None
+                }
+            };
+            let item = Installed {
                 source, project_id: pid.clone(), version_id: f.version_id.clone(), version_name: f.version_name.clone(),
-                title: ptitle.clone(), kind, path: rel, dependency: is_dep, locked, icon, requires: f.required_deps.clone(),
-            });
-            for d in &f.required_deps { queue.push((d.clone(), d.clone(), true, None)); }
+                title: ptitle.clone(), kind: kind_here, path: rel, dependency: is_dep,
+                locked: old.as_ref().is_some_and(|o| o.locked), icon: old.as_ref().and_then(|o| o.icon.clone()), requires: f.required_deps.clone(),
+            };
+            plans.push(Planned { item, old, staged, filename: f.filename.clone() });
+            for d in &f.required_deps { queue.push(((d.clone(), d.clone(), true, None), dep_kind)); }
         }
-        download_all(&self.http, jobs, 8, None).await?;
+        place(&self.http, &game_dir, &mut manifest, plans, jobs, &staging).await?;
         for r in replace {
             let Some(n) = manifest.items.iter().position(|i| i.source == r.source && i.project_id == r.id) else { continue };
             let old = manifest.items.remove(n);
@@ -567,7 +645,7 @@ impl Content {
             if let Ok(t) = self.title(item.source, &item.project_id).await { item.title = t; }
         }
         manifest.save(paths, inst)?;
-        Ok(manual)
+        Ok(out)
     }
 
     /// Newer versions of everything installed that isn't locked.
@@ -634,7 +712,7 @@ impl Content {
                     Some((item.project_id.clone(), item.title.clone(), item.dependency, None))
                 }).collect();
                 if roots.is_empty() { continue; }
-                manual.extend(self.install_many(paths, inst, source, roots, kind, &[]).await?);
+                manual.extend(self.install_many(paths, inst, source, roots, kind, &[]).await?.manual);
             }
         }
         Ok((check.updates, check.notices, manual))
@@ -656,14 +734,59 @@ impl Content {
         }
     }
 
+    /// A project's title, slug and kind.
+    pub async fn project_info(&self, source: Source, project: &str) -> Result<ProjectInfo> {
+        match source {
+            Source::Modrinth => modrinth::info(&self.http, project).await,
+            Source::CurseForge => self.cf()?.info(project).await,
+        }
+    }
+
     pub fn remove(&self, paths: &Paths, inst: &Instance, source: Source, project: &str) -> Result<()> {
         let mut m = Manifest::load(paths, inst);
         if let Some(i) = m.items.iter().position(|i| i.source == source && i.project_id == project) {
-            let _ = std::fs::remove_file(inst.game_dir(paths).join(&m.items[i].path));
+            crate::recycle::remove(&inst.game_dir(paths).join(&m.items[i].path))?;
             m.items.remove(i);
         }
         m.save(paths, inst)
     }
+}
+
+/// Download `jobs` (into `staging`), then move each planned file into place,
+/// replacing its old version, and record it in `manifest`. If any download
+/// fails nothing is changed. Items needing a manual download keep their old
+/// file and entry (new ones are listed so the file is recognised later).
+async fn place(http: &Http, game_dir: &std::path::Path, manifest: &mut Manifest, plans: Vec<Planned>, jobs: Vec<Job>, staging: &std::path::Path) -> Result<()> {
+    let cleanup = || {
+        let _ = std::fs::remove_dir_all(staging);
+        if let Some(parent) = staging.parent() { let _ = std::fs::remove_dir(parent); }
+    };
+    if let Err(err) = download_all(http, jobs, 8, None).await { cleanup(); return Err(err); }
+    let r = (|| {
+        for p in plans {
+            let Some(staged) = p.staged else {
+                if p.old.is_none() { manifest.put(p.item); }
+                continue;
+            };
+            if let Some(old) = &p.old {
+                let _ = std::fs::remove_file(game_dir.join(&old.path));
+                manifest.items.retain(|i| !(i.source == old.source && i.project_id == old.project_id && i.path == old.path));
+            }
+            let dest = game_dir.join(&p.item.path);
+            crate::paths::ensure_parent(&dest).at(&dest)?;
+            // Windows can't rename onto an existing file.
+            if dest.is_file() { let _ = std::fs::remove_file(&dest); }
+            std::fs::rename(&staged, &dest).at(&dest)?;
+            // Worlds hold their own copies of data packs: update the ones that had the old file.
+            if let (Kind::DataPack, Some(old)) = (p.item.kind, &p.old) {
+                crate::worlds::replace_datapack_in_worlds(game_dir, file_base(&old.path), &dest, &p.filename);
+            }
+            manifest.put(p.item);
+        }
+        Ok(())
+    })();
+    cleanup();
+    r
 }
 
 pub(crate) fn loader_slug(k: LoaderKind) -> Option<&'static str> {
@@ -855,6 +978,97 @@ mod tests {
         for bad in ["../x", "mods/../../x", "saves/w", "mods/", "mods/a/b"] {
             assert!(Manifest::remove_path(&paths, &inst, bad).is_err(), "{bad}");
         }
+    }
+
+    /// A tiny HTTP server for tests: path -> body (unknown paths answer empty).
+    pub(crate) fn serve(files: std::collections::HashMap<String, Vec<u8>>) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/').to_string();
+                let body = files.get(&path).cloned().unwrap_or_default();
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(&body);
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn planned(path: &str, old: Option<&Installed>, staged: Option<std::path::PathBuf>) -> Planned {
+        let mut item = dep_item(path, "P", false, &[]);
+        item.version_id = "new".into();
+        Planned { item, old: old.cloned(), staged, filename: path.rsplit('/').next().unwrap().into() }
+    }
+
+    #[tokio::test]
+    async fn failed_download_keeps_the_old_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        let staging = dir.path().join("staging/1");
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::write(game.join("mods/a-1.jar"), b"old").unwrap();
+        let old = dep_item("mods/a-1.jar", "P", false, &[]);
+        let base = serve([("a-2.jar".to_string(), b"new".to_vec())].into());
+        let http = Http::new();
+
+        // Wrong checksum: the download fails and nothing changes.
+        let mut m = Manifest { items: vec![old.clone()] };
+        let job = Job::new(format!("{base}/a-2.jar"), staging.join("0-a-2.jar")).sha1(Some("0".repeat(40)));
+        let r = place(&http, &game, &mut m, vec![planned("mods/a-2.jar", Some(&old), Some(staging.join("0-a-2.jar")))], vec![job], &staging).await;
+        assert!(r.is_err());
+        assert_eq!(std::fs::read(game.join("mods/a-1.jar")).unwrap(), b"old");
+        assert!(!game.join("mods/a-2.jar").exists() && !staging.exists());
+        assert_eq!(m.items.len(), 1);
+        assert_eq!(m.items[0].path, "mods/a-1.jar");
+
+        // Needs a manual download: the old file and entry stay.
+        let r = place(&http, &game, &mut m, vec![planned("mods/a-2.jar", Some(&old), None)], vec![], &staging).await;
+        assert!(r.is_ok());
+        assert!(game.join("mods/a-1.jar").exists());
+        assert_eq!((m.items.len(), m.items[0].path.as_str()), (1, "mods/a-1.jar"));
+
+        // Works: the new file replaces the old one, with one entry.
+        let job = Job::new(format!("{base}/a-2.jar"), staging.join("0-a-2.jar"));
+        place(&http, &game, &mut m, vec![planned("mods/a-2.jar", Some(&old), Some(staging.join("0-a-2.jar")))], vec![job], &staging).await.unwrap();
+        assert!(!game.join("mods/a-1.jar").exists());
+        assert_eq!(std::fs::read(game.join("mods/a-2.jar")).unwrap(), b"new");
+        assert_eq!((m.items.len(), m.items[0].path.as_str(), m.items[0].version_id.as_str()), (1, "mods/a-2.jar", "new"));
+    }
+
+    #[tokio::test]
+    async fn same_file_name_update_replaces_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        let staging = dir.path().join("staging/1");
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        // Same size as the new file: the downloader would trust it if it went straight to the path.
+        std::fs::write(game.join("mods/a.jar"), b"old").unwrap();
+        let old = dep_item("mods/a.jar", "P", false, &[]);
+        let base = serve([("a.jar".to_string(), b"new".to_vec())].into());
+        let mut m = Manifest { items: vec![old.clone()] };
+        let job = Job::new(format!("{base}/a.jar"), staging.join("0-a.jar")).size(Some(3));
+        place(&Http::new(), &game, &mut m, vec![planned("mods/a.jar", Some(&old), Some(staging.join("0-a.jar")))], vec![job], &staging).await.unwrap();
+        assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"new");
+        assert_eq!(m.items.len(), 1);
+    }
+
+    #[test]
+    fn recognises_a_project_installed_from_the_other_site() {
+        let mut fabric = dep_item("mods/fabric-api-0.1.jar", "306612", true, &[]);
+        fabric.source = CF;
+        fabric.title = "Fabric API".into();
+        let m = Manifest { items: vec![fabric] };
+        assert!(m.same_on_site(CF, "Fabric API", "fabric-api"));
+        assert!(m.same_on_site(CF, "Something", "fabricapi"));
+        assert!(!m.same_on_site(MR, "Fabric API", "fabric-api"));
+        assert!(!m.same_on_site(CF, "Cloth Config API", "cloth-config"));
+        assert_eq!(file_base("mods/x.jar.disabled"), "x.jar");
     }
 
     #[test]

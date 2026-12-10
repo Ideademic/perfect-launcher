@@ -4,6 +4,7 @@ mod shortcuts;
 mod crash_cmds;
 mod content_cmds;
 mod store;
+mod window;
 mod worlds;
 
 use launcher_core::auth::{Authenticator, DeviceCode};
@@ -12,10 +13,10 @@ use launcher_core::instance::{Instance, Loader, LoaderKind};
 use launcher_core::paths::Paths;
 use launcher_core::{install, java, launch, loaders};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use store::{AccountList, Settings};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 use tokio::io::AsyncBufReadExt;
 
 pub struct AppState {
@@ -24,12 +25,35 @@ pub struct AppState {
     settings: Mutex<Settings>,
     /// Instance id -> process id of a running game.
     running: Mutex<HashMap<String, u32>>,
+    /// Instances between Play and the game's process starting (downloads, Java, loader).
+    starting: Mutex<HashSet<String>>,
     /// Stop requests, output tails and last crashes for the crash helper.
     crash: crash_cmds::CrashState,
 }
 
 type Res<T> = Result<T, String>;
 fn e<E: std::fmt::Display>(err: E) -> String { err.to_string() }
+
+impl AppState {
+    /// The game of instance `id` is running or starting.
+    fn busy(&self, id: &str) -> bool {
+        self.running.lock().unwrap().contains_key(id) || self.starting.lock().unwrap().contains(id)
+    }
+    /// Refuse `what` while the instance's game runs or starts (open files, or a launch reading them).
+    fn not_busy(&self, id: &str, what: &str) -> Res<()> {
+        if self.busy(id) { Err(format!("Quit Minecraft first: {what} isn't possible while this instance is running or starting.")) } else { Ok(()) }
+    }
+    /// Content files can't change while the game has them open (Windows can't even delete them).
+    fn content_unlocked(&self, id: &str) -> Res<()> {
+        if self.busy(id) { Err("Quit Minecraft first: mods and packs can't change while this instance is running or starting.".into()) } else { Ok(()) }
+    }
+}
+
+/// Marks an instance as starting until dropped (any early return clears it).
+struct Starting { state: Arc<AppState>, id: String }
+impl Drop for Starting {
+    fn drop(&mut self) { self.state.starting.lock().unwrap().remove(&self.id); }
+}
 
 // ---------- settings ----------
 
@@ -45,6 +69,10 @@ fn set_settings(s: State<'_, Arc<AppState>>, settings: Settings) -> Res<()> {
 
 #[tauri::command]
 fn data_dir(s: State<'_, Arc<AppState>>) -> String { s.paths.root.display().to_string() }
+
+/// Installed memory in MB (0 when unknown), for the memory sliders.
+#[tauri::command]
+fn system_memory() -> u64 { launcher_core::platform::total_memory_mb().unwrap_or(0) }
 
 // ---------- versions ----------
 
@@ -84,7 +112,16 @@ fn create_instance(s: State<'_, Arc<AppState>>, name: String, minecraft: String,
 }
 
 #[tauri::command]
-fn update_instance(s: State<'_, Arc<AppState>>, instance: Instance) -> Res<()> {
+fn update_instance(s: State<'_, Arc<AppState>>, mut instance: Instance) -> Res<()> {
+    // Fields the launcher keeps up to date itself win over a possibly stale copy from the UI.
+    let current = Instance::load(&s.paths, &instance.id).map_err(e)?;
+    instance.created = current.created;
+    instance.last_played = current.last_played;
+    instance.playtime_secs = current.playtime_secs;
+    instance.last_session_secs = current.last_session_secs;
+    instance.source = current.source;
+    instance.minecraft = current.minecraft;
+    instance.loader = current.loader;
     instance.save(&s.paths).map_err(e)?;
     clean_icon_images(&s.paths, &instance);
     Ok(())
@@ -138,11 +175,48 @@ fn instance_image(s: State<'_, Arc<AppState>>, id: String) -> Res<Option<String>
     Ok(Some(format!("data:image/png;base64,{}", B64.encode(bytes))))
 }
 
+/// World backups of an instance: how many and their total size, so deleting
+/// the instance can ask about them.
+#[derive(Serialize)]
+struct BackupInfo { count: usize, size: u64 }
+
 #[tauri::command]
-fn delete_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
-    if id.is_empty() || id.contains('/') || id.contains("..") { return Err("Invalid instance".into()); }
+fn instance_backups(s: State<'_, Arc<AppState>>, id: String) -> Res<BackupInfo> {
+    launcher_core::instance::check_id(&id).map_err(e)?;
+    let dir = s.paths.backups().join(&id);
+    let mut info = BackupInfo { count: 0, size: 0 };
+    for w in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        for b in std::fs::read_dir(w.path()).into_iter().flatten().flatten() {
+            if b.file_name().to_string_lossy().ends_with(".zip") {
+                info.count += 1;
+                info.size += b.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    Ok(info)
+}
+
+/// Move an instance to the Trash. Its world backups go too when
+/// `delete_backups`; otherwise they're kept, renamed to
+/// `backups/<id>-deleted-<time>` so a new instance with the same id doesn't inherit them.
+#[tauri::command]
+fn delete_instance(s: State<'_, Arc<AppState>>, id: String, delete_backups: Option<bool>) -> Res<()> {
+    launcher_core::instance::check_id(&id).map_err(e)?;
+    s.not_busy(&id, "deleting it")?;
+    let dir = s.paths.instance_dir(&id);
+    if !dir.is_dir() { return Err("That instance doesn't exist any more.".into()); }
     shortcuts::remove_all(&s.paths, &id);
-    std::fs::remove_dir_all(s.paths.instance_dir(&id)).map_err(e)
+    launcher_core::recycle::remove(&dir).map_err(e)?;
+    let backups = s.paths.backups().join(&id);
+    if backups.exists() {
+        if delete_backups.unwrap_or(false) {
+            launcher_core::recycle::remove(&backups).map_err(|err| format!("The instance was deleted, but its backups weren't: {err}"))?;
+        } else {
+            let kept = s.paths.backups().join(format!("{id}-deleted-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            std::fs::rename(&backups, &kept).map_err(|err| format!("The instance was deleted, but its backups couldn't be set aside: {err}"))?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -230,6 +304,7 @@ struct UpdateResult { updated: Vec<content::Update>, notices: Vec<String>, manua
 /// Update one project (`source` and `project` given) or everything not locked.
 #[tauri::command]
 async fn update_content(s: State<'_, Arc<AppState>>, id: String, source: Option<Source>, project: Option<String>) -> Res<UpdateResult> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let only = source.zip(project.as_deref());
     let (updated, notices, manual) = content_api(&s).update(&s.paths, &inst, only).await.map_err(e)?;
@@ -245,6 +320,7 @@ fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, p
 /// Disable (add ".disabled") or enable a content file; returns its new path.
 #[tauri::command]
 fn set_content_enabled(s: State<'_, Arc<AppState>>, id: String, path: String, enabled: bool) -> Res<String> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     content::Manifest::set_enabled(&s.paths, &inst, &path, enabled).map_err(e)
 }
@@ -252,6 +328,7 @@ fn set_content_enabled(s: State<'_, Arc<AppState>>, id: String, path: String, en
 /// Delete a content file, installed or local.
 #[tauri::command]
 fn remove_content_file(s: State<'_, Arc<AppState>>, id: String, path: String) -> Res<()> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     content::Manifest::remove_path(&s.paths, &inst, &path).map_err(e)
 }
@@ -272,6 +349,7 @@ struct ManualDownload { name: String, url: String }
 #[allow(clippy::too_many_arguments)]
 async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String, title: String, kind: Kind,
                          version: Option<String>, others: Option<Vec<content::ProjectRef>>) -> Res<Vec<ManualDownload>> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let others = others.unwrap_or_default();
     let manual = content_api(&s).install_version(&s.paths, &inst, source, &project, &title, kind, version.as_deref(), &others).await.map_err(e)?;
@@ -288,6 +366,7 @@ async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind:
 
 #[tauri::command]
 fn remove_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String) -> Res<()> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     content_api(&s).remove(&s.paths, &inst, source, &project).map_err(e)
 }
@@ -373,8 +452,16 @@ fn running_instances(s: State<'_, Arc<AppState>>) -> Vec<String> { s.running.loc
 
 #[tauri::command]
 async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, quick_play: Option<launch::QuickPlay>) -> Res<()> {
-    if s.running.lock().unwrap().contains_key(&id) { return Err("This instance is already running.".into()); }
+    launcher_core::instance::check_id(&id).map_err(e)?;
     let state = s.inner().clone();
+    // Claim the instance before anything slow, so a second Play (or a content change) can't race this one.
+    {
+        let running = state.running.lock().unwrap();
+        let mut starting = state.starting.lock().unwrap();
+        if running.contains_key(&id) { return Err("This instance is already running.".into()); }
+        if !starting.insert(id.clone()) { return Err("This instance is already starting.".into()); }
+    }
+    let _starting = Starting { state: state.clone(), id: id.clone() };
     let settings = state.settings.lock().unwrap().clone();
     let mut inst = Instance::load(&state.paths, &id).map_err(e)?;
     if let Some(launch::QuickPlay::Singleplayer(world)) = &quick_play {
@@ -446,7 +533,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         game_dir: inst.game_dir(&state.paths),
         memory_mb: inst.memory_mb.unwrap_or(settings.memory_mb),
         extra_jvm_args: jvm_args,
-        resolution: settings.resolution,
+        resolution: inst.resolution.or(settings.resolution),
         client_id: settings.client_id(),
         quick_play: quick_play.clone(),
     };
@@ -458,6 +545,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         _ => None,
     };
     let session = account.session();
+    crash_cmds::note_token(&state, &session.access_token);
     let (java_program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
     // Run under "Minecraft (PL)" rather than "java", so Screen Time and the Dock see the game.
     let icon: Option<&[u8]> = if cfg!(target_os = "macos") { Some(include_bytes!("../icons/icon.icns")) } else { None };
@@ -473,6 +561,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     inst.last_played = Some(chrono::Utc::now());
     let _ = inst.save(&state.paths);
     if let Some(pid) = child.id() { state.running.lock().unwrap().insert(id.clone(), pid); }
+    drop(_starting);
 
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] Java: {java_label}") });
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {}", launch::redact(&args, &session).join(" ")) });
@@ -494,18 +583,21 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         }
     }
 
-    if settings.close_on_launch {
-        if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
-    }
+    if settings.close_on_launch { window::hide_main(&app); }
     let app2 = app.clone();
     tokio::spawn(async move {
         let started = std::time::SystemTime::now();
+        let clock = std::time::Instant::now();
         let status = child.wait().await.ok();
+        let secs = clock.elapsed().as_secs();
         state.running.lock().unwrap().remove(&id);
+        let _ = Instance::record_session(&state.paths, &id, secs);
         let code = status.and_then(|s| s.code());
         let crash = crash_cmds::on_exit(&state, &id, status, started).await;
         let _ = app2.emit("game-exit", GameExit { instance: id, code, crashed: crash.is_some(), crash });
-        if let Some(w) = app2.get_webview_window("main") { let _ = w.show(); }
+        // Come back once the last game is closed ("Hide while playing"), not while another still runs.
+        let idle = state.running.lock().unwrap().is_empty() && state.starting.lock().unwrap().is_empty();
+        if idle && window::is_hidden(&app2) { window::show_main(&app2); }
     });
     Ok(())
 }
@@ -532,16 +624,24 @@ async fn install_java(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, instan
     download_java(&s, &emit, &component, intel).await.map(|_| ())
 }
 
+/// Ask the game to quit; with `force` (a second click on "Stopping…"), kill it.
+/// On Windows the first try closes its window like the close button would.
 #[tauri::command]
-fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
-    let pid = s.running.lock().unwrap().get(&id).copied().ok_or("Not running")?;
+fn stop_instance(s: State<'_, Arc<AppState>>, id: String, force: Option<bool>) -> Res<()> {
+    let pid = s.running.lock().unwrap().get(&id).copied().ok_or("The game isn't running.")?;
+    let force = force.unwrap_or(false);
     crash_cmds::mark_stopping(&s, &id);
     #[cfg(unix)]
-    { std::process::Command::new("kill").arg(pid.to_string()).status().map_err(e)?; }
+    {
+        std::process::Command::new("kill").args([if force { "-KILL" } else { "-TERM" }, &pid.to_string()]).status().map_err(e)?;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"])
+        let pid = pid.to_string();
+        let mut args = vec!["/PID", pid.as_str(), "/T"];
+        if force { args.push("/F"); }
+        std::process::Command::new("taskkill").args(&args)
             .creation_flags(launcher_core::platform::CREATE_NO_WINDOW).status().map_err(e)?;
     }
     Ok(())
@@ -551,10 +651,17 @@ fn stop_instance(s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
 pub fn run() {
     let paths = Paths::new(Paths::default_root());
     let settings = Settings::load(&paths);
-    let state = Arc::new(AppState { paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()), crash: Default::default() });
-    tauri::Builder::default()
+    let state = Arc::new(AppState {
+        paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()),
+        starting: Mutex::new(HashSet::new()), crash: Default::default(),
+    });
+    let app = tauri::Builder::default()
         // First: a second copy (e.g. started by a shortcut) hands its arguments over and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| shortcuts::on_second_instance(app, argv)))
+        // Size and place of the window survive restarts (never whether it's hidden: "Hide while playing").
+        .plugin(tauri_plugin_window_state::Builder::default()
+            .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+            .build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(shortcuts::LaunchRequests::from_args(std::env::args()))
@@ -563,9 +670,9 @@ pub fn run() {
         .manage(state)
         .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
-            get_settings, set_settings, data_dir,
+            get_settings, set_settings, data_dir, system_memory,
             list_versions, loader_versions,
-            list_instances, create_instance, update_instance, delete_instance, instance_folder, set_instance_image, instance_image,
+            list_instances, create_instance, update_instance, delete_instance, instance_backups, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
@@ -581,6 +688,13 @@ pub fn run() {
             content_cmds::content_deps, content_cmds::content_orphans, content_cmds::remove_content_files,
             content_cmds::pack_status, content_cmds::update_pack,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");
+    app.run(|app, event| {
+        // macOS: clicking the Dock icon brings the window back (e.g. hidden while playing).
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event { window::show_main(app); }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
 }

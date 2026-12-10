@@ -192,19 +192,36 @@ fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).trim_end_matches(".disabled").to_string()
 }
 
-/// A warning when the instance's own Java override is older than the target needs.
-async fn java_warning(c: &Content, paths: &Paths, inst: &Instance, minecraft: &str) -> Option<String> {
-    let java_path = inst.java_path.as_deref().filter(|p| !p.trim().is_empty())?;
-    let home = std::path::Path::new(java_path).parent()?.parent()?;
-    let (major, ..) = java::parse_release(&std::fs::read_to_string(home.join("release")).ok()?)?;
+/// A warning when the Java override that applies (the instance's own, else
+/// the global one in Settings) is older than the target needs.
+async fn java_warning(c: &Content, paths: &Paths, inst: &Instance, global_java: Option<&str>, minecraft: &str) -> Option<String> {
+    let own = inst.java_path.as_deref().filter(|p| !p.trim().is_empty());
+    let (java_path, from_instance) = match own {
+        Some(p) => (p, true),
+        None => (global_java.filter(|p| !p.trim().is_empty())?, false),
+    };
+    let major = java_major(std::path::Path::new(java_path))?;
     let (v, _) = install::resolve_chain(&c.http, paths, minecraft).await.ok()?;
     let required = v.java_version.map(|j| j.major_version).unwrap_or(8);
-    (major < required).then(|| format!(
-        "This instance is set to use Java {major} ({java_path}), but Minecraft {minecraft} needs Java {required}. Change or clear the Java setting before playing."))
+    (major < required).then(|| if from_instance {
+        format!("This instance is set to use Java {major} ({java_path}), but Minecraft {minecraft} needs Java {required}. \
+                 Pick Automatic or a newer Java in the instance's Settings → Java before playing.")
+    } else {
+        format!("Perfect Launcher is set to use Java {major} ({java_path}) for every instance, but Minecraft {minecraft} needs Java {required}. \
+                 Pick Automatic or a newer Java in Settings → Java, or choose one for this instance in its Settings, before playing.")
+    })
+}
+
+/// The major version of the Java at `java` (…/bin/java), from its `release` file.
+fn java_major(java: &std::path::Path) -> Option<u32> {
+    let home = java.parent()?.parent()?;
+    let (major, ..) = java::parse_release(&std::fs::read_to_string(home.join("release")).ok()?)?;
+    Some(major)
 }
 
 /// What changing `inst` to `target` would do, without changing anything.
-pub async fn plan(c: &Content, paths: &Paths, inst: &Instance, target: &Target) -> Plan {
+/// `global_java` is the Java path set in Settings, if any.
+pub async fn plan(c: &Content, paths: &Paths, inst: &Instance, target: &Target, global_java: Option<&str>) -> Plan {
     let mut manifest = Manifest::load(paths, inst);
     if identify_modrinth(&c.http, &mut manifest, &inst.game_dir(paths)).await { let _ = manifest.save(paths, inst); }
     let local = manifest.local_files(paths, inst);
@@ -224,7 +241,7 @@ pub async fn plan(c: &Content, paths: &Paths, inst: &Instance, target: &Target) 
     if inst.source.is_some() {
         warnings.push("This instance came from a modpack. Changing its version detaches it from the pack, so it won't get the pack's updates.".into());
     }
-    if let Some(w) = java_warning(c, paths, inst, &target.minecraft).await { warnings.push(w); }
+    if let Some(w) = java_warning(c, paths, inst, global_java, &target.minecraft).await { warnings.push(w); }
     let mut errors: Vec<String> = found.values().filter_map(|r| r.as_ref().err().cloned()).collect();
     errors.sort();
     errors.dedup();
@@ -250,14 +267,14 @@ async fn lookup(c: &Content, tinst: &Instance, i: &Installed) -> std::result::Re
 /// Change `inst` (or a copy of it) to `target`: update, keep, disable or
 /// remove each content item as `plan` decides, then save the new version and
 /// loader. Item failures are reported in the outcome, not as an error.
-pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target, options: Options, progress: Progress<'_>) -> Result<Outcome> {
+pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target, options: Options, global_java: Option<&str>, progress: Progress<'_>) -> Result<Outcome> {
     let mut work = if options.copy {
         progress("copy", 0, 0);
         inst.duplicate(paths, &format!("{} ({})", inst.name, target.label()))?
     } else { inst.clone() };
 
     progress("check", 0, 0);
-    let plan = plan(c, paths, &work, target).await;
+    let plan = plan(c, paths, &work, target, global_java).await;
     let tinst = target.instance(&work);
     let mut out = Outcome {
         instance: work.clone(), updated: vec![], kept: 0, disabled: vec![], removed: vec![], unknown: 0,
@@ -276,15 +293,20 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
         for chunk in mine.chunks(8) {
             progress("update", done, total);
             let root = |p: &PlanItem| -> Root { (p.project_id.clone(), p.title.clone(), p.dependency, p.to_version_id.clone()) };
+            // A failed batch changes nothing, so each item can be tried again on its own.
+            // Items whose new version must be downloaded by hand keep their old file: they're
+            // listed under `manual`, not as updated.
             match c.install_many(paths, &tinst, source, chunk.iter().map(|p| root(p)).collect(), kind, &[]).await {
-                Ok(m) => {
-                    out.manual.extend(m);
-                    out.updated.extend(chunk.iter().map(|p| changed(p)));
+                Ok(r) => {
+                    out.updated.extend(chunk.iter().filter(|p| !r.not_installed.contains(&p.project_id)).map(|p| changed(p)));
+                    out.manual.extend(r.manual);
                 }
-                // Try one at a time to find which failed.
                 Err(_) => for p in chunk {
                     match c.install_many(paths, &tinst, source, vec![root(p)], kind, &[]).await {
-                        Ok(m) => { out.manual.extend(m); out.updated.push(changed(p)); }
+                        Ok(r) => {
+                            if !r.not_installed.contains(&p.project_id) { out.updated.push(changed(p)); }
+                            out.manual.extend(r.manual);
+                        }
                         Err(e) => out.failed.push(Failed { title: p.title.clone(), error: e.to_string() }),
                     }
                 },
@@ -300,7 +322,7 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
         progress("disable", n, gone.len());
         // An update above may have renamed it (a dependency pulled in at a new version).
         let path = Manifest::load(paths, &work).items.iter()
-            .find(|i| Some(i.source) == p.source && i.project_id == p.project_id).map(|i| i.path.clone())
+            .find(|i| Some(i.source) == p.source && i.project_id == p.project_id && i.kind == p.kind).map(|i| i.path.clone())
             .unwrap_or_else(|| p.path.clone());
         let r = if options.remove_incompatible {
             Manifest::remove_path(paths, &work, &path).map(|_| &mut out.removed)

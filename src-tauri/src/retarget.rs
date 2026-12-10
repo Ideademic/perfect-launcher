@@ -12,7 +12,8 @@ use tauri::{Emitter, State};
 #[tauri::command]
 pub async fn retarget_plan(s: State<'_, Arc<AppState>>, id: String, minecraft: String, loader: Loader) -> Res<Plan> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    Ok(retarget::plan(&content_api(&s), &s.paths, &inst, &Target { minecraft, loader }).await)
+    let global_java = s.settings.lock().unwrap().java_path.clone();
+    Ok(retarget::plan(&content_api(&s), &s.paths, &inst, &Target { minecraft, loader }, global_java.as_deref()).await)
 }
 
 #[derive(Clone, Serialize)]
@@ -35,14 +36,13 @@ pub struct RetargetResult {
 /// goes out as `retarget-progress` events for `id`.
 #[tauri::command]
 pub async fn retarget_apply(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, minecraft: String, loader: Loader, options: Options) -> Res<RetargetResult> {
-    if !options.copy && s.running.lock().unwrap().contains_key(&id) {
-        return Err("Quit the game before changing this instance's version.".into());
-    }
+    if !options.copy { s.not_busy(&id, "changing its version")?; }
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let progress = move |stage: &str, done: usize, total: usize| {
         let _ = app.emit("retarget-progress", RetargetProgress { instance: id.clone(), stage: stage.into(), done, total });
     };
-    let o = retarget::apply(&content_api(&s), &s.paths, &inst, &Target { minecraft, loader }, options, &progress).await.map_err(e)?;
+    let global_java = s.settings.lock().unwrap().java_path.clone();
+    let o = retarget::apply(&content_api(&s), &s.paths, &inst, &Target { minecraft, loader }, options, global_java.as_deref(), &progress).await.map_err(e)?;
     Ok(RetargetResult {
         instance: o.instance, updated: o.updated, kept: o.kept, disabled: o.disabled, removed: o.removed, unknown: o.unknown, failed: o.failed,
         manual: o.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(), notices: o.notices,

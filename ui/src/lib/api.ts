@@ -10,7 +10,15 @@ export interface Instance {
   id: string; name: string; minecraft: string; loader: Loader;
   memory_mb: number | null; java_path: string | null; jvm_args: string[];
   icon: string | null; created: string | null; last_played: string | null; source: string | null;
+  /** Game window size for this instance; null uses the global setting. */
+  resolution: [number, number] | null;
+  /** Total time played and the last session's length, in seconds. */
+  playtime_secs: number; last_session_secs: number | null;
+  /** Pinned to the top of the Library. */
+  pinned: boolean;
 }
+/** World backups an instance has (asked about when it's deleted). */
+export interface BackupInfo { count: number; size: number }
 export interface Settings {
   accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
   show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; auto_download_java: boolean; jvm_args: string[];
@@ -187,7 +195,11 @@ export const api = {
   listInstances: () => invoke<Instance[]>("list_instances"),
   createInstance: (name: string, minecraft: string, loader: Loader, icon: string | null = null) => invoke<Instance>("create_instance", { name, minecraft, loader, icon }),
   updateInstance: (instance: Instance) => invoke<void>("update_instance", { instance }),
-  deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
+  /** Moves it to the Trash. Backups are deleted too with `deleteBackups`, else kept aside as `<id>-deleted-<time>`. */
+  deleteInstance: (id: string, deleteBackups = false) => invoke<void>("delete_instance", { id, deleteBackups }),
+  instanceBackups: (id: string) => invoke<BackupInfo>("instance_backups", { id }),
+  /** Installed memory in MB (0 when unknown). */
+  systemMemory: () => invoke<number>("system_memory"),
   instanceFolder: (id: string) => invoke<string>("instance_folder", { id }),
   setInstanceImage: (id: string, pngBase64: string) => invoke<Instance>("set_instance_image", { id, pngBase64 }),
   instanceImage: (id: string) => invoke<string | null>("instance_image", { id }),
@@ -198,7 +210,8 @@ export const api = {
   removeAccount: (uuid: string) => invoke<AccountList>("remove_account", { uuid }),
   runningInstances: () => invoke<string[]>("running_instances"),
   launch: (id: string, quickPlay: QuickPlay | null = null) => invoke<void>("launch_instance", { id, quickPlay }),
-  stop: (id: string) => invoke<void>("stop_instance", { id }),
+  /** Ask the game to quit; `force` kills it (for a game that doesn't respond). */
+  stop: (id: string, force = false) => invoke<void>("stop_instance", { id, force }),
   listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
   installJava: (instance: string, component: string, intel: boolean) => invoke<void>("install_java", { instance, component, intel }),
   search: (query: SearchQuery) => invoke<SearchResults>("search_content", { query }),

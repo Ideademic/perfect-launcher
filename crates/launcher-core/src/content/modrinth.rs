@@ -99,9 +99,22 @@ fn file_ref(v: Version, datapack: bool) -> Option<FileRef> {
 }
 
 pub async fn title(http: &Http, project: &str) -> Result<String> {
-    #[derive(Deserialize)] struct P { title: String }
+    Ok(info(http, project).await?.title)
+}
+
+/// A project's title, slug and type.
+pub async fn info(http: &Http, project: &str) -> Result<super::ProjectInfo> {
+    #[derive(Deserialize)] struct P { title: String, slug: String, project_type: String, #[serde(default)] loaders: Vec<String> }
     let p: P = http.get_json(&format!("{API}/project/{}", enc(project))).await?;
-    Ok(p.title)
+    let kind = match p.project_type.as_str() {
+        "resourcepack" => Kind::ResourcePack,
+        "shader" => Kind::Shader,
+        "modpack" => Kind::Modpack,
+        // Data packs are listed as "mod" projects with only the "datapack" loader.
+        _ if !p.loaders.is_empty() && p.loaders.iter().all(|l| l == "datapack") => Kind::DataPack,
+        _ => Kind::Mod,
+    };
+    Ok(super::ProjectInfo { title: p.title, slug: p.slug, kind })
 }
 
 /// A file Modrinth recognises by its hash.

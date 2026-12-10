@@ -21,6 +21,24 @@ pub struct CrashState {
     tails: Mutex<HashMap<String, VecDeque<String>>>,
     /// The last crash per instance, while the app runs.
     last: Mutex<HashMap<String, CrashInfo>>,
+    /// Access tokens of games started this run, hidden from crash text.
+    tokens: Mutex<Vec<String>>,
+}
+
+/// Remember a session's access token so crash text never shows it.
+pub fn note_token(state: &AppState, token: &str) {
+    let mut t = state.crash.tokens.lock().unwrap();
+    if !t.iter().any(|x| x == token) { t.push(token.to_string()); }
+}
+
+/// Crash text with tokens hidden (see `crash::redact_secrets`).
+fn clean(state: &AppState, text: &str) -> String {
+    let t = state.crash.tokens.lock().unwrap();
+    crash::redact_secrets(text, &t.iter().map(String::as_str).collect::<Vec<_>>())
+}
+fn clean_info(state: &AppState, info: CrashInfo) -> CrashInfo {
+    let t = state.crash.tokens.lock().unwrap();
+    info.redacted(&t.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 #[derive(Deserialize)]
@@ -89,6 +107,7 @@ pub async fn on_exit(state: &Arc<AppState>, id: &str, status: Option<std::proces
         details: vec!["No crash report was written. The game's log may tell more.".into()],
     });
     if let Some(d) = exit_detail(code, signal) { info.details.push(d); }
+    let info = clean_info(state, info);
     state.crash.last.lock().unwrap().insert(id.to_string(), info.clone());
     Some(info)
 }
@@ -123,6 +142,7 @@ pub async fn analyze_last_crash(s: State<'_, Arc<AppState>>, id: String) -> Res<
         if report.is_none() && hs.is_none() && tail.is_empty() { return None; }
         crash::analyze_instance(&st.paths, &inst, None, &tail)
     }).await.map_err(|_| "Couldn't analyse the crash.".to_string())?;
+    let info = info.map(|i| clean_info(&s, i));
     if let Some(i) = &info { s.crash.last.lock().unwrap().insert(id, i.clone()); }
     Ok(info)
 }
@@ -142,7 +162,8 @@ pub fn crash_file(s: State<'_, Arc<AppState>>, id: String, file: String) -> Res<
         while !text.is_char_boundary(cut) { cut += 1; }
         text = text.split_off(cut);
     }
-    Ok(CrashFile { path: path.display().to_string(), text })
+    // JVM fatal error logs (hs_err_pid*.log) contain the whole command line, token included.
+    Ok(CrashFile { path: path.display().to_string(), text: clean(&s, &text) })
 }
 
 #[cfg(test)]

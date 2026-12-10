@@ -676,6 +676,28 @@ pub fn analyze_log(text: &str, index: &ModIndex, titles: &HashMap<String, String
     Some(info)
 }
 
+/// Hide secrets in text the person might copy or share: the value after
+/// `--accessToken` (JVM fatal error logs print the whole java command line),
+/// anything shaped like a JWT, and each of `known` (e.g. the current session token).
+pub fn redact_secrets(text: &str, known: &[&str]) -> String {
+    static ACCESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(--accessToken[ =]+)\S+").unwrap());
+    static JWT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+").unwrap());
+    let mut out = text.to_string();
+    for k in known.iter().filter(|k| k.len() >= 8) { out = out.replace(k, "<access token>"); }
+    let out = ACCESS.replace_all(&out, "${1}<access token>");
+    JWT.replace_all(&out, "<access token>").into_owned()
+}
+
+impl CrashInfo {
+    /// [`redact_secrets`] over everything shown or copied.
+    pub fn redacted(mut self, known: &[&str]) -> Self {
+        self.summary = redact_secrets(&self.summary, known);
+        for d in &mut self.details { *d = redact_secrets(d, known); }
+        for s in &mut self.suspects { s.reason = redact_secrets(&s.reason, known); }
+        self
+    }
+}
+
 fn modified(p: &Path) -> Option<SystemTime> { std::fs::metadata(p).ok()?.modified().ok() }
 
 /// The newest file in `dir` matching `pred`, written at or after `since`.
@@ -947,5 +969,21 @@ mod tests {
         assert!(crash_file_path(game, "hs_err_pid12.log").is_some());
         assert!(crash_file_path(game, "../x/crash-reports/a.txt").is_none());
         assert!(crash_file_path(game, "mods/cool.jar").is_none());
+    }
+
+    #[test]
+    fn hides_tokens() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        let hs = format!("Command Line: -Xmx4G net.minecraft.client.main.Main --username Steve --accessToken {jwt} --version 1.21.4\n\
+                          java_command: net.minecraft.client.main.Main --accessToken abc.def --userType msa");
+        let r = redact_secrets(&hs, &[]);
+        assert!(!r.contains(jwt) && !r.contains("abc.def"), "{r}");
+        assert!(r.contains("--accessToken <access token> --version 1.21.4") && r.contains("--userType msa"));
+        // A JWT anywhere, and a known token.
+        assert_eq!(redact_secrets(&format!("token={jwt};"), &[]), "token=<access token>;");
+        assert_eq!(redact_secrets("x SECRET123456 y", &["SECRET123456"]), "x <access token> y");
+        let info = CrashInfo { file: None, kind: CrashKind::Native, summary: format!("crash {jwt}"), suspects: vec![], details: vec![hs] };
+        let info = info.redacted(&[]);
+        assert!(!info.summary.contains(jwt) && !info.details[0].contains(jwt));
     }
 }

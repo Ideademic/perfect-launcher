@@ -25,6 +25,7 @@ pub fn loader_type(k: LoaderKind) -> Option<u32> {
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct Pagination { total_count: u64 }
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")]
 pub(crate) struct Mod { pub id: u64, pub name: String, pub slug: String, pub summary: String, pub download_count: f64,
+    #[serde(default)] pub class_id: Option<u32>,
     pub logo: Option<Logo>, #[serde(default)] pub authors: Vec<Author>, pub links: Option<Links> }
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")] pub(crate) struct Logo { pub thumbnail_url: Option<String> }
 #[derive(Deserialize)] pub(crate) struct Author { pub name: String }
@@ -91,8 +92,20 @@ impl<'a> Client<'a> {
     }
 
     pub async fn title(&self, project: &str) -> Result<String> {
+        Ok(self.info(project).await?.title)
+    }
+
+    /// A project's title, slug and type.
+    pub async fn info(&self, project: &str) -> Result<super::ProjectInfo> {
         let r: Data<Mod> = self.get(&format!("/mods/{project}")).await?;
-        Ok(r.data.name)
+        let kind = match r.data.class_id {
+            Some(12) => Kind::ResourcePack,
+            Some(6552) => Kind::Shader,
+            Some(4471) => Kind::Modpack,
+            Some(DATA_PACKS) => Kind::DataPack,
+            _ => Kind::Mod,
+        };
+        Ok(super::ProjectInfo { title: r.data.name, slug: r.data.slug, kind })
     }
 }
 

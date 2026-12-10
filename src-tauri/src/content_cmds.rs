@@ -42,6 +42,7 @@ pub fn content_orphans(s: State<'_, Arc<AppState>>, id: String, source: Source, 
 /// Delete several content files at once (e.g. unused libraries).
 #[tauri::command]
 pub fn remove_content_files(s: State<'_, Arc<AppState>>, id: String, paths: Vec<String>) -> Res<()> {
+    s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     for p in paths { content::Manifest::remove_path(&s.paths, &inst, &p).map_err(e)?; }
     Ok(())
@@ -71,7 +72,7 @@ pub struct PackUpdateResult {
 /// Move a modpack instance to `version` of its pack (the newest fitting one when null).
 #[tauri::command]
 pub async fn update_pack(s: State<'_, Arc<AppState>>, id: String, version: Option<String>) -> Res<PackUpdateResult> {
-    if s.running.lock().unwrap().contains_key(&id) { return Err("Close the game before updating its modpack.".into()); }
+    s.not_busy(&id, "updating its modpack")?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let r = modpack::update_pack(&content_api(&s), &s.paths, &inst, version.as_deref()).await.map_err(e)?;
     Ok(PackUpdateResult {

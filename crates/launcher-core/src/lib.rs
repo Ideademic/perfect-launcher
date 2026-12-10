@@ -16,6 +16,7 @@ pub mod meta;
 pub mod nbt;
 pub mod paths;
 pub mod platform;
+pub mod recycle;
 pub mod rules;
 pub mod runner;
 pub mod skins;

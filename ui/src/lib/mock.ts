@@ -11,10 +11,10 @@ let settings = {
 };
 const now = Date.now();
 let instances: any[] = [
-  { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: new Date(now - 3600e3).toISOString(), source: null },
-  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: null, last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763:cf-pack-2" },
-  { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: null },
-  { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
+  { id: "survival", name: "Survival", minecraft: "1.21.4", loader: { kind: "fabric", version: "0.16.14" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 40).toISOString(), last_played: new Date(now - 3600e3).toISOString(), source: null, resolution: null, playtime_secs: 43 * 3600 + 1200, last_session_secs: 5400, pinned: true },
+  { id: "create-pack", name: "Create: Above and Beyond", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: 6144, java_path: null, jvm_args: [], icon: "symbol:cookie9:#e0802b:settings", created: new Date(now - 86400e3 * 90).toISOString(), last_played: new Date(now - 86400e3 * 3).toISOString(), source: "curseforge:542763:cf-pack-2", resolution: [1600, 900], playtime_secs: 12 * 3600, last_session_secs: 3600, pinned: false },
+  { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 10).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false },
+  { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: "modrinth:abc", resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
 const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
@@ -22,6 +22,24 @@ const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.ja
 const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
   .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
 const running = new Set<string>();
+/** Between Play and the game starting; like `starting` in lib.rs. */
+const starting = new Set<string>();
+const runningSince: Record<string, number> = {};
+const busy = (id: string) => running.has(id) || starting.has(id);
+/** Mock of AppState::content_unlocked. */
+const contentUnlocked = (id: string) => {
+  if (busy(id)) throw "Quit Minecraft first: mods and packs can't change while this instance is running or starting.";
+};
+/** The game of `id` ended: add the session to its play time, like Instance::record_session. */
+function endSession(id: string) {
+  running.delete(id);
+  const inst = instances.find((i) => i.id === id);
+  if (inst && runningSince[id]) {
+    const secs = Math.round((Date.now() - runningSince[id]) / 1000);
+    inst.playtime_secs += secs; inst.last_session_secs = secs;
+  }
+  delete runningSince[id];
+}
 const content: Record<string, any[]> = { survival: [
   { source: "modrinth", project_id: "AANobbMI", version_id: "v", version_name: "mc1.21.4-0.6.5", title: "Sodium", kind: "mod", path: "mods/sodium.jar", dependency: false, locked: false, requires: ["P7dR8mSH"] },
   { source: "modrinth", project_id: "YL57xq9U", version_id: "v", version_name: "1.8.8", title: "Iris Shaders", kind: "mod", path: "mods/iris.jar", dependency: false, locked: true, requires: ["P7dR8mSH", "AANobbMI"] },
@@ -161,7 +179,7 @@ const findWorld = (id: string, world: string) => {
   return w;
 };
 const notRunning = (id: string, what: string) => {
-  if (running.has(id)) throw `Quit Minecraft first: ${what} while the game is running could lose your changes or damage the world.`;
+  if (busy(id)) throw `Quit Minecraft first: ${what} while the game is running could lose your changes or damage the world.`;
 };
 const stamp = () => new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, ".");
 const worldHandlers: Record<string, (a: any) => unknown> = {
@@ -269,11 +287,23 @@ const handlers: Record<string, (a: any) => unknown> = {
   loader_versions: ({ kind }) => kind === "vanilla" ? [] : kind === "fabric" ? ["0.16.14", "0.16.10", "0.15.11"] : kind === "neoforge" ? ["21.1.77", "21.1.70"] : ["47.3.0", "47.2.0"],
   list_instances: () => structuredClone(instances),
   create_instance: ({ name, minecraft, loader, icon }) => {
-    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: icon ?? null, created: new Date().toISOString(), last_played: null, source: null };
+    const inst = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, minecraft, loader, memory_mb: null, java_path: null, jvm_args: [], icon: icon ?? null, created: new Date().toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 0, last_session_secs: null, pinned: false };
     instances.push(inst); return inst;
   },
-  update_instance: ({ instance }) => { instances = instances.map((i) => (i.id === instance.id ? instance : i)); },
-  delete_instance: ({ id }) => { instances = instances.filter((i) => i.id !== id); },
+  update_instance: ({ instance }) => {
+    // Like lib.rs: fields the launcher keeps up to date win over the UI's copy.
+    instances = instances.map((i) => (i.id === instance.id ? { ...instance, created: i.created, last_played: i.last_played, playtime_secs: i.playtime_secs,
+      last_session_secs: i.last_session_secs, source: i.source, minecraft: i.minecraft, loader: i.loader } : i));
+  },
+  delete_instance: ({ id }) => {
+    if (busy(id)) throw "Quit Minecraft first: deleting it isn't possible while this instance is running or starting.";
+    instances = instances.filter((i) => i.id !== id);
+  },
+  instance_backups: ({ id }) => {
+    const list = Object.entries(backups).filter(([k]) => k.startsWith(`${id}/`)).flatMap(([, v]) => v);
+    return { count: list.length, size: list.reduce((n, b) => n + b.size, 0) };
+  },
+  system_memory: () => 16384,
   instance_folder: ({ id }) => `/instances/${id}/minecraft`,
   set_instance_image: ({ id, pngBase64 }) => {
     const inst = instances.find((i) => i.id === id); images[id] = `data:image/png;base64,${pngBase64}`;
@@ -287,19 +317,30 @@ const handlers: Record<string, (a: any) => unknown> = {
   remove_account: ({ uuid }) => { accounts.accounts = accounts.accounts.filter((a) => a.uuid !== uuid); if (accounts.active === uuid) accounts.active = accounts.accounts[0]?.uuid ?? null; return structuredClone(accounts); },
   running_instances: () => [...running],
   launch_instance: async ({ id, quickPlay }) => {
+    if (running.has(id)) throw "This instance is already running.";
+    if (starting.has(id)) throw "This instance is already starting.";
     // Forge 1.20.1 needs Java 17, which the mock system doesn't have.
     if (id === "create-pack" && !javaInstalled) throw "NEEDS_JAVA:17:java-runtime-gamma:false:1.20.1";
-    const stages = ["metadata", "java", "libraries", "assets", "natives"];
-    for (const s of stages) {
-      for (let i = 0; i <= 10; i++) { emit("launch-progress", { instance: id, stage: s, done: i * 10, total: 100 }); await new Promise((r) => setTimeout(r, 40)); }
-    }
+    starting.add(id);
+    try {
+      const stages = ["metadata", "java", "libraries", "assets", "natives"];
+      for (const s of stages) {
+        for (let i = 0; i <= 10; i++) { emit("launch-progress", { instance: id, stage: s, done: i * 10, total: 100 }); await new Promise((r) => setTimeout(r, 40)); }
+      }
+    } finally { starting.delete(id); }
     running.add(id);
+    runningSince[id] = Date.now();
+    const inst = instances.find((i) => i.id === id);
+    if (inst) inst.last_played = new Date().toISOString();
     emit("launch-progress", { instance: id, stage: "running", done: 0, total: 0 });
     emit("game-log", { instance: id, line: "[main/INFO]: Setting user: Steve" });
+    emit("game-log", { instance: id, line: "[main/WARN]: Ambiguity between arguments [teleport, destination] and [teleport, targets]" });
     emit("game-log", { instance: id, line: "[Render thread/INFO]: Backend library: LWJGL version 3.3.3" });
+    emit("game-log", { instance: id, line: "[Render thread/ERROR]: Failed to load shader pack 'missing.zip'" });
+    for (let n = 0; n < 60; n++) emit("game-log", { instance: id, line: `[Server thread/INFO]: Preparing spawn area: ${Math.min(100, n * 2)}%` });
     if (quickPlay) emit("game-log", { instance: id, line: `[Perfect Launcher] Quick Play: ${quickPlay.kind} ${quickPlay.target}` });
     if (id === "survival") crashTimers[id] = setTimeout(() => {
-      running.delete(id);
+      endSession(id);
       for (const line of ["[Render thread/ERROR]: Reported exception thrown!", "java.lang.RuntimeException: Mixin transformation of net.caffeinemc.mods.sodium.client.render.chunk.DefaultChunkRenderer failed", "\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)"])
         emit("game-log", { instance: id, line });
       lastCrash[id] = fakeCrash();
@@ -332,18 +373,20 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []) }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
-  update_content: async ({ id, source, project }) => {
+  update_content: async ({ id, source, project }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1000));
     const updated = pendingUpdates(id).filter((u) => !project || (u.source === source && u.project_id === project));
     for (const u of updated) { const c = content[id].find((c) => c.source === u.source && c.project_id === u.project_id); c.version_id = "v2"; c.version_name = u.latest; }
     return { updated, notices: [], manual: [] };
   },
   set_content_locked: ({ id, source, project, locked }) => { const c = (content[id] ?? []).find((c) => c.source === source && c.project_id === project); if (c) c.locked = locked; },
-  install_content: async ({ id, source, project, title, kind, version, others }) => {
+  install_content: async ({ id, source, project, title, kind, version, others }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1200));
-    // Replace this project, and the same project from the other platform.
+    // Replace this project (as this kind, like Manifest::find_installed: a data pack never
+    // replaces the same project's mod), and the same project from the other platform.
+    const sameKind = (c: any) => c.kind === kind || (kind !== "datapack" && c.kind !== "datapack");
     const gone = [{ source, id: project }, ...(others ?? [])];
-    content[id] = (content[id] ?? []).filter((c) => !gone.some((g) => g.source === c.source && g.id === c.project_id));
+    content[id] = (content[id] ?? []).filter((c) => !(sameKind(c) && gone.some((g) => g.source === c.source && g.id === c.project_id)));
     const folder = ({ mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" } as Record<string, string>)[kind] ?? "mods";
     content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: `${folder}/${project}.${kind === "mod" ? "jar" : "zip"}`, dependency: false, locked: false, requires: [] });
     return [];
@@ -355,7 +398,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     return { required_by, orphans: structuredClone(orphans(items)) };
   },
   content_orphans: ({ id, source, requires }) => structuredClone(orphansOf(content[id] ?? [], source, requires)),
-  remove_content_files: ({ id, paths }) => {
+  remove_content_files: ({ id, paths }) => { contentUnlocked(id);
     content[id] = (content[id] ?? []).filter((c) => !paths.includes(c.path));
     localFiles[id] = (localFiles[id] ?? []).filter((f) => !paths.includes(f.path));
   },
@@ -371,7 +414,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       latest: cur > 0 ? structuredClone(packVersions[0]) : null, recorded: true,
     };
   },
-  update_pack: async ({ id, version }) => {
+  update_pack: async ({ id, version }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1500));
     const inst = instances.find((i) => i.id === id);
     const from = packVersions.find((v) => inst.source.endsWith(`:${v.version_id}`))?.version_name ?? "an unknown version";
@@ -382,18 +425,18 @@ const handlers: Record<string, (a: any) => unknown> = {
       kept_changes: ["config/create-client.toml", "options.txt"], locked: ["Waystones"], notes: [], manual: [],
     };
   },
-  set_content_enabled: ({ id, path, enabled }) => {
+  set_content_enabled: ({ id, path, enabled }) => { contentUnlocked(id);
     const np = enabled ? path.replace(/\.disabled$/, "") : `${path}.disabled`;
     for (const c of content[id] ?? []) if (c.path === path) c.path = np;
     for (const f of localFiles[id] ?? []) if (f.path === path) { f.path = np; f.name = np.split("/").pop()!; }
     return np;
   },
-  remove_content_file: ({ id, path }) => {
+  remove_content_file: ({ id, path }) => { contentUnlocked(id);
     content[id] = (content[id] ?? []).filter((c) => c.path !== path);
     localFiles[id] = (localFiles[id] ?? []).filter((f) => f.path !== path);
   },
   content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
-  remove_content: ({ id, source, project }) => { content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
+  remove_content: ({ id, source, project }) => { contentUnlocked(id); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
   import_modpack_file: async () => ({ instance: instances[0], manual: [] }),
   export_options: ({ id }) => ({
@@ -488,7 +531,14 @@ const handlers: Record<string, (a: any) => unknown> = {
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",
     (uuid, url) => { const a = accounts.accounts.find((a) => a.uuid === uuid); if (a) a.skin_url = url; },
   ),
-  stop_instance: ({ id }) => { clearTimeout(crashTimers[id]); running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false, crash: null }); },
+  stop_instance: ({ id, force }) => {
+    if (!running.has(id)) throw "The game isn't running.";
+    clearTimeout(crashTimers[id]);
+    // "neo" pretends to hang: only a forced stop ends it.
+    if (id === "neo" && !force) return;
+    endSession(id);
+    emit("game-exit", { instance: id, code: 0, crashed: false, crash: null });
+  },
 };
 
 export const mock = {

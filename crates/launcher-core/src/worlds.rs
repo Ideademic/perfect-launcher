@@ -121,9 +121,10 @@ pub fn list_worlds(game_dir: &Path) -> Vec<World> {
     v
 }
 
+/// Moves the world to the Trash.
 pub fn delete_world(game_dir: &Path, folder: &str) -> Result<()> {
     let dir = world_dir(game_dir, folder)?;
-    std::fs::remove_dir_all(&dir).at(&dir)
+    crate::recycle::remove(&dir)
 }
 
 /// Change the name shown in-game (`LevelName`); the folder stays the same.
@@ -237,7 +238,7 @@ pub fn list_backups(instance_backups: &Path, folder: &str) -> Result<Vec<Backup>
 pub fn delete_backup(instance_backups: &Path, folder: &str, file: &str) -> Result<()> {
     check_name(file)?;
     let p = backup_dir(instance_backups, folder)?.join(file);
-    std::fs::remove_file(&p).at(&p)
+    crate::recycle::remove(&p)
 }
 
 /// Replace a world with one of its backups. The current world (if any) is
@@ -333,6 +334,28 @@ pub fn set_datapack(game_dir: &Path, folder: &str, name: &str, enabled: bool) ->
     } else {
         remove_all(&dest)
     }
+}
+
+/// The instance's copy of a data pack was replaced (an update): in every world
+/// that had `old_name`, put `new_file` in its place as `new_name`. Returns how
+/// many worlds changed. Best effort: a world that can't be changed is skipped.
+pub fn replace_datapack_in_worlds(game_dir: &Path, old_name: &str, new_file: &Path, new_name: &str) -> usize {
+    if check_name(old_name).is_err() || check_name(new_name).is_err() { return 0; }
+    let Ok(rd) = std::fs::read_dir(saves_dir(game_dir)) else { return 0 };
+    let mut n = 0;
+    for w in rd.flatten() {
+        let packs = w.path().join("datapacks");
+        let old = packs.join(old_name);
+        if std::fs::symlink_metadata(&old).is_err() { continue; }
+        let new = packs.join(new_name);
+        if old != new && new.exists() { let _ = remove_all(&old); n += 1; continue; }
+        // Copy next to it first, so a failed copy leaves the old pack.
+        let tmp = packs.join(format!(".{new_name}.part"));
+        if copy_all(new_file, &tmp).is_err() { let _ = remove_all(&tmp); continue; }
+        if remove_all(&old).is_err() { let _ = remove_all(&tmp); continue; }
+        if std::fs::rename(&tmp, &new).is_ok() { n += 1; } else { let _ = remove_all(&tmp); }
+    }
+    n
 }
 
 // ---------- servers ----------
@@ -482,7 +505,7 @@ pub fn screenshot_path(game_dir: &Path, name: &str) -> Result<PathBuf> {
 
 pub fn delete_screenshot(game_dir: &Path, name: &str) -> Result<()> {
     let p = screenshot_path(game_dir, name)?;
-    std::fs::remove_file(&p).at(&p)
+    crate::recycle::remove(&p)
 }
 
 #[cfg(test)]
@@ -589,6 +612,24 @@ mod tests {
         set_datapack(game, "W", "folder-pack", false).unwrap();
         assert!(list_datapacks(game, "W").unwrap().iter().all(|p| !p.in_world));
         assert!(set_datapack(game, "W", "../../x", true).is_err());
+    }
+
+    #[test]
+    fn updated_datapacks_reach_worlds() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        make_world(game, "A", "A", 1);
+        make_world(game, "B", "B", 2);
+        std::fs::create_dir_all(game.join("saves/A/datapacks")).unwrap();
+        std::fs::write(game.join("saves/A/datapacks/terralith-1.zip"), b"old").unwrap();
+        std::fs::create_dir_all(game.join("datapacks")).unwrap();
+        std::fs::write(game.join("datapacks/terralith-2.zip"), b"new").unwrap();
+        let n = replace_datapack_in_worlds(game, "terralith-1.zip", &game.join("datapacks/terralith-2.zip"), "terralith-2.zip");
+        assert_eq!(n, 1);
+        assert!(!game.join("saves/A/datapacks/terralith-1.zip").exists());
+        assert_eq!(std::fs::read(game.join("saves/A/datapacks/terralith-2.zip")).unwrap(), b"new");
+        // A world without the pack doesn't get it.
+        assert!(!game.join("saves/B/datapacks/terralith-2.zip").exists());
     }
 
     #[test]
