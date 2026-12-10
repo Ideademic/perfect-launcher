@@ -1,7 +1,7 @@
 import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
-  view: "library" as "library" | "browse" | "skins" | "accounts" | "settings",
+  view: "library" as "library" | "browse" | "skins" | "settings",
   selected: null as string | null,
   settings: null as Settings | null,
   instances: [] as Instance[],
@@ -20,6 +20,10 @@ export const app = $state({
   stopping: {} as Record<string, boolean>,
   /** When each running game started (ms), for "Running · 42 min". */
   runningSince: {} as Record<string, number>,
+  /** The Microsoft sign-in dialog is open. */
+  signingIn: false,
+  /** The account details dialog is open. */
+  accountsOpen: false,
   /** A clock that ticks every 20 s, for live durations. */
   now: Date.now(),
 });

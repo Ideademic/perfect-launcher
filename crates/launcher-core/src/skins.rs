@@ -209,6 +209,86 @@ pub fn validate_skin(b: &[u8]) -> Result<()> {
 
 pub fn sha1_hex(b: &[u8]) -> String { hex::encode(Sha1::digest(b)) }
 
+// ---------- Minecraft's default skins ----------
+
+/// Minecraft's default skins (1.19.3 and later), each in Classic ("wide") and Slim.
+pub const DEFAULT_SKINS: [&str; 9] = ["steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri"];
+
+/// One default skin extracted from a client jar into `cache/default-skins/`.
+#[derive(Debug, Clone)]
+pub struct DefaultSkin { pub name: String, pub variant: Variant, pub file: std::path::PathBuf }
+
+fn default_dir(paths: &Paths) -> std::path::PathBuf { paths.cache().join("default-skins") }
+fn folder_of(v: Variant) -> &'static str { match v { Variant::Classic => "wide", Variant::Slim => "slim" } }
+
+/// The default skins already extracted, in display order (all 18, or None).
+pub fn cached_default_skins(paths: &Paths) -> Option<Vec<DefaultSkin>> {
+    let dir = default_dir(paths);
+    let mut out = vec![];
+    for name in DEFAULT_SKINS {
+        for v in [Variant::Classic, Variant::Slim] {
+            let file = dir.join(format!("{}-{name}.png", folder_of(v)));
+            if !file.is_file() { return None; }
+            let mut title = name.to_string();
+            title[..1].make_ascii_uppercase();
+            out.push(DefaultSkin { name: title, variant: v, file });
+        }
+    }
+    Some(out)
+}
+
+/// Copy the default skins out of a client jar. Ok(false) when the jar doesn't have them (before 1.19.3).
+pub fn extract_default_skins(jar: &std::path::Path, paths: &Paths) -> Result<bool> {
+    let f = std::fs::File::open(jar).at(jar)?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| Error::Archive { path: jar.into(), msg: e.to_string() })?;
+    if z.by_name("assets/minecraft/textures/entity/player/wide/steve.png").is_err() { return Ok(false); }
+    let dir = default_dir(paths);
+    std::fs::create_dir_all(&dir).at(&dir)?;
+    for name in DEFAULT_SKINS {
+        for v in [Variant::Classic, Variant::Slim] {
+            let entry = format!("assets/minecraft/textures/entity/player/{}/{name}.png", folder_of(v));
+            let Ok(mut e) = z.by_name(&entry) else { continue };
+            let mut bytes = vec![];
+            std::io::Read::read_to_end(&mut e, &mut bytes).at(jar)?;
+            if validate_skin(&bytes).is_err() { continue; }
+            let out = dir.join(format!("{}-{name}.png", folder_of(v)));
+            std::fs::write(&out, bytes).at(&out)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Minecraft's default skins, from a client jar the launcher already has, or
+/// else from the newest release's client jar (downloaded once, then removed).
+/// Mojang's art is only ever read from Mojang's own files, never bundled.
+pub async fn default_skins(http: &Http, paths: &Paths) -> Result<Vec<DefaultSkin>> {
+    if let Some(v) = cached_default_skins(paths) { return Ok(v); }
+    // Newest jars first.
+    let mut jars: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(paths.versions()).into_iter().flatten().flatten()
+        .map(|e| paths.version_jar(&e.file_name().to_string_lossy()))
+        .filter(|j| j.is_file())
+        .map(|j| (std::fs::metadata(&j).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), j))
+        .collect();
+    jars.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, jar) in jars {
+        if extract_default_skins(&jar, paths).unwrap_or(false) {
+            if let Some(v) = cached_default_skins(paths) { return Ok(v); }
+        }
+    }
+    let manifest = crate::install::version_manifest(http, paths).await?;
+    let v = crate::install::load_version(http, paths, &manifest.latest.release).await?;
+    let client = v.downloads.get("client").ok_or_else(|| Error::Other("Minecraft's download list has no client.".into()))?;
+    let tmp = default_dir(paths).join("client.jar");
+    let job = crate::download::Job::new(&client.url, &tmp).sha1(client.sha1.clone()).size(client.size);
+    let r = async {
+        crate::download::download_all(http, vec![job], 1, None).await?;
+        extract_default_skins(&tmp, paths)
+    }.await;
+    let _ = std::fs::remove_file(&tmp);
+    r?;
+    cached_default_skins(paths).ok_or_else(|| Error::Other("Minecraft's default skins couldn't be found.".into()))
+}
+
 // ---------- library ----------
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -322,6 +402,41 @@ impl SkinLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PL_CLIENT_JAR=<path to a 1.19.3+ client jar> cargo test -p launcher-core real_jar -- --ignored`
+    #[test]
+    #[ignore]
+    fn extracts_default_skins_from_a_real_jar() {
+        let jar = std::env::var("PL_CLIENT_JAR").expect("PL_CLIENT_JAR");
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        assert!(extract_default_skins(std::path::Path::new(&jar), &paths).unwrap());
+        assert_eq!(cached_default_skins(&paths).unwrap().len(), 18);
+    }
+
+    #[test]
+    fn extracts_default_skins_from_a_jar() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        // A 64x64 PNG header is all validate_skin looks at.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(64u32.to_be_bytes()); png.extend(64u32.to_be_bytes()); png.extend([0u8; 8]);
+        let jar = dir.path().join("client.jar");
+        {
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+            for name in DEFAULT_SKINS { for f in ["wide", "slim"] {
+                w.start_file(format!("assets/minecraft/textures/entity/player/{f}/{name}.png"), zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut w, &png).unwrap();
+            } }
+            w.finish().unwrap();
+        }
+        assert!(cached_default_skins(&paths).is_none());
+        assert!(extract_default_skins(&jar, &paths).unwrap());
+        let v = cached_default_skins(&paths).unwrap();
+        assert_eq!(v.len(), 18);
+        assert_eq!((v[0].name.as_str(), v[0].variant, v[1].variant), ("Steve", Variant::Classic, Variant::Slim));
+        assert_eq!(v[17].name, "Zuri");
+    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();

@@ -27,6 +27,24 @@ pub struct CurrentSkin {
     variant: Variant,
     /// Set for one of Minecraft's default skins (e.g. "STEVE").
     alias: Option<String>,
+    /// SHA-1 of the texture, to tell which default skin it is.
+    sha1: Option<String>,
+}
+
+/// One of Minecraft's default skins (see `launcher_core::skins::default_skins`).
+#[derive(Serialize)]
+pub struct DefaultSkinItem {
+    /// "Steve", "Alex", "Ari", …
+    name: String,
+    variant: Variant,
+    sha1: String,
+    data: String,
+}
+
+/// SHA-1s of the default skin textures already extracted.
+fn default_sha1s(state: &AppState) -> Vec<String> {
+    skins::cached_default_skins(&state.paths).unwrap_or_default().iter()
+        .filter_map(|d| std::fs::read(&d.file).ok()).map(|b| skins::sha1_hex(&b)).collect()
 }
 
 #[derive(Serialize)]
@@ -122,8 +140,9 @@ async fn view(state: &AppState, uuid: &str, p: McProfile, applied: Option<&str>)
             if let (Some(id), Some(k)) = (applied, &key) { lib.note_texture(id, k); }
             let sha = bytes.as_deref().map(skins::sha1_hex);
             current = lib.current(key.as_deref(), sha.as_deref()).map(|e| e.id.clone());
-            // Default skins (with an alias) aren't worth keeping.
-            if current.is_none() && s.alias.is_none() {
+            // Default skins (with an alias, or uploaded from the defaults gallery) aren't worth keeping.
+            let is_default = sha.as_ref().is_some_and(|h| default_sha1s(state).contains(h));
+            if current.is_none() && s.alias.is_none() && !is_default {
                 if let Some(b) = bytes.as_deref().filter(|b| skins::validate_skin(b).is_ok()) {
                     let name = format!("Skin from {}", chrono::Local::now().format("%b %-d, %Y"));
                     if let Ok((entry, _)) = lib.add(&state.paths, b, &name, variant) {
@@ -133,7 +152,7 @@ async fn view(state: &AppState, uuid: &str, p: McProfile, applied: Option<&str>)
                 }
             }
             let _ = lib.save(&state.paths);
-            Some(CurrentSkin { data: bytes.as_deref().map(skins::data_url), variant, alias: s.alias.clone() })
+            Some(CurrentSkin { data: bytes.as_deref().map(skins::data_url), variant, alias: s.alias.clone(), sha1: sha })
         }
     };
     let mut capes = Vec::new();
@@ -206,6 +225,33 @@ pub async fn apply_skin_file(s: State<'_, Arc<AppState>>, uuid: String, path: St
 #[tauri::command]
 pub async fn apply_library_skin(s: State<'_, Arc<AppState>>, uuid: String, id: String, variant: Variant) -> Res<SkinView> {
     upload(&s, &uuid, &id, variant).await
+}
+
+/// All of Minecraft's default skins (Steve, Alex, Ari, Efe, Kai, Makena, Noor,
+/// Sunny, Zuri), Classic and Slim, read from a Minecraft client jar.
+#[tauri::command]
+pub async fn default_skins(s: State<'_, Arc<AppState>>) -> Res<Vec<DefaultSkinItem>> {
+    let list = skins::default_skins(&s.http, &s.paths).await
+        .map_err(|e| format!("Couldn't get Minecraft's default skins: {e}"))?;
+    Ok(list.into_iter().filter_map(|d| {
+        let bytes = std::fs::read(&d.file).ok()?;
+        Some(DefaultSkinItem { name: d.name, variant: d.variant, sha1: skins::sha1_hex(&bytes), data: skins::data_url(&bytes) })
+    }).collect())
+}
+
+/// Wear one of the default skins (uploaded like any skin, with its own arm width).
+#[tauri::command]
+pub async fn apply_default_skin(s: State<'_, Arc<AppState>>, uuid: String, name: String, variant: Variant) -> Res<SkinView> {
+    let skin = skins::cached_default_skins(&s.paths).unwrap_or_default().into_iter()
+        .find(|d| d.name.eq_ignore_ascii_case(&name) && d.variant == variant)
+        .ok_or("That default skin isn't available. Open the Skins view again.")?;
+    let png = std::fs::read(&skin.file).map_err(|_| "That default skin couldn't be read.".to_string())?;
+    live(&s, &uuid).await?;
+    let p = call(&s, &uuid, |http, token| {
+        let png = png.clone();
+        async move { skins::upload_skin(&http, &token, png, variant).await }
+    }).await?;
+    view(&s, &uuid, p, None).await
 }
 
 #[tauri::command]

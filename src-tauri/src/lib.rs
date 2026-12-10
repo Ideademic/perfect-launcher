@@ -685,7 +685,7 @@ pub fn run() {
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,
             skins::skin_profile, skins::skin_library, skins::read_skin_file, skins::add_library_skin, skins::apply_skin_file,
-            skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape,
+            skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape, skins::default_skins, skins::apply_default_skin,
             worlds::list_worlds, worlds::world_folder, worlds::world_backup, worlds::world_backup_all, worlds::world_backups, worlds::world_restore, worlds::world_delete_backup,
             worlds::world_duplicate, worlds::world_rename, worlds::world_delete, worlds::world_datapacks, worlds::world_set_datapack, worlds::instance_datapacks_folder,
             worlds::list_servers, worlds::edit_servers, worlds::list_screenshots, worlds::delete_screenshot, worlds::screenshot_bytes,

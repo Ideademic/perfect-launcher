@@ -112,7 +112,9 @@ export type SkinVariant = "classic" | "slim";
 /** A skin in the local library; `data` is the PNG as a data: URL. */
 export interface LibrarySkin { id: string; name: string; variant: SkinVariant; added: string; data: string }
 /** `alias` is set for one of Minecraft's default skins. */
-export interface CurrentSkin { data: string | null; variant: SkinVariant; alias: string | null }
+export interface CurrentSkin { data: string | null; variant: SkinVariant; alias: string | null; sha1: string | null }
+/** One of Minecraft's default skins (Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny, Zuri), read from a client jar. */
+export interface DefaultSkin { name: string; variant: SkinVariant; sha1: string; data: string }
 export interface CapeItem { id: string; alias: string | null; active: boolean; data: string | null }
 /** The live Minecraft profile of an account, plus the library. `current` is the library id of the current skin. */
 export interface SkinView { uuid: string; name: string; skin: CurrentSkin | null; capes: CapeItem[]; current: string | null; library: LibrarySkin[] }
@@ -270,6 +272,10 @@ export const api = {
   renameLibrarySkin: (id: string, name: string) => invoke<LibrarySkin[]>("rename_library_skin", { id, name }),
   deleteLibrarySkin: (id: string) => invoke<LibrarySkin[]>("delete_library_skin", { id }),
   resetSkin: (uuid: string) => invoke<SkinView>("reset_skin", { uuid }),
+  /** Minecraft's default skins, Classic and Slim (may download a client jar the first time). */
+  defaultSkins: () => invoke<DefaultSkin[]>("default_skins"),
+  /** Wear a default skin (uploaded with that arm width). */
+  applyDefaultSkin: (uuid: string, name: string, variant: SkinVariant) => invoke<SkinView>("apply_default_skin", { uuid, name, variant }),
   /** Show a cape, or hide it with null. */
   setCape: (uuid: string, cape: string | null) => invoke<SkinView>("set_cape", { uuid, cape }),
 

@@ -3,11 +3,12 @@
   import { app, init, refreshInstances, toast } from "./lib/state.svelte";
   import { api, inTauri } from "./lib/api";
   import Library from "./views/Library.svelte";
-  import Accounts from "./views/Accounts.svelte";
   import Settings from "./views/Settings.svelte";
   import Browse from "./views/Browse.svelte";
   import Skins from "./views/Skins.svelte";
-  import Head from "./components/Head.svelte";
+  import AccountMenu from "./components/AccountMenu.svelte";
+  import SignInDialog from "./components/SignInDialog.svelte";
+  import AccountsDialog from "./components/AccountsDialog.svelte";
   import JavaPrompt from "./components/JavaPrompt.svelte";
   import UpdateBanner from "./components/UpdateBanner.svelte";
   import { startupCheck, bannerShown } from "./lib/updates.svelte";
@@ -43,11 +44,8 @@
     { id: "library", label: "Library", icon: "stacks" },
     { id: "browse", label: "Browse", icon: "explore" },
     { id: "skins", label: "Skins", icon: "checkroom" },
-    { id: "accounts", label: "Accounts", icon: "account_circle" },
     { id: "settings", label: "Settings", icon: "settings" },
   ] as const;
-
-  let activeAccount = $derived(app.accounts.accounts.find((a) => a.uuid === app.accounts.active));
 </script>
 
 <m3e-theme color={app.settings?.accent ?? "#3d7a4f"} scheme={app.settings?.scheme ?? "auto"} motion="expressive">
@@ -64,13 +62,7 @@
         {/each}
       </m3e-nav-rail>
       <div class="spacer" data-tauri-drag-region></div>
-      <button class="me" onclick={() => (app.view = "accounts")} title={activeAccount ? `Playing as ${activeAccount.name}` : "Sign in"}>
-        {#if activeAccount}
-          <Head skin={activeAccount.skin_url} size={48} />
-        {:else}
-          <m3e-icon variant="rounded" name="login"></m3e-icon>
-        {/if}
-      </button>
+      <AccountMenu />
     </aside>
     <main class="content">
       {#if !ready}
@@ -81,13 +73,17 @@
         <Browse />
       {:else if app.view === "skins"}
         <Skins />
-      {:else if app.view === "accounts"}
-        <Accounts />
       {:else}
         <Settings />
       {/if}
     </main>
   </div>
+  {#if app.signingIn}
+    <SignInDialog onclose={() => (app.signingIn = false)} />
+  {/if}
+  {#if app.accountsOpen}
+    <AccountsDialog onclose={() => (app.accountsOpen = false)} />
+  {/if}
   {#if app.needsJava}
     <JavaPrompt need={app.needsJava} />
   {/if}
@@ -119,12 +115,6 @@
   .traffic-space { height: 44px; width: 100%; }
   .spacer { flex: 1; width: 100%; }
   m3e-nav-rail { --m3e-nav-bar-container-color: transparent; }
-  .me {
-    width: 48px; height: 48px; border-radius: 16px; border: none; padding: 0; cursor: pointer; overflow: hidden;
-    background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
-    display: grid; place-items: center; transition: border-radius 300ms cubic-bezier(.2,1.4,.4,1);
-  }
-  .me:hover { border-radius: 24px; }
   .content {
     background: var(--md-sys-color-surface);
     border-radius: 28px 0 0 0;

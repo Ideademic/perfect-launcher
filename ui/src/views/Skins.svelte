@@ -2,7 +2,7 @@
   // Skins & capes of the active account. Every change starts from the live profile:
   // it's fetched when the view opens or the account changes, and again by the backend
   // right before applying anything.
-  import { api, pickSkinFile, type LibrarySkin, type SkinVariant, type SkinView } from "../lib/api";
+  import { api, pickSkinFile, type DefaultSkin, type LibrarySkin, type SkinVariant, type SkinView } from "../lib/api";
   import { app, refreshAccounts, toast } from "../lib/state.svelte";
   import Head from "../components/Head.svelte";
   import Choice from "../components/Choice.svelte";
@@ -29,6 +29,21 @@
   let menuFor = $state<LibrarySkin | null>(null);
   let viewer = $state<SkinViewer | null>(null);
 
+  // Minecraft's default skins, read from a client jar (downloaded once if there's none yet).
+  let defaults = $state<DefaultSkin[] | null>(null);
+  let defaultsError = $state<string | null>(null);
+  let defaultsAsked = false;
+  function loadDefaults() {
+    if (defaultsAsked) return;
+    defaultsAsked = true; defaultsError = null;
+    api.defaultSkins().then((d) => (defaults = d)).catch((e) => { defaultsError = String(e); defaultsAsked = false; });
+  }
+  /** Whether a default skin is the one being worn: same texture, or Minecraft's own alias for it. */
+  const wearing = (d: DefaultSkin) => !!data?.skin && (data.skin.sha1 === d.sha1
+    || (!!data.skin.alias && data.skin.alias.toLowerCase() === d.name.toLowerCase() && data.skin.variant === d.variant));
+  const applyDefault = (d: DefaultSkin) =>
+    change(`Applying ${d.name}…`, `Now wearing ${d.name} (${variantLabel(d.variant)})`, (uuid) => api.applyDefaultSkin(uuid, d.name, d.variant));
+
   let loadToken = 0;
   async function load(uuid: string) {
     const t = ++loadToken;
@@ -51,7 +66,7 @@
   $effect(() => {
     const uuid = activeUuid;
     hoverSkin = null; hoverCape = null; pending = null;
-    if (uuid) load(uuid);
+    if (uuid) { load(uuid); loadDefaults(); }
     else { loadToken++; data = null; error = null; loading = false; }
   });
 
@@ -131,8 +146,8 @@
   <header data-tauri-drag-region>
     <m3e-heading variant="headline" size="large" emphasized>Skins</m3e-heading>
     {#if account}
-      <button class="who" onclick={() => (app.view = "accounts")} title="Switch account">
-        <Head skin={account.skin_url} size={28} /><span>{account.name}</span><m3e-icon variant="rounded" name="swap_horiz"></m3e-icon>
+      <button class="who" title="Switch account">
+        <m3e-menu-trigger for="account-menu"><Head skin={account.skin_url} size={28} /><span>{account.name}</span><m3e-icon variant="rounded" name="swap_horiz"></m3e-icon></m3e-menu-trigger>
       </button>
       <m3e-icon-button aria-label="Refresh from Minecraft" title="Refresh from Minecraft" disabled={loading || !!busy} onclick={() => account && load(account.uuid)}>
         <m3e-icon variant="rounded" name="refresh"></m3e-icon>
@@ -145,7 +160,7 @@
       <m3e-icon variant="rounded" name="checkroom" class="hero"></m3e-icon>
       <h3>Sign in to change your skin</h3>
       <p class="muted">Skins and capes belong to your Minecraft account.</p>
-      <m3e-button variant="filled" onclick={() => (app.view = "accounts")}><m3e-icon variant="rounded" slot="icon" name="login"></m3e-icon>Sign in</m3e-button>
+      <m3e-button variant="filled" onclick={() => (app.signingIn = true)}><m3e-icon variant="rounded" slot="icon" name="login"></m3e-icon>Sign in</m3e-button>
     </div>
   {:else if error && !loading}
     <div class="empty">
@@ -280,6 +295,27 @@
             {/if}
           </m3e-menu>
         {/if}
+
+        <h3>Default skins</h3>
+        {#if defaultsError}
+          <p class="muted small">{defaultsError} <button class="inline" onclick={loadDefaults}>Try again</button></p>
+        {:else if !defaults}
+          <p class="muted small">Getting Minecraft's default skins…</p>
+        {:else}
+          <div class="library" onmouseleave={() => (hoverSkin = null)} role="list">
+            {#each defaults as d (d.name + d.variant)}
+              {@const on = wearing(d)}
+              <div class="tile" class:on role="listitem" onmouseenter={() => d.data && (hoverSkin = { data: d.data, variant: d.variant })}>
+                <button class="tile-main" disabled={locked || on} onclick={() => applyDefault(d)} title={on ? "Your current skin" : `Wear ${d.name} (${variantLabel(d.variant)})`}>
+                  {#if d.data}<SkinFront src={d.data} variant={d.variant} height={96} />{:else}<span class="noart"><m3e-icon variant="rounded" name="person"></m3e-icon></span>{/if}
+                  <span class="tile-name">{d.name}</span>
+                  <span class="tile-sub">{on ? "Current" : variantLabel(d.variant)}</span>
+                </button>
+                {#if on}<m3e-icon variant="rounded" name="check_circle" filled class="tick"></m3e-icon>{/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
       </section>
     </div>
   {/if}
@@ -321,6 +357,7 @@
   }
   .who:hover { border-radius: 12px; }
   .who :global(.head) { border-radius: 8px; overflow: hidden; }
+  .who m3e-menu-trigger { display: inline-flex; align-items: center; gap: 10px; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 64px 28px; }
   .empty h3 { margin: 4px 0 0; font-size: 22px; font-weight: 500; }
   .empty p { margin: 0 0 8px; max-width: 460px; }
@@ -363,6 +400,8 @@
   .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
   .tile-main { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px 12px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: inherit; }
   .tile-main:disabled { cursor: default; }
+  .noart { width: 48px; height: 96px; display: grid; place-items: center; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
+  .inline { font: inherit; background: none; border: 0; padding: 0; color: var(--md-sys-color-primary); cursor: pointer; text-decoration: underline; }
   .tile-name { font-size: 14px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tile-sub { font-size: 12px; opacity: .75; }
   .tile :global(.tile-more) { position: absolute; top: 2px; right: 2px; }
