@@ -1,15 +1,19 @@
 <script lang="ts">
-  import { api, kindIcon, kindFolder, openUrl, projectUrl, revealPath, type DepInfo, type FileRef, type Hit, type Instance, type InstalledItem,
-    type Kind, type LocalFile, type ManualDownload, type PackStatus, type PackUpdateResult, type Update } from "../../lib/api";
+  import { api, kindIcon, kindFolder, openUrl, revealPath, type DepInfo, type FileRef, type Hit, type Instance, type InstalledItem,
+    type Kind, type LocalFile, type ManualDownload, type PackStatus, type Pending, type PackUpdateResult, type Update } from "../../lib/api";
   import { app, refreshInstances, toast } from "../../lib/state.svelte";
   import { movedToTrash, showInFiles, modKey } from "../../lib/platform";
   import { t, formatList } from "../../lib/i18n/index.svelte";
   import Prompt from "../../components/Prompt.svelte";
   import VersionsDialog from "../../components/VersionsDialog.svelte";
+  import SourceBadges from "../../components/SourceBadges.svelte";
+  import { projectPage, sourceName, sources } from "../../lib/sources.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let items = $state<InstalledItem[]>([]);
   let local = $state<LocalFile[]>([]);
+  /** Files an import couldn't download (a source not added, a private file without a key). */
+  let pending = $state<Pending[]>([]);
   let icons = $state<Record<string, string>>({});
   let deps = $state<DepInfo>({ required_by: {}, orphans: [] });
   async function loadContent() {
@@ -17,12 +21,35 @@
     try {
       const [c, d] = await Promise.all([api.listContent(id), api.contentDeps(id)]);
       if (id !== instance.id) return;
-      items = c.items; local = c.local; deps = d;
+      items = c.items; local = c.local; pending = c.pending ?? []; deps = d;
       const paths = new Set([...c.items.map((i) => i.path), ...c.local.map((f) => f.path)]);
       for (const p of [...selected]) if (!paths.has(p)) selected.delete(p);
     } catch { items = []; local = []; deps = { required_by: {}, orphans: [] }; }
     api.contentIcons(id).then((m) => { if (id === instance.id) icons = m; }).catch(() => {});
   }
+  // ---------- downloads an import couldn't do ----------
+  let retrying = $state<string | null>(null);
+  const normUrl = (u: string | null | undefined) => (u ?? "").trim().replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();
+  const packSourceAdded = (s: NonNullable<Pending["source"]>) =>
+    sources.list.some((x) => !x.builtin && normUrl(x.url) === normUrl(s.url) && (x.git_ref ?? "") === (s.git_ref ?? ""));
+  /** Try again: a source that isn't added (or a download that still fails) opens the add-source / API key dialog. */
+  async function retryPending(p: Pending) {
+    const review = (left: Pending[]) => { sources.review = { instance: instance.id, name: instance.name, pending: left, missing: p.source && !packSourceAdded(p.source) ? [p.source] : [] }; };
+    if (p.source && !packSourceAdded(p.source)) { review([p]); return; }
+    retrying = p.path;
+    try {
+      const left = await api.retryPending(instance.id, [p.path]);
+      const still = left.find((x) => x.path === p.path);
+      if (still && p.source) review([still]);
+      else if (still) toast(still.error, true);
+      await loadContent();
+    } catch (e) { toast(String(e), true); }
+    finally { retrying = null; }
+  }
+  async function dropPending(p: Pending) {
+    try { pending = await api.removePending(instance.id, p.path); } catch (e) { toast(String(e), true); }
+  }
+
   const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
   const shown = (name: string) => name.replace(/\.disabled$/, "");
   const isDisabled = (path: string) => path.endsWith(".disabled");
@@ -300,7 +327,7 @@
   let versionsFor = $state<InstalledItem | null>(null);
   let versionsHit = $derived<Hit | null>(versionsFor && {
     source: versionsFor.source, id: versionsFor.project_id, slug: versionsFor.project_id, title: versionsFor.title, summary: "", author: "",
-    icon: icons[versionsFor.path] ?? null, downloads: 0, url: projectUrl(versionsFor.source, versionsFor.project_id), others: [],
+    icon: icons[versionsFor.path] ?? null, downloads: 0, url: projectPage(versionsFor.source, versionsFor.project_id), others: [],
   });
   async function switchVersion(i: InstalledItem, f: FileRef) {
     const id = instance.id;
@@ -448,7 +475,19 @@
   {/if}
 
   <div class="content-list" class:selecting={selected.size > 0}>
-    {#if items.length === 0 && local.length === 0}
+    {#each pending as p (p.path)}
+      {@const added = !!p.source && packSourceAdded(p.source)}
+      <div class="item off pending">
+        <span class="cicon sym"><m3e-icon variant="rounded" name="cloud_off"></m3e-icon></span>
+        <div class="itext">
+          <div>{p.path.split("/").pop()}</div>
+          <div class="iver" title={p.error}>{p.source && !added ? t("sources.content.couldNotAddSource") : t("sources.content.couldNotDownload")}{#if p.source}{` · ${p.source.name}`}{/if}</div>
+        </div>
+        <m3e-button variant="tonal" size="small" disabled={locked || retrying === p.path} onclick={() => retryPending(p)}>{retrying === p.path ? t("common.loading") : t("common.retry")}</m3e-button>
+        <m3e-button variant="text" size="small" disabled={retrying === p.path} onclick={() => dropPending(p)}>{t("common.remove")}</m3e-button>
+      </div>
+    {/each}
+    {#if items.length === 0 && local.length === 0 && pending.length === 0}
       <div class="nolog">{#each t(instance.loader.kind === "vanilla" ? "content.emptyVanilla" : "content.empty", { browse: "\u0000" }).split("\u0000") as part, n}{#if n}<button class="inline" onclick={() => { app.selected = instance.id; app.view = "browse"; }}>{t("content.browseMods")}</button>{/if}{part}{/each}</div>
     {:else if order.length === 0}
       <div class="nolog">{t("content.noMatch")} <button class="inline" onclick={() => { query = ""; kindFilter = "all"; onlyDisabled = onlyUpdates = onlyLocal = false; }}>{t("content.showEverything")}</button></div>
@@ -477,7 +516,7 @@
           {#if !i.project_id}
             <span class="src pack" title={t("content.packFileHint")}>{t("kind.modpack")}</span>
           {:else}
-            <span class="src {i.source}">{i.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
+            <SourceBadges keys={[i.source]} />
           {/if}
           <span class="slot">
             {#if i.locked}
@@ -522,8 +561,8 @@
       <m3e-menu-item onclick={() => toggleLock(it)}>
         <m3e-icon variant="rounded" slot="icon" name={it.locked ? "lock_open" : "lock"}></m3e-icon>{it.locked ? t("content.unlockUpdates") : t("content.lockUpdates")}
       </m3e-menu-item>
-      <m3e-menu-item onclick={() => openUrl(projectUrl(it.source, it.project_id))}>
-        <m3e-icon variant="rounded" slot="icon" name="open_in_new"></m3e-icon>{t("content.openOn", { site: it.source === "modrinth" ? "Modrinth" : "CurseForge" })}
+      <m3e-menu-item onclick={() => openUrl(projectPage(it.source, it.project_id))}>
+        <m3e-icon variant="rounded" slot="icon" name="open_in_new"></m3e-icon>{t("content.openOn", { site: sourceName(it.source) })}
       </m3e-menu-item>
     {/if}
     {#if menuFor}
@@ -715,7 +754,5 @@
   .slot { width: 40px; display: grid; place-items: center; flex: none; }
   .locked { color: var(--md-sys-color-outline); display: grid; place-items: center; cursor: default; }
   .src { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
-  .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
-  .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .inline { font: inherit; background: none; border: 0; padding: 0; color: var(--md-sys-color-primary); cursor: pointer; text-decoration: underline; }
 </style>

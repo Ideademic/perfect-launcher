@@ -9,6 +9,7 @@
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
   import InstanceDetail from "./InstanceDetail.svelte";
+  import { reviewImport } from "../lib/sources.svelte";
 
   let creating = $state(false);
   let receiving = $state(false);
@@ -24,6 +25,7 @@
       await refreshInstances();
       app.selected = r.instance.id;
       packReady(r.instance, "imported", r.manual.length, launch);
+      reviewImport(r);
     } catch (e) { toast(String(e), true); }
     finally { importing = false; }
   }

@@ -5,6 +5,8 @@
   import { formatCompact, t } from "../lib/i18n/index.svelte";
   import Choice from "../components/Choice.svelte";
   import VersionsDialog from "../components/VersionsDialog.svelte";
+  import SourceBadges from "../components/SourceBadges.svelte";
+  import { sourceRank } from "../lib/sources.svelte";
 
   // The search lives in the app store, so it survives switching views.
   const b = app.browse;
@@ -67,12 +69,13 @@
   async function install(h: Hit, file: FileRef | null = null) {
     busy[key(h)] = true;
     try {
-      // On both platforms: the quick install takes Modrinth's newest version,
-      // and CurseForge's only when Modrinth has nothing that fits.
+      // On several sources: the quick install takes the newest fitting version from the
+      // highest-priority source that has one (Settings → Sources order).
       if (!file && h.others.length) {
         const refs = [{ source: h.source, id: h.id }, ...h.others];
         const v = await api.contentVersions(filterByInstance ? inst!.id : null, b.kind, refs);
-        file = v.versions.find((f) => f.source === "modrinth") ?? v.versions[0] ?? null;
+        const best = [...new Set(v.versions.map((f) => f.source))].sort((a, b) => sourceRank(a) - sourceRank(b))[0];
+        file = v.versions.find((f) => f.source === best) ?? null;
         if (!file) throw v.notices[0] ?? (filterByInstance ? t("browse.noVersionFor", { title: h.title, minecraft: inst!.minecraft }) : t("browse.noVersion", { title: h.title }));
       }
       const source = file?.source ?? h.source;
@@ -164,11 +167,7 @@
         <div class="text">
           <div class="title">
             <button class="link" title={t("browse.showVersions")} onclick={() => (versionsOf = h)}>{h.title}</button>
-            {#if h.others.length}
-              <span class="src both" title={t("browse.onBoth")}>{t("browse.bothPlatforms")}</span>
-            {:else}
-              <span class="src {h.source}">{h.source === "modrinth" ? "Modrinth" : "CurseForge"}</span>
-            {/if}
+            <SourceBadges keys={[h.source, ...h.others.map((o) => o.source)]} />
           </div>
           <div class="summary">{h.summary}</div>
           <div class="meta">{t("browse.byAuthor", { author: h.author })} · <m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}</div>
@@ -227,17 +226,9 @@
   .hit img, .ph { width: 64px; height: 64px; border-radius: 16px; flex: none; object-fit: cover; background: var(--md-sys-color-surface-container-high); }
   .ph { display: grid; place-items: center; color: var(--md-sys-color-on-surface-variant); }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .title { display: flex; align-items: center; gap: 8px; }
+  .title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .link { font: inherit; font-size: 16px; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-sys-color-on-surface); text-align: left; }
   .link:hover { text-decoration: underline; }
-  .src { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
-  .src.modrinth { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
-  .src.curseforge { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
-  /* Yellow mixed with the theme's surface and text colors, so it reads in light and dark schemes. */
-  .src.both {
-    background: color-mix(in oklab, #ffcc00 34%, var(--md-sys-color-surface));
-    color: color-mix(in oklab, #c79a00 40%, var(--md-sys-color-on-surface));
-  }
   .summary { font-size: 14px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; --m3e-icon-size: 14px; }
   .empty { padding: 48px; text-align: center; color: var(--md-sys-color-on-surface-variant); }

@@ -3,6 +3,8 @@
   import { app, init, launch, refreshInstances, toast } from "./lib/state.svelte";
   import { api, inTauri, type Dropped, type Kind } from "./lib/api";
   import { packReady } from "./lib/instanceActions";
+  import { loadSources, reviewImport, sources } from "./lib/sources.svelte";
+  import ImportSourcesDialog from "./components/ImportSourcesDialog.svelte";
   import { t } from "./lib/i18n/index.svelte";
   import DropDialog from "./components/DropDialog.svelte";
   import Library from "./views/Library.svelte";
@@ -20,6 +22,7 @@
   let ready = $state(false);
   onMount(async () => {
     await init(); ready = true;
+    loadSources();
     startupCheck();
     if (inTauri) {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
@@ -59,6 +62,7 @@
         await refreshInstances();
         app.view = "library"; app.selected = r.instance.id;
         packReady(r.instance, "imported", r.manual.length, launch);
+        reviewImport(r);
       } catch (e) { toast(String(e), true); }
     }
     const content = items.filter((d) => d.kind !== "modpack");
@@ -134,6 +138,9 @@
   {/if}
   {#if app.accountsOpen}
     <AccountsDialog onclose={() => (app.accountsOpen = false)} />
+  {/if}
+  {#if sources.review}
+    <ImportSourcesDialog review={sources.review} onclose={() => (sources.review = null)} />
   {/if}
   {#if app.needsJava}
     <JavaPrompt need={app.needsJava} />

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { packReady } from "../lib/instanceActions";
+  import { reviewImport } from "../lib/sources.svelte";
   import { onDestroy } from "svelte";
   import { api } from "../lib/api";
   import { app, launch, refreshInstances, toast } from "../lib/state.svelte";
@@ -28,6 +29,7 @@
       await refreshInstances();
       app.view = "library"; app.selected = r.instance.id;
       packReady(r.instance, "imported", r.manual.length, launch);
+      reviewImport(r);
       onclose();
     } catch (e) {
       if (String(e) === "Cancelled") return;

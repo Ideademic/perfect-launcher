@@ -1,12 +1,13 @@
 // Browser-only stand-in for the Rust backend, for UI development and screenshots.
 import { mockSkinFor, skinHandlers } from "./mockSkinHandlers";
+import { mockPending, sourceHandlers } from "./mockSources";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
 
 let settings = {
   accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
-  close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null, curseforge_key: null,
+  close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null,
   auto_check_updates: true, language: null as string | null,
 };
 const now = Date.now();
@@ -50,6 +51,8 @@ const content: Record<string, any[]> = { survival: [
   { source: "modrinth", project_id: "9s6osm5g", version_id: "v2", version_name: "17.0.144", title: "Cloth Config API", kind: "mod", path: "mods/cloth-config.jar", dependency: true, locked: false, requires: ["P7dR8mSH"] },
   { source: "modrinth", project_id: "mOgUt4GM", version_id: "v2", version_name: "13.0.2", title: "Mod Menu", kind: "mod", path: "mods/modmenu.jar", dependency: false, locked: false, requires: ["P7dR8mSH"] },
   { source: "curseforge", project_id: "238222", version_id: "v", version_name: "JEI 19.21", title: "Just Enough Items", kind: "mod", path: "mods/jei.jar", dependency: false, locked: false, requires: [] },
+  // From a custom source (Settings → Sources), needing Fabric API from Modrinth.
+  { source: "custom:friends-mods", project_id: "glow", version_id: "glow-1", version_name: "1.2.0", title: "Glow Mod", kind: "mod", path: "mods/glow-1.2.0.jar", dependency: false, locked: false, requires: ["modrinth:P7dR8mSH"] },
   { source: "modrinth", project_id: "8oi3bsk5", version_id: "v2", version_name: "2.5.8", title: "Terralith", kind: "datapack", path: "datapacks/Terralith_1.21_v2.5.8.zip", dependency: false, locked: false, requires: [] },
 ], "create-pack": [
   { source: "curseforge", project_id: "328085", version_id: "v2", version_name: "create-1.20.1-0.5.1.j", title: "Create", kind: "mod", path: "mods/create-1.20.1-0.5.1.j.jar", dependency: false, locked: false, requires: [] },
@@ -63,7 +66,9 @@ const packVersions = ["1.4", "1.3", "1.2", "1.1"].map((v, n) => ({
 }));
 const enabled = (c: any) => !c.path.endsWith(".disabled");
 /** Mock of Manifest::dependents / orphans / orphans_of. */
-const needs = (o: any, i: any) => o.path !== i.path && enabled(o) && o.source === i.source && !!i.project_id && (o.requires ?? []).includes(i.project_id);
+/** A requirement as "<source>:<id>" (Installed::requires names other sources that way). */
+const qual = (src: string, r: string) => (/^(modrinth|curseforge|custom):/.test(r) ? r : `${src}:${r}`);
+const needs = (o: any, i: any) => o.path !== i.path && enabled(o) && !!i.project_id && (o.requires ?? []).some((r: string) => qual(o.source, r) === qual(i.source, i.project_id));
 function orphans(items: any[]) {
   const gone = new Set<string>();
   for (;;) {
@@ -84,8 +89,10 @@ function orphansOf(items: any[], source: string, requires: string[]) {
   return all.filter((o) => picked.has(o.path));
 }
 // [source, id, title, author, summary, downloads, the same project on the other platform]
-const fakeHits: [string, string, string, string, string, number, { source: string; id: string; downloads: number }?][] = [
-  ["modrinth", "AANobbMI", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6, { source: "curseforge", id: "394468", downloads: 41e6 }],
+type FakeRef = { source: string; id: string; downloads: number };
+const fakeHits: [string, string, string, string, string, number, (FakeRef | FakeRef[])?][] = [
+  ["modrinth", "AANobbMI", "Sodium", "jellysquid3", "The fastest and most compatible rendering optimization mod for Minecraft.", 98e6, [{ source: "curseforge", id: "394468", downloads: 41e6 }, { source: "custom:friends-mods", id: "sodium", downloads: 12 }]],
+  ["custom:friends-mods", "glow", "Glow Mod", "friend", "Glowing blocks for our server. From Friends' Mods, a private GitHub source.", 41],
   ["curseforge", "238222", "Just Enough Items (JEI)", "mezz", "View Items and Recipes", 410e6, { source: "modrinth", id: "u6dRKJwZ", downloads: 12e6 }],
   ["modrinth", "YL57xq9U", "Iris Shaders", "coderbot", "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", 61e6],
   ["curseforge", "324717", "Jade 🔍", "Snownee", "Shows information about what you are looking at. (Hwyla/Waila fork)", 220e6],
@@ -93,6 +100,11 @@ const fakeHits: [string, string, string, string, string, number, { source: strin
   ["curseforge", "328085", "Create", "simibubi", "Aesthetic Technology that empowers the Player", 140e6],
   ["modrinth", "mOgUt4GM", "Mod Menu", "Prospector", "Adds a mod menu to view the list of mods you have installed.", 70e6],
   ["curseforge", "245755", "Waystones", "BlayTheNinth", "Teleport back to activated waystones.", 180e6],
+];
+const fakeModpacks: typeof fakeHits = [
+  ["curseforge", "542763", "Create: Above and Beyond", "simibubi", "Engineer your way through a world of automation.", 9e6],
+  ["modrinth", "1KVo5zza", "Fabulously Optimized", "robotkoer", "Improve your graphics and performance with this simple modpack.", 14e6],
+  ["custom:friends-mods", "friends-pack", "Friends Pack", "friend", "Our server's modpack, from Friends' Mods.", 7],
 ];
 const fakeDataPacks: typeof fakeHits = [
   ["modrinth", "8oi3bsk5", "Terralith", "Stardust Labs", "Explore almost 100 new biomes consisting of both realism and light fantasy, using just Vanilla blocks.", 9e6, { source: "curseforge", id: "513688", downloads: 6e6 }],
@@ -273,7 +285,6 @@ const crashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 
 let javaInstalled = false;
 const MOCK_PACK_SIZE = 6 * 1024 * 1024;
-const exportPrefs: Record<string, { version: string; files: string[]; excludedLocal: string[] }> = {};
 const images: Record<string, string> = {};
 const handlers: Record<string, (a: any) => unknown> = {
   get_settings: () => structuredClone(settings),
@@ -366,10 +377,10 @@ const handlers: Record<string, (a: any) => unknown> = {
     text: "---- Minecraft Crash Report ----\n// Mock crash report\n\nDescription: Unexpected error\n\njava.lang.RuntimeException: Mixin transformation failed\n\tat net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.getPostMixinClassByteArray(KnotClassDelegate.java:441)\n",
   }),
   search_content: ({ query }) => ({
-    hits: (query.kind === "datapack" ? fakeDataPacks : fakeHits).filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
+    hits: (query.kind === "datapack" ? fakeDataPacks : query.kind === "modpack" ? fakeModpacks : fakeHits).filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
       .map(([source, id, title, author, summary, downloads, other]) => ({
-        source, id, slug: id, title, author, summary, downloads: downloads + (other?.downloads ?? 0), icon: null, url: "#",
-        others: other ? [{ ...other, slug: other.id, url: "#" }] : [],
+        source, id, slug: id, title, author, summary, downloads: downloads + [other ?? []].flat().reduce((n, o) => n + o.downloads, 0), icon: null, url: "#",
+        others: [other ?? []].flat().map((o) => ({ ...o, slug: o.id, url: "#" })),
       })).sort((a, b) => (query.sort === "downloads" ? b.downloads - a.downloads : query.sort === "updated" ? a.title.localeCompare(b.title) : 0)),
     total: 8, notices: [],
   }),
@@ -382,7 +393,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       .sort((a: any, b: any) => b.published.localeCompare(a.published));
     return { versions, notices: [] };
   },
-  list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []) }),
+  list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []), pending: structuredClone(mockPending[id] ?? []) }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
   update_content: async ({ id, source, project }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1000));
@@ -482,36 +493,12 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
   remove_content: ({ id, source, project }) => { contentUnlocked(id); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
-  install_modpack: async () => { await new Promise((r) => setTimeout(r, 2000)); return { instance: instances[0], manual: [] }; },
-  import_modpack_file: async () => ({ instance: instances[0], manual: [] }),
-  export_options: ({ id }) => ({
-    name: instances.find((i) => i.id === id)?.name ?? id, version: exportPrefs[id]?.version ?? "1.0.0",
-    files: ["config/sodium-options.json", "config/iris.properties", "config/jei/jei-client.ini", "config/jei/blacklist.cfg", "config/modmenu.json", "kubejs/server_scripts/recipes.js", "options.txt", "servers.dat"]
-      .map((path, n) => ({ path, size: 200 + n * 731, selected: exportPrefs[id]?.files.includes(path) ?? !/^(options|servers)/.test(path) })),
-    local: (localFiles[id] ?? []).map((f) => ({ ...f, selected: !exportPrefs[id]?.excludedLocal.includes(f.path) })),
-  }),
-  export_mrpack: async ({ id, selection, path }) => {
-    const local = (localFiles[id] ?? []).map((f) => f.path);
-    exportPrefs[id] = { version: selection.version, files: selection.files, excludedLocal: local.filter((p) => !selection.local.includes(p)) };
-    await new Promise((r) => setTimeout(r, 900));
-    const skipped = (content[id] ?? []).some((c) => c.source === "curseforge")
-      ? [{ title: "Just Enough Items", reason: "The author only allows downloads from CurseForge's website", url: "https://www.curseforge.com/projects/238222" }] : [];
-    return { path: path ?? `/cache/exports/${id}.mrpack`, size: MOCK_PACK_SIZE, skipped };
-  },
   // Fake pack bytes: a recognisable header, then filler, so P2P can be tried between two tabs.
   export_bytes: () => {
     const b = new Uint8Array(MOCK_PACK_SIZE);
     b.set(new TextEncoder().encode("PK-mock-mrpack"));
     for (let i = 14; i < b.length; i++) b[i] = i % 251;
     return b.buffer;
-  },
-  import_modpack_bytes: async (bytes: Uint8Array) => {
-    if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw "The received pack is empty.";
-    if (new TextDecoder().decode(bytes.slice(0, 14)) !== "PK-mock-mrpack") throw "That file isn't a Modrinth (.mrpack) or CurseForge modpack.";
-    await new Promise((r) => setTimeout(r, 1200));
-    const inst = { ...structuredClone(instances[0]), id: `received-${Date.now()}`, name: "Received pack", last_played: null, created: new Date().toISOString() };
-    instances.push(inst);
-    return { instance: inst, manual: [] };
   },
   retarget_plan: async ({ id, minecraft, loader }) => { await new Promise((r) => setTimeout(r, 900)); return retargetPlan(id, minecraft, loader); },
   retarget_apply: async ({ id, minecraft, loader, options }) => {
@@ -572,6 +559,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     return destination === "desktop" ? `~/Desktop/${name}.app` : `~/Applications/${name}.app`;
   },
   reveal_shortcut: () => {},
+  ...sourceHandlers({ instances, content }),
   ...skinHandlers(
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",
     (uuid, url) => { const a = accounts.accounts.find((a) => a.uuid === uuid); if (a) a.skin_url = url; },

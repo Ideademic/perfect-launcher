@@ -7,6 +7,7 @@
   import JavaPicker, { systemJavas } from "../components/JavaPicker.svelte";
   import MemorySlider from "../components/MemorySlider.svelte";
   import WindowSize from "../components/WindowSize.svelte";
+  import SourcesSettings from "../components/SourcesSettings.svelte";
   import { archLabel, showInFiles, thisComputer } from "../lib/platform";
   import { updater, checkForUpdates, updateAndRestart, loadVersion } from "../lib/updates.svelte";
   import { t, LOCALES, LANGUAGE_NAMES, nativeName, setLanguage, systemLocale } from "../lib/i18n/index.svelte";
@@ -98,6 +99,8 @@
         <input type="checkbox" class="switch" checked={s.auto_download_java} onchange={(e) => saveSettings({ auto_download_java: (e.target as HTMLInputElement).checked })} /></label>
     </section>
 
+    <SourcesSettings />
+
     <section>
       <h3>{t("settings.storage")}</h3>
       <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>{showInFiles()}</m3e-button></div>
@@ -139,9 +142,6 @@
         </Field>
         <Field label={t("settings.clientId")} hint={t("settings.clientIdHint")}>
           <input value={s.client_id ?? ""} placeholder={t("settings.builtIn")} onchange={(e) => saveSettings({ client_id: (e.target as HTMLInputElement).value.trim() || null })} />
-        </Field>
-        <Field label={t("settings.curseforgeKey")}>
-          <input type="password" value={s.curseforge_key ?? ""} onchange={(e) => saveSettings({ curseforge_key: (e.target as HTMLInputElement).value.trim() || null })} />
         </Field>
       {/if}
     </section>
