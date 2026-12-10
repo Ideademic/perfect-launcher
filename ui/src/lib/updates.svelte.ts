@@ -3,6 +3,7 @@
 import { api, inTauri, listen } from "./api";
 const mockUpdate = () => import("./mock").then((m) => m.mockUpdate);
 import { app, toast } from "./state.svelte";
+import { t } from "./i18n/index.svelte";
 import type { Update } from "@tauri-apps/plugin-updater";
 
 export const updater = $state({
@@ -54,11 +55,11 @@ export async function checkForUpdates(quiet = false) {
     }
     downloaded = false;
     if (!quiet) updater.dismissed = false;
-    if (!quiet && !updater.available) toast("Perfect Launcher is up to date");
+    if (!quiet && !updater.available) toast(t("updates.upToDate"));
   } catch (e) {
     // No release with a latest.json yet (GitHub answers 404): nothing to update to, not an error.
-    if (noRelease(e)) { updater.available = null; if (!quiet) toast("No updates yet"); }
-    else if (!quiet) toast(`Couldn't check for updates: ${e}`, true);
+    if (noRelease(e)) { updater.available = null; if (!quiet) toast(t("updates.noUpdatesYet")); }
+    else if (!quiet) toast(t("updates.checkFailed", { error: String(e) }), true);
   } finally {
     updater.checking = false;
   }
@@ -85,18 +86,18 @@ export async function updateAndRestart() {
           else if (ev.event === "Progress") updater.done += ev.data.chunkLength;
         });
       } else {
-        await (await mockUpdate()).download((d, t) => { updater.done = d; updater.total = t; });
+        await (await mockUpdate()).download((d, total) => { updater.done = d; updater.total = total; });
       }
       downloaded = true;
     } catch (e) {
       updater.phase = "idle";
-      toast(`Couldn't download the update: ${e}`, true);
+      toast(t("updates.downloadFailed", { error: String(e) }), true);
       return;
     }
   }
   if (gameBusy()) {
     updater.phase = "waiting";
-    toast(`Perfect Launcher ${updater.available.version} will install when you close the game`);
+    toast(t("updates.willInstall", { version: updater.available.version }));
     return;
   }
   await installAndRestart();
@@ -112,11 +113,11 @@ async function installAndRestart() {
     } else {
       await new Promise((r) => setTimeout(r, 800));
       updater.phase = "idle"; updater.available = null;
-      toast("Mock: Perfect Launcher would restart now");
+      toast(t("updates.mockRestart"));
     }
   } catch (e) {
     updater.phase = "idle";
-    toast(`Couldn't install the update: ${e}`, true);
+    toast(t("updates.installFailed", { error: String(e) }), true);
   }
 }
 

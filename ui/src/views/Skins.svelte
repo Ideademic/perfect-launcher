@@ -10,6 +10,7 @@
   import Field from "../components/Field.svelte";
   import SkinViewer from "../components/SkinViewer.svelte";
   import SkinFront from "../components/SkinFront.svelte";
+  import { formatDate, t } from "../lib/i18n/index.svelte";
 
   let account = $derived(app.accounts.accounts.find((a) => a.uuid === app.accounts.active) ?? null);
 
@@ -43,22 +44,22 @@
   const wearing = (d: DefaultSkin) => !!data?.skin && (data.skin.sha1 === d.sha1
     || (!!data.skin.alias && data.skin.alias.toLowerCase() === d.name.toLowerCase() && data.skin.variant === d.variant));
   const applyDefault = (d: DefaultSkin) =>
-    change(`Applying ${d.name}…`, `Now wearing ${d.name} (${variantLabel(d.variant)})`, (uuid) => api.applyDefaultSkin(uuid, d.name, d.variant));
+    change(t("skins.applying", { name: d.name }), t("skins.nowWearingVariant", { name: d.name, variant: variantLabel(d.variant) }), (uuid) => api.applyDefaultSkin(uuid, d.name, d.variant));
 
   let loadToken = 0;
   async function load(uuid: string) {
-    const t = ++loadToken;
+    const token = ++loadToken;
     loading = true; error = null;
     try {
       const v = await api.skinProfile(uuid);
-      if (t !== loadToken) return;
+      if (token !== loadToken) return;
       data = v;
       refreshAccounts();
     } catch (e) {
-      if (t !== loadToken) return;
+      if (token !== loadToken) return;
       data = null; error = String(e);
     } finally {
-      if (t === loadToken) loading = false;
+      if (token === loadToken) loading = false;
     }
   }
 
@@ -107,7 +108,7 @@
   async function applyPending() {
     const p = pending;
     if (!p) return;
-    if (await change("Uploading skin…", "Skin changed", (uuid) => api.applySkinFile(uuid, p.path, p.name, p.variant))) pending = null;
+    if (await change(t("skins.uploading"), t("skins.changed"), (uuid) => api.applySkinFile(uuid, p.path, p.name, p.variant))) pending = null;
   }
   async function savePending() {
     const p = pending;
@@ -115,15 +116,15 @@
     try {
       data.library = await api.addLibrarySkin(p.path, p.name, p.variant);
       pending = null;
-      toast("Saved to your library");
+      toast(t("skins.savedToLibrary"));
     } catch (e) { toast(String(e), true); }
   }
 
   const applyLib = (l: LibrarySkin, variant = l.variant) =>
-    change(`Applying ${l.name}…`, `Now wearing ${l.name}`, (uuid) => api.applyLibrarySkin(uuid, l.id, variant));
-  const resetSkin = () => change("Resetting skin…", "Skin reset to a default skin", (uuid) => api.resetSkin(uuid));
+    change(t("skins.applying", { name: l.name }), t("skins.nowWearing", { name: l.name }), (uuid) => api.applyLibrarySkin(uuid, l.id, variant));
+  const resetSkin = () => change(t("skins.resetting"), t("skins.resetDone"), (uuid) => api.resetSkin(uuid));
   const equipCape = (id: string | null, name: string) =>
-    change(id ? "Equipping cape…" : "Hiding cape…", id ? `${name} cape equipped` : "Cape hidden", (uuid) => api.setCape(uuid, id));
+    change(id ? t("skins.equippingCape") : t("skins.hidingCape"), id ? t("skins.capeEquipped", { name }) : t("skins.capeHidden"), (uuid) => api.setCape(uuid, id));
 
   async function rename() {
     const l = renaming;
@@ -138,19 +139,19 @@
     catch (e) { toast(String(e), true); }
   }
 
-  const capeName = (alias: string | null) => alias ?? "Cape";
-  const variantLabel = (v: SkinVariant) => (v === "slim" ? "Slim" : "Classic");
-  const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const capeName = (alias: string | null) => alias ?? t("skins.cape");
+  const variantLabel = (v: SkinVariant) => (v === "slim" ? t("skins.slim") : t("skins.classic"));
+  const date = (iso: string) => formatDate(iso, { month: "short", day: "numeric", year: "numeric" });
 </script>
 
 <div class="page">
   <header data-tauri-drag-region>
-    <m3e-heading variant="headline" size="large" emphasized>Skins</m3e-heading>
+    <m3e-heading variant="headline" size="large" emphasized>{t("nav.skins")}</m3e-heading>
     {#if account}
-      <button class="who" title="Switch account">
+      <button class="who" title={t("skins.switchAccount")}>
         <m3e-menu-trigger for="account-menu"><Head skin={account.skin_url} size={28} /><span>{account.name}</span><m3e-icon variant="rounded" name="swap_horiz"></m3e-icon></m3e-menu-trigger>
       </button>
-      <m3e-icon-button aria-label="Refresh from Minecraft" title="Refresh from Minecraft" disabled={loading || !!busy} onclick={() => account && load(account.uuid)}>
+      <m3e-icon-button aria-label={t("skins.refresh")} title={t("skins.refresh")} disabled={loading || !!busy} onclick={() => account && load(account.uuid)}>
         <m3e-icon variant="rounded" name="refresh"></m3e-icon>
       </m3e-icon-button>
     {/if}
@@ -159,16 +160,16 @@
   {#if !account}
     <div class="empty">
       <m3e-icon variant="rounded" name="checkroom" class="hero"></m3e-icon>
-      <h3>Sign in to change your skin</h3>
-      <p class="muted">Skins and capes belong to your Minecraft account.</p>
-      <m3e-button variant="filled" onclick={() => (app.signingIn = true)}><m3e-icon variant="rounded" slot="icon" name="login"></m3e-icon>Sign in</m3e-button>
+      <h3>{t("skins.signInTitle")}</h3>
+      <p class="muted">{t("skins.signInHint")}</p>
+      <m3e-button variant="filled" onclick={() => (app.signingIn = true)}><m3e-icon variant="rounded" slot="icon" name="login"></m3e-icon>{t("accounts.signIn")}</m3e-button>
     </div>
   {:else if error && !loading}
     <div class="empty">
       <m3e-icon variant="rounded" name="cloud_off" class="hero"></m3e-icon>
-      <h3>Couldn't load {account.name}'s skin</h3>
+      <h3>{t("skins.loadFailed", { name: account.name })}</h3>
       <p class="muted">{error}</p>
-      <m3e-button variant="filled" onclick={() => load(account.uuid)}><m3e-icon variant="rounded" slot="icon" name="refresh"></m3e-icon>Retry</m3e-button>
+      <m3e-button variant="filled" onclick={() => load(account.uuid)}><m3e-icon variant="rounded" slot="icon" name="refresh"></m3e-icon>{t("skins.retry")}</m3e-button>
     </div>
   {:else}
     <div class="layout">
@@ -177,23 +178,23 @@
           {#if shownSkin?.data}
             <SkinViewer bind:this={viewer} skin={shownSkin.data} variant={shownSkin.variant} cape={shownCape} back={!!hoverCape} {animation} width={300} height={400} />
           {:else}
-            <div class="noskin">{loading ? "" : "No skin to show"}</div>
+            <div class="noskin">{loading ? "" : t("skins.noSkin")}</div>
           {/if}
           {#if loading || busy}
-            <div class="overlay"><m3e-loading-indicator></m3e-loading-indicator><span>{busy ?? "Getting your profile from Minecraft…"}</span></div>
+            <div class="overlay"><m3e-loading-indicator></m3e-loading-indicator><span>{busy ?? t("skins.gettingProfile")}</span></div>
           {/if}
-          {#if previewing && !busy}<span class="badge">Preview</span>{/if}
+          {#if previewing && !busy}<span class="badge">{t("skins.preview")}</span>{/if}
         </div>
         <div class="stage-controls">
-          <Choice label="Animation" options={[{ value: "idle", label: "Idle" }, { value: "walk", label: "Walk" }]} bind:value={animation} />
-          <m3e-icon-button aria-label="Reset camera" title="Reset camera" onclick={() => viewer?.resetView()}><m3e-icon variant="rounded" name="center_focus_strong"></m3e-icon></m3e-icon-button>
+          <Choice label={t("skins.animation")} options={[{ value: "idle", label: t("skins.idle") }, { value: "walk", label: t("skins.walk") }]} bind:value={animation} />
+          <m3e-icon-button aria-label={t("skins.resetCamera")} title={t("skins.resetCamera")} onclick={() => viewer?.resetView()}><m3e-icon variant="rounded" name="center_focus_strong"></m3e-icon></m3e-icon-button>
         </div>
         {#if data?.skin}
           <div class="muted small center">
-            {data.skin.alias ? `Default skin (${data.skin.alias.toLowerCase()})` : "Current skin"} · {variantLabel(data.skin.variant)} model
+            {data.skin.alias ? t("skins.defaultSkinNamed", { name: data.skin.alias.toLowerCase() }) : t("skins.currentSkin")} · {t("skins.model", { variant: variantLabel(data.skin.variant) })}
           </div>
         {/if}
-        <p class="muted small center">Drag to turn, scroll to zoom.</p>
+        <p class="muted small center">{t("skins.dragHint")}</p>
       </section>
 
       <section class="side">
@@ -202,50 +203,50 @@
             <div class="pending-head">
               <SkinFront src={pending.data} variant={pending.variant} height={72} />
               <div class="grow">
-                <Field label="Name"><input bind:value={pending.name} maxlength="64" /></Field>
+                <Field label={t("common.name")}><input bind:value={pending.name} maxlength="64" /></Field>
               </div>
             </div>
             <div class="row">
-              <span class="label">Arms</span>
-              <Choice label="Arm width" options={[{ value: "classic", label: "Classic (wide)" }, { value: "slim", label: "Slim" }]} bind:value={pending.variant} />
+              <span class="label">{t("skins.arms")}</span>
+              <Choice label={t("skins.armWidth")} options={[{ value: "classic", label: t("skins.classicWide") }, { value: "slim", label: t("skins.slim") }]} bind:value={pending.variant} />
             </div>
             <div class="actions">
-              <m3e-button variant="text" onclick={() => (pending = null)}>Cancel</m3e-button>
-              <m3e-button variant="tonal" disabled={!!busy} onclick={savePending}>Save to library</m3e-button>
-              <m3e-button variant="filled" disabled={locked} onclick={applyPending}><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>Apply</m3e-button>
+              <m3e-button variant="text" onclick={() => (pending = null)}>{t("common.cancel")}</m3e-button>
+              <m3e-button variant="tonal" disabled={!!busy} onclick={savePending}>{t("skins.saveToLibrary")}</m3e-button>
+              <m3e-button variant="filled" disabled={locked} onclick={applyPending}><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{t("skins.apply")}</m3e-button>
             </div>
           </div>
         {:else}
           <div class="toolbar">
-            <m3e-button variant="filled" disabled={locked} onclick={pick}><m3e-icon variant="rounded" slot="icon" name="upload"></m3e-icon>Upload skin</m3e-button>
+            <m3e-button variant="filled" disabled={locked} onclick={pick}><m3e-icon variant="rounded" slot="icon" name="upload"></m3e-icon>{t("skins.upload")}</m3e-button>
             <m3e-button variant="tonal" disabled={locked}>
-              <m3e-menu-trigger for="skin-more"><m3e-icon variant="rounded" slot="icon" name="more_horiz"></m3e-icon>More</m3e-menu-trigger>
+              <m3e-menu-trigger for="skin-more"><m3e-icon variant="rounded" slot="icon" name="more_horiz"></m3e-icon>{t("common.more")}</m3e-menu-trigger>
             </m3e-button>
             <m3e-menu id="skin-more">
-              <m3e-menu-item onclick={resetSkin}><m3e-icon variant="rounded" slot="icon" name="restart_alt"></m3e-icon>Reset to default skin</m3e-menu-item>
+              <m3e-menu-item onclick={resetSkin}><m3e-icon variant="rounded" slot="icon" name="restart_alt"></m3e-icon>{t("skins.reset")}</m3e-menu-item>
               {#if data?.skin && data.current}
                 {@const cur = data.library.find((l) => l.id === data!.current)}
                 {#if cur}
                   <m3e-menu-item onclick={() => applyLib(cur, data!.skin!.variant === "slim" ? "classic" : "slim")}>
-                    <m3e-icon variant="rounded" slot="icon" name="accessibility_new"></m3e-icon>Switch to {data.skin.variant === "slim" ? "Classic" : "Slim"} arms
+                    <m3e-icon variant="rounded" slot="icon" name="accessibility_new"></m3e-icon>{data.skin.variant === "slim" ? t("skins.switchToClassic") : t("skins.switchToSlim")}
                   </m3e-menu-item>
                 {/if}
               {/if}
             </m3e-menu>
           </div>
-          <p class="muted small">Skins are 64×64 PNG files. Minecraft allows a few changes per minute.</p>
+          <p class="muted small">{t("skins.uploadHint")}</p>
         {/if}
 
-        <h3>Capes</h3>
+        <h3>{t("skins.capes")}</h3>
         {#if data && data.capes.length === 0}
-          <p class="muted small">This account doesn't own any capes.</p>
+          <p class="muted small">{t("skins.noCapes")}</p>
         {:else if data}
-          <div class="capes" onmouseleave={() => (hoverCape = null)} role="group" aria-label="Capes">
+          <div class="capes" onmouseleave={() => (hoverCape = null)} role="group" aria-label={t("skins.capes")}>
             <button class="cape" class:on={!activeCape} disabled={locked}
                     onmouseenter={() => (hoverCape = { data: null })} onfocus={() => (hoverCape = { data: null })}
-                    onclick={() => activeCape && equipCape(null, "")} title="No cape">
+                    onclick={() => activeCape && equipCape(null, "")} title={t("skins.noCape")}>
               <span class="cape-art none"><m3e-icon variant="rounded" name="block"></m3e-icon></span>
-              <span class="cape-name">No cape</span>
+              <span class="cape-name">{t("skins.noCape")}</span>
               {#if !activeCape}<m3e-icon variant="rounded" name="check_circle" filled class="tick"></m3e-icon>{/if}
             </button>
             {#each data.capes as c (c.id)}
@@ -261,21 +262,21 @@
           </div>
         {/if}
 
-        <h3>Library</h3>
+        <h3>{t("nav.library")}</h3>
         {#if data && data.library.length === 0}
-          <p class="muted small">Skins you upload are kept here so you can switch back with one click.</p>
+          <p class="muted small">{t("skins.libraryEmpty")}</p>
         {:else if data}
           <div class="library" onmouseleave={() => (hoverSkin = null)} role="list">
             {#each data.library as l (l.id)}
               {@const current = data.current === l.id}
               <div class="tile" class:on={current} role="listitem" onmouseenter={() => (hoverSkin = { data: l.data, variant: l.variant })}>
-                <button class="tile-main" disabled={locked || current} onclick={() => applyLib(l)} title={current ? "Your current skin" : `Wear ${l.name}`}>
+                <button class="tile-main" disabled={locked || current} onclick={() => applyLib(l)} title={current ? t("skins.yourCurrent") : t("skins.wearName", { name: l.name })}>
                   <SkinFront src={l.data} variant={l.variant} height={96} />
                   <span class="tile-name">{l.name}</span>
-                  <span class="tile-sub">{current ? "Current" : `${variantLabel(l.variant)} · ${date(l.added)}`}</span>
+                  <span class="tile-sub">{current ? t("skins.current") : `${variantLabel(l.variant)} · ${date(l.added)}`}</span>
                 </button>
                 {#if current}<m3e-icon variant="rounded" name="check_circle" filled class="tick"></m3e-icon>{/if}
-                <m3e-icon-button class="tile-more" aria-label="More for {l.name}" onclick={() => (menuFor = l)}>
+                <m3e-icon-button class="tile-more" aria-label={t("skins.moreFor", { name: l.name })} onclick={() => (menuFor = l)}>
                   <m3e-menu-trigger for="lib-menu"><m3e-icon variant="rounded" name="more_vert"></m3e-icon></m3e-menu-trigger>
                 </m3e-icon-button>
               </div>
@@ -286,31 +287,31 @@
               {@const l = menuFor}
               {@const current = data.current === l.id}
               {#if !current}
-                <m3e-menu-item disabled={locked} onclick={() => applyLib(l)}><m3e-icon variant="rounded" slot="icon" name="checkroom"></m3e-icon>Wear</m3e-menu-item>
+                <m3e-menu-item disabled={locked} onclick={() => applyLib(l)}><m3e-icon variant="rounded" slot="icon" name="checkroom"></m3e-icon>{t("skins.wear")}</m3e-menu-item>
               {/if}
               <m3e-menu-item disabled={locked} onclick={() => applyLib(l, l.variant === "slim" ? "classic" : "slim")}>
-                <m3e-icon variant="rounded" slot="icon" name="accessibility_new"></m3e-icon>Wear with {l.variant === "slim" ? "Classic" : "Slim"} arms
+                <m3e-icon variant="rounded" slot="icon" name="accessibility_new"></m3e-icon>{l.variant === "slim" ? t("skins.wearWithClassic") : t("skins.wearWithSlim")}
               </m3e-menu-item>
-              <m3e-menu-item onclick={() => { renaming = l; renameText = l.name; }}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>Rename</m3e-menu-item>
-              <m3e-menu-item onclick={() => (deleting = l)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete from library</m3e-menu-item>
+              <m3e-menu-item onclick={() => { renaming = l; renameText = l.name; }}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>{t("common.rename")}</m3e-menu-item>
+              <m3e-menu-item onclick={() => (deleting = l)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("skins.deleteFromLibrary")}</m3e-menu-item>
             {/if}
           </m3e-menu>
         {/if}
 
-        <h3>Default skins</h3>
+        <h3>{t("skins.defaultSkins")}</h3>
         {#if defaultsError}
-          <p class="muted small">{defaultsError} <button class="inline" onclick={loadDefaults}>Try again</button></p>
+          <p class="muted small">{defaultsError} <button class="inline" onclick={loadDefaults}>{t("common.retry")}</button></p>
         {:else if !defaults}
-          <p class="muted small">Getting Minecraft's default skins…</p>
+          <p class="muted small">{t("skins.gettingDefaults")}</p>
         {:else}
           <div class="library" onmouseleave={() => (hoverSkin = null)} role="list">
             {#each defaults as d (d.name + d.variant)}
               {@const on = wearing(d)}
               <div class="tile" class:on role="listitem" onmouseenter={() => d.data && (hoverSkin = { data: d.data, variant: d.variant })}>
-                <button class="tile-main" disabled={locked || on} onclick={() => applyDefault(d)} title={on ? "Your current skin" : `Wear ${d.name} (${variantLabel(d.variant)})`}>
+                <button class="tile-main" disabled={locked || on} onclick={() => applyDefault(d)} title={on ? t("skins.yourCurrent") : t("skins.wearNameVariant", { name: d.name, variant: variantLabel(d.variant) })}>
                   {#if d.data}<SkinFront src={d.data} variant={d.variant} height={96} />{:else}<span class="noart"><m3e-icon variant="rounded" name="person"></m3e-icon></span>{/if}
                   <span class="tile-name">{d.name}</span>
-                  <span class="tile-sub">{on ? "Current" : variantLabel(d.variant)}</span>
+                  <span class="tile-sub">{on ? t("skins.current") : variantLabel(d.variant)}</span>
                 </button>
                 {#if on}<m3e-icon variant="rounded" name="check_circle" filled class="tick"></m3e-icon>{/if}
               </div>
@@ -330,20 +331,20 @@
   <div class="scrim" onclick={() => { renaming = null; deleting = null; }} role="presentation"></div>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="skin-dlg" use:focusFirst>
     {#if renaming}
-      <h2 id="skin-dlg">Rename skin</h2>
+      <h2 id="skin-dlg">{t("skins.renameTitle")}</h2>
       <form onsubmit={(e) => { e.preventDefault(); rename(); }}>
-        <Field label="Name"><input bind:value={renameText} maxlength="64" /></Field>
+        <Field label={t("common.name")}><input bind:value={renameText} maxlength="64" /></Field>
       </form>
       <div class="actions">
-        <m3e-button variant="text" onclick={() => (renaming = null)}>Cancel</m3e-button>
-        <m3e-button variant="filled" disabled={!renameText.trim()} onclick={rename}>Rename</m3e-button>
+        <m3e-button variant="text" onclick={() => (renaming = null)}>{t("common.cancel")}</m3e-button>
+        <m3e-button variant="filled" disabled={!renameText.trim()} onclick={rename}>{t("common.rename")}</m3e-button>
       </div>
     {:else if deleting}
-      <h2 id="skin-dlg">Delete “{deleting.name}”?</h2>
-      <p class="muted">It's removed from this computer's library. {data?.current === deleting.id ? "You keep wearing it until you change your skin." : ""}</p>
+      <h2 id="skin-dlg">{t("skins.deleteTitle", { name: deleting.name })}</h2>
+      <p class="muted">{t("skins.deleteText")} {data?.current === deleting.id ? t("skins.deleteKeepWearing") : ""}</p>
       <div class="actions">
-        <m3e-button variant="text" onclick={() => (deleting = null)}>Cancel</m3e-button>
-        <m3e-button variant="filled" onclick={remove}>Delete</m3e-button>
+        <m3e-button variant="text" onclick={() => (deleting = null)}>{t("common.cancel")}</m3e-button>
+        <m3e-button variant="filled" onclick={remove}>{t("common.delete")}</m3e-button>
       </div>
     {/if}
   </div>

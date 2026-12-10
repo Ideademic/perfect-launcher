@@ -2,6 +2,7 @@
   import { api, openPath, type Instance } from "../../lib/api";
   import { app, toast, showLastCrash } from "../../lib/state.svelte";
   import { modKey } from "../../lib/platform";
+  import { t } from "../../lib/i18n/index.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let logEl = $state<HTMLElement>();
@@ -15,7 +16,7 @@
     const id = instance.id;
     previous = null;
     if (live.length || running) return;
-    api.previousLog(id).then((t) => { if (id === instance.id && t) previous = t.split(/\r?\n/).filter((l, n, a) => l || n < a.length - 1); }).catch(() => {});
+    api.previousLog(id).then((text) => { if (id === instance.id && text) previous = text.split(/\r?\n/).filter((l, n, a) => l || n < a.length - 1); }).catch(() => {});
   });
   let fromFile = $derived(!live.length && !!previous?.length);
   let lines = $derived(live.length ? live : previous ?? []);
@@ -59,7 +60,7 @@
   function jumpToLatest() { follow = true; logEl?.scrollTo({ top: logEl.scrollHeight }); }
   $effect(() => { shown.length; if (follow && logEl && !find) queueMicrotask(() => logEl!.scrollTo({ top: logEl!.scrollHeight })); });
 
-  function copyLog() { navigator.clipboard.writeText(shown.join("\n")); toast(level === "all" ? "Log copied" : "Shown lines copied"); }
+  function copyLog() { navigator.clipboard.writeText(shown.join("\n")); toast(level === "all" ? t("log.copied") : t("log.shownCopied")); }
   async function openFolder() { try { await openPath(await api.logsFolder(instance.id)); } catch (e) { toast(String(e), true); } }
 </script>
 
@@ -69,48 +70,48 @@
 }} />
 
 <div class="bar">
-  <div class="levels" role="radiogroup" aria-label="Show">
-    {#each [["all", "All"], ["warn", "Warnings"], ["error", "Errors"]] as [v, label] (v)}
+  <div class="levels" role="radiogroup" aria-label={t("log.show")}>
+    {#each [["all", t("log.all")], ["warn", t("log.warnings")], ["error", t("log.errors")]] as [v, label] (v)}
       <button role="radio" aria-checked={level === v} class:on={level === v} onclick={() => (level = v as Level)}>{label}</button>
     {/each}
   </div>
   {#if finding}
     <div class="find">
       <m3e-icon variant="rounded" name="search"></m3e-icon>
-      <input bind:this={findEl} bind:value={find} placeholder="Find in log" aria-label="Find in log"
+      <input bind:this={findEl} bind:value={find} placeholder={t("log.find")} aria-label={t("log.find")}
              onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); } }} />
-      <span class="count">{find ? (hits.length ? `${hit + 1} of ${hits.length}` : "None") : ""}</span>
-      <button class="mini" aria-label="Previous match" onclick={() => go(-1)} disabled={!hits.length}><m3e-icon variant="rounded" name="keyboard_arrow_up"></m3e-icon></button>
-      <button class="mini" aria-label="Next match" onclick={() => go(1)} disabled={!hits.length}><m3e-icon variant="rounded" name="keyboard_arrow_down"></m3e-icon></button>
-      <button class="mini" aria-label="Close find" onclick={() => { finding = false; find = ""; }}><m3e-icon variant="rounded" name="close"></m3e-icon></button>
+      <span class="count">{find ? (hits.length ? t("log.matchOf", { n: hit + 1, total: hits.length }) : t("log.noMatches")) : ""}</span>
+      <button class="mini" aria-label={t("log.previousMatch")} onclick={() => go(-1)} disabled={!hits.length}><m3e-icon variant="rounded" name="keyboard_arrow_up"></m3e-icon></button>
+      <button class="mini" aria-label={t("log.nextMatch")} onclick={() => go(1)} disabled={!hits.length}><m3e-icon variant="rounded" name="keyboard_arrow_down"></m3e-icon></button>
+      <button class="mini" aria-label={t("log.closeFind")} onclick={() => { finding = false; find = ""; }}><m3e-icon variant="rounded" name="close"></m3e-icon></button>
     </div>
   {:else}
     <span class="grow"></span>
-    <m3e-icon-button aria-label="Find in log" title="Find in log ({modKey}F)" onclick={openFind}><m3e-icon variant="rounded" name="search"></m3e-icon></m3e-icon-button>
+    <m3e-icon-button aria-label={t("log.find")} title={t("log.findShortcut", { key: `${modKey}F` })} onclick={openFind}><m3e-icon variant="rounded" name="search"></m3e-icon></m3e-icon-button>
   {/if}
 </div>
-{#if fromFile}<div class="from">From the last session (logs/latest.log)</div>{/if}
+{#if fromFile}<div class="from">{t("log.fromLastSession", { file: "logs/latest.log" })}</div>{/if}
 
 <div class="logwrap">
   <div class="log" bind:this={logEl} onscroll={onScroll}>
     {#if lines.length === 0}
-      <div class="nolog">The game's log appears here while it runs.</div>
+      <div class="nolog">{t("log.empty")}</div>
     {:else if shown.length === 0}
-      <div class="nolog">No {level === "error" ? "errors" : "warnings or errors"} in this log.</div>
+      <div class="nolog">{level === "error" ? t("log.noErrors") : t("log.noWarnings")}</div>
     {:else}
-      {#each shown as line, n}<div data-line={n} class:err={isErr(line)} class:warn={isWarn(line)} class:cur={hits.length && hits[hit] === n}>{#each parts(line) as [t, m]}{#if m}<mark>{t}</mark>{:else}{t}{/if}{/each}</div>{/each}
+      {#each shown as line, n}<div data-line={n} class:err={isErr(line)} class:warn={isWarn(line)} class:cur={hits.length && hits[hit] === n}>{#each parts(line) as [seg, m]}{#if m}<mark>{seg}</mark>{:else}{seg}{/if}{/each}</div>{/each}
     {/if}
   </div>
   {#if !follow && lines.length}
-    <button class="latest" onclick={jumpToLatest}><m3e-icon variant="rounded" name="arrow_downward"></m3e-icon>Jump to latest</button>
+    <button class="latest" onclick={jumpToLatest}><m3e-icon variant="rounded" name="arrow_downward"></m3e-icon>{t("log.jumpToLatest")}</button>
   {/if}
 </div>
 <div class="logbar">
   {#if !app.crashOpen[instance.id]}
-    <m3e-button variant="text" size="small" onclick={() => showLastCrash(instance.id)}><m3e-icon variant="rounded" slot="icon" name="bug_report"></m3e-icon>Last crash</m3e-button>
+    <m3e-button variant="text" size="small" onclick={() => showLastCrash(instance.id)}><m3e-icon variant="rounded" slot="icon" name="bug_report"></m3e-icon>{t("log.lastCrash")}</m3e-button>
   {/if}
-  <m3e-button variant="text" size="small" onclick={openFolder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Open logs folder</m3e-button>
-  {#if shown.length}<m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy log</m3e-button>{/if}
+  <m3e-button variant="text" size="small" onclick={openFolder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("log.openFolder")}</m3e-button>
+  {#if shown.length}<m3e-button variant="text" size="small" onclick={copyLog}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("log.copy")}</m3e-button>{/if}
 </div>
 
 <style>

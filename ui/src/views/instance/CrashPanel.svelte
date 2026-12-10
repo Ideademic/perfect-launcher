@@ -2,6 +2,7 @@
   // What the crash helper found for an instance's last crash, with one-click fixes.
   import { api, openPath, type CrashInfo, type Instance, type Suspect } from "../../lib/api";
   import { app, launch, toast } from "../../lib/state.svelte";
+  import { t } from "../../lib/i18n/index.svelte";
 
   let { instance, crash, onchange }: { instance: Instance; crash: CrashInfo; onchange?: () => void } = $props();
 
@@ -26,10 +27,8 @@
     }).catch(() => {});
   });
 
-  const heading: Record<CrashInfo["kind"], string> = {
-    game: "Minecraft crashed", native: "Minecraft crashed (Java stopped in native code)", launch: "Minecraft couldn't start", unknown: "Minecraft crashed",
-  };
-  const confLabel = { high: "Likely", medium: "Possible", low: "Less likely" } as const;
+  const heading = (k: CrashInfo["kind"]) => t(`crash.heading.${k}`);
+  const confLabel = (c: Suspect["confidence"]) => t(`crash.confidence.${c}`);
   const actionable = (s: Suspect) => !!s.path && !done[s.path];
   // Disable the likely ones when there are any; otherwise every suspect.
   let targets = $derived.by(() => {
@@ -52,7 +51,7 @@
   }
   async function remove(s: Suspect) {
     confirmRemove = null;
-    try { await api.removeContentFile(instance.id, s.path); done[s.path] = { removed: true }; toast(`Removed ${s.title}`); onchange?.(); }
+    try { await api.removeContentFile(instance.id, s.path); done[s.path] = { removed: true }; toast(t("crash.removed", { title: s.title })); onchange?.(); }
     catch (e) { toast(String(e), true); }
   }
   async function disableAllAndPlay() {
@@ -69,62 +68,62 @@
     try { await openPath((await api.crashFile(instance.id, crash.file)).path); } catch (e) { toast(String(e), true); }
   }
   async function copyReport() {
-    const lines = [`${heading[crash.kind]}: ${instance.name}`, crash.summary, ""];
+    const lines = [t("crash.reportTitle", { heading: heading(crash.kind), name: instance.name }), crash.summary, ""];
     if (crash.suspects.length) {
-      lines.push("Likely causes:");
+      lines.push(t("crash.reportCauses"));
       for (const s of crash.suspects) lines.push(`- ${s.title}${s.path ? ` (${s.path})` : ""}: ${s.reason} [${s.confidence}]`);
       lines.push("");
     }
-    if (crash.details.length) { lines.push("Details:", ...crash.details.map((d) => `- ${d}`), ""); }
+    if (crash.details.length) { lines.push(t("crash.reportDetails"), ...crash.details.map((d) => `- ${d}`), ""); }
     if (crash.file) {
       try { lines.push(`----- ${crash.file} -----`, (await api.crashFile(instance.id, crash.file)).text); }
-      catch { lines.push(`(${crash.file} couldn't be read)`); }
+      catch { lines.push(t("crash.reportUnreadable", { file: crash.file })); }
     }
-    try { await navigator.clipboard.writeText(lines.join("\n")); toast("Crash report copied"); } catch (e) { toast(String(e), true); }
+    try { await navigator.clipboard.writeText(lines.join("\n")); toast(t("crash.copied")); } catch (e) { toast(String(e), true); }
   }
 </script>
 
-<section class="crash" aria-label="Crash details">
+<section class="crash" aria-label={t("crash.details")}>
   <div class="top">
     <span class="badge"><m3e-icon variant="rounded" name="bug_report" filled></m3e-icon></span>
     <div class="head">
-      <h3>{heading[crash.kind]}</h3>
+      <h3>{heading(crash.kind)}</h3>
       {#if crash.summary}<div class="summary" title={crash.summary}>{crash.summary}</div>{/if}
     </div>
-    <m3e-icon-button aria-label="Dismiss" title="Dismiss (it stays under Log → Last crash)" onclick={() => (app.crashOpen[instance.id] = false)}>
+    <m3e-icon-button aria-label={t("common.dismiss")} title={t("crash.dismissHint")} onclick={() => (app.crashOpen[instance.id] = false)}>
       <m3e-icon variant="rounded" name="close"></m3e-icon>
     </m3e-icon-button>
   </div>
 
   <div class="scroll">
     {#if crash.suspects.length}
-      <div class="label">{crash.suspects.length === 1 ? "Likely cause" : "Likely causes"}</div>
+      <div class="label">{t("crash.likelyCauses", { count: crash.suspects.length })}</div>
       {#each crash.suspects as s (s.path + s.title)}
         {@const d = s.path ? done[s.path] : undefined}
         <div class="suspect" class:off={!!d}>
           {#if s.path && icons[s.path]}<img class="sicon" src={icons[s.path]} alt="" loading="lazy" />
           {:else}<span class="sicon sym"><m3e-icon variant="rounded" name="extension"></m3e-icon></span>{/if}
           <div class="stext">
-            <div class="stitle">{s.title} <span class="conf {s.confidence}">{confLabel[s.confidence]}</span></div>
-            <div class="reason">{s.reason}{#if d?.disabled}{" · Disabled"}{:else if d?.removed}{" · Removed"}{/if}</div>
+            <div class="stitle">{s.title} <span class="conf {s.confidence}">{confLabel(s.confidence)}</span></div>
+            <div class="reason">{s.reason}{#if d?.disabled}{` · ${t("crash.disabled")}`}{:else if d?.removed}{` · ${t("crash.removedTag")}`}{/if}</div>
           </div>
           {#if !s.path}
-            <span class="na" title="This mod isn't an enabled file in this instance, so there's nothing to disable here">Not installed</span>
+            <span class="na" title={t("crash.notInstalledHint")}>{t("crash.notInstalled")}</span>
           {:else if d?.disabled}
-            <m3e-button variant="text" size="small" onclick={() => enable(s)}>Undo</m3e-button>
+            <m3e-button variant="text" size="small" onclick={() => enable(s)}>{t("crash.undo")}</m3e-button>
           {:else if !d}
             {#if confirmRemove === s.path}
-              <m3e-button variant="text" size="small" onclick={() => (confirmRemove = null)}>Keep</m3e-button>
-              <m3e-button variant="filled" size="small" class="danger" onclick={() => remove(s)}>Delete file</m3e-button>
+              <m3e-button variant="text" size="small" onclick={() => (confirmRemove = null)}>{t("crash.keep")}</m3e-button>
+              <m3e-button variant="filled" size="small" class="danger" onclick={() => remove(s)}>{t("crash.deleteFile")}</m3e-button>
             {:else}
-              <m3e-button variant="tonal" size="small" onclick={() => disable(s)}><m3e-icon variant="rounded" slot="icon" name="toggle_off"></m3e-icon>Disable</m3e-button>
-              <m3e-button variant="text" size="small" onclick={() => (confirmRemove = s.path)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Remove</m3e-button>
+              <m3e-button variant="tonal" size="small" onclick={() => disable(s)}><m3e-icon variant="rounded" slot="icon" name="toggle_off"></m3e-icon>{t("common.disable")}</m3e-button>
+              <m3e-button variant="text" size="small" onclick={() => (confirmRemove = s.path)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.remove")}</m3e-button>
             {/if}
           {/if}
         </div>
       {/each}
     {:else}
-      <div class="none">No mod could be singled out from what the game left behind.</div>
+      <div class="none">{t("crash.noSuspect")}</div>
     {/if}
     {#if crash.details.length}
       <ul class="details">
@@ -137,13 +136,13 @@
     {#if targets.length}
       <m3e-button variant="filled" size="small" class="fix" disabled={busy || !!app.progress[instance.id] || app.running.includes(instance.id)} onclick={disableAllAndPlay}>
         <m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>
-        {targets.length === crash.suspects.filter(actionable).length ? (targets.length === 1 ? `Disable ${targets[0].title} and play again` : "Disable all suspects and play again") : `Disable ${targets.length} likely suspects and play again`}
+        {targets.length === crash.suspects.filter(actionable).length ? (targets.length === 1 ? t("crash.disableOne", { title: targets[0].title }) : t("crash.disableAll")) : t("crash.disableLikely", { count: targets.length })}
       </m3e-button>
     {/if}
     {#if crash.file}
-      <m3e-button variant="outlined" size="small" onclick={openReport}><m3e-icon variant="rounded" slot="icon" name="description"></m3e-icon>Open crash report</m3e-button>
+      <m3e-button variant="outlined" size="small" onclick={openReport}><m3e-icon variant="rounded" slot="icon" name="description"></m3e-icon>{t("crash.openReport")}</m3e-button>
     {/if}
-    <m3e-button variant="text" size="small" onclick={copyReport}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Copy report</m3e-button>
+    <m3e-button variant="text" size="small" onclick={copyReport}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("crash.copyReport")}</m3e-button>
   </div>
 </section>
 

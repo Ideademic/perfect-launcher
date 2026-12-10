@@ -2,6 +2,7 @@
   // Every signed-in account with its details: switch, sign out, add another.
   import { api } from "../lib/api";
   import { app, toast } from "../lib/state.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import Head from "./Head.svelte";
   import Modal from "./Modal.svelte";
 
@@ -11,15 +12,15 @@
     try { app.accounts = await api.setActiveAccount(uuid); } catch (e) { toast(String(e), true); }
   }
   async function signOut(uuid: string) {
-    const name = app.accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "the account";
+    const name = app.accounts.accounts.find((a) => a.uuid === uuid)?.name ?? t("accounts.theAccount");
     confirm = null;
-    try { app.accounts = await api.removeAccount(uuid); toast(`Signed out ${name}`); } catch (e) { toast(String(e), true); }
+    try { app.accounts = await api.removeAccount(uuid); toast(t("accounts.signedOut", { name })); } catch (e) { toast(String(e), true); }
   }
 </script>
 
-<Modal title="Accounts" {onclose} width={520}>
+<Modal title={t("accounts.title")} {onclose} width={520}>
   {#if app.accounts.accounts.length === 0}
-    <p class="muted">No accounts yet. Sign in with the Microsoft account that owns Minecraft.</p>
+    <p class="muted">{t("accounts.empty")}</p>
   {/if}
   <div class="list">
     {#each app.accounts.accounts as a (a.uuid)}
@@ -28,23 +29,23 @@
         <Head skin={a.skin_url} size={48} />
         <div class="text">
           <div class="name">{a.name}</div>
-          <div class="sub">{active ? "Playing as this account" : "Microsoft account"}</div>
-          <div class="uuid" title="Minecraft profile id">{a.uuid}</div>
+          <div class="sub">{active ? t("accounts.playingAsThis") : t("accounts.microsoftAccount")}</div>
+          <div class="uuid" title={t("accounts.profileId")}>{a.uuid}</div>
         </div>
         {#if confirm === a.uuid}
-          <m3e-button variant="text" size="small" onclick={() => (confirm = null)}>Keep</m3e-button>
-          <m3e-button variant="filled" size="small" onclick={() => signOut(a.uuid)}>Sign out</m3e-button>
+          <m3e-button variant="text" size="small" onclick={() => (confirm = null)}>{t("accounts.keep")}</m3e-button>
+          <m3e-button variant="filled" size="small" onclick={() => signOut(a.uuid)}>{t("accounts.signOut")}</m3e-button>
         {:else}
-          {#if !active}<m3e-button variant="tonal" size="small" onclick={() => use(a.uuid)}>Use</m3e-button>{/if}
-          <m3e-icon-button aria-label="Sign out {a.name}" title="Sign out {a.name}" onclick={() => (confirm = a.uuid)}><m3e-icon variant="rounded" name="logout"></m3e-icon></m3e-icon-button>
+          {#if !active}<m3e-button variant="tonal" size="small" onclick={() => use(a.uuid)}>{t("accounts.use")}</m3e-button>{/if}
+          <m3e-icon-button aria-label={t("accounts.signOutName", { name: a.name })} title={t("accounts.signOutName", { name: a.name })} onclick={() => (confirm = a.uuid)}><m3e-icon variant="rounded" name="logout"></m3e-icon></m3e-icon-button>
         {/if}
       </div>
     {/each}
   </div>
-  <p class="muted small">Signing out removes the account's sign-in from this computer's keychain. Your skins library stays.</p>
+  <p class="muted small">{t("accounts.signOutNote")}</p>
   {#snippet actions()}
-    <m3e-button variant="tonal" onclick={() => { onclose(); app.signingIn = true; }}><m3e-icon variant="rounded" slot="icon" name="person_add"></m3e-icon>Add account…</m3e-button>
-    <m3e-button variant="filled" onclick={onclose}>Done</m3e-button>
+    <m3e-button variant="tonal" onclick={() => { onclose(); app.signingIn = true; }}><m3e-icon variant="rounded" slot="icon" name="person_add"></m3e-icon>{t("accounts.addAccount")}</m3e-button>
+    <m3e-button variant="filled" onclick={onclose}>{t("common.done")}</m3e-button>
   {/snippet}
 </Modal>
 

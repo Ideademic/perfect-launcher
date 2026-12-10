@@ -1,6 +1,7 @@
 // The UI's translations. `t("library.newInstance")` reads the active catalog, which lives in
 // $state, so every template using it re-renders when the language changes. en-US is bundled;
 // the other catalogs are loaded on demand. See LOCALIZATION.md.
+import { invoke } from "@tauri-apps/api/core";
 import en from "./en-US";
 import { DEFAULT_LOCALE, isLocale, LANGUAGE_NAMES, matchLocale, type Locale } from "./locales";
 import { translate, type Args, type Catalog, type Key } from "./translate";
@@ -40,7 +41,6 @@ async function osLanguages(): Promise<string[]> {
   const nav = typeof navigator !== "undefined" ? [...(navigator.languages ?? []), navigator.language].filter(Boolean) : [];
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
       const os = await invoke<string[]>("system_locales");
       if (os.length) return os;
     } catch { /* older shell: fall through */ }

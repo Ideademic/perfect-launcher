@@ -4,6 +4,7 @@
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import { movedToTrash, trashName } from "../lib/platform";
   import Prompt from "./Prompt.svelte";
+  import { formatBytes, t } from "../lib/i18n/index.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
   let backups = $state<BackupInfo>({ count: 0, size: 0 });
@@ -19,26 +20,26 @@
       await api.deleteInstance(instance.id, withBackups);
       if (app.selected === instance.id) app.selected = null;
       await refreshInstances();
-      toast(`${movedToTrash()}: ${instance.name}${backups.count && !withBackups ? ". Its world backups were kept." : ""}`);
+      toast(`${movedToTrash()}: ${instance.name}${backups.count && !withBackups ? t("deleteInstance.backupsKeptSuffix") : ""}`);
     } catch (e) { toast(String(e), true); }
   }
-  const mb = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / (1 << 20)))} MB`);
+  const mb = (b: number) => formatBytes(b, { minKb: true });
 </script>
 
-<Prompt icon="delete" title="Delete {instance.name}?" {onclose} onsubmit={remove}>
+<Prompt icon="delete" title={t("deleteInstance.title", { name: instance.name })} {onclose} onsubmit={remove}>
   {#if busy}
-    <p><strong>Quit the game first.</strong> An instance can't be deleted while it's running or starting.</p>
+    <p><strong>{t("deleteInstance.quitFirst")}</strong> {t("deleteInstance.quitFirstText")}</p>
   {:else}
-    <p>Its worlds, mods, screenshots and settings move to the {trashName()}, so you can still get them back from there.</p>
+    <p>{t("deleteInstance.text", { trash: trashName() })}</p>
     {#if backups.count}
-      <p><strong>It has {backups.count === 1 ? "a world backup" : `${backups.count} world backups`} ({mb(backups.size)}).</strong></p>
-      <label class="choice"><input type="radio" name="backups" checked={!withBackups} onchange={() => (withBackups = false)} /> Keep the backups (they stay in the launcher's backups folder)</label>
-      <label class="choice"><input type="radio" name="backups" checked={withBackups} onchange={() => (withBackups = true)} /> Move the backups to the {trashName()} too</label>
+      <p><strong>{t("deleteInstance.hasBackups", { count: backups.count, size: mb(backups.size) })}</strong></p>
+      <label class="choice"><input type="radio" name="backups" checked={!withBackups} onchange={() => (withBackups = false)} /> {t("deleteInstance.keepBackups")}</label>
+      <label class="choice"><input type="radio" name="backups" checked={withBackups} onchange={() => (withBackups = true)} /> {t("deleteInstance.trashBackups", { trash: trashName() })}</label>
     {/if}
   {/if}
   {#snippet actions()}
-    <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-    <m3e-button variant="filled" class="danger" disabled={busy} onclick={remove}>Delete</m3e-button>
+    <m3e-button variant="text" onclick={onclose}>{t("common.cancel")}</m3e-button>
+    <m3e-button variant="filled" class="danger" disabled={busy} onclick={remove}>{t("common.delete")}</m3e-button>
   {/snippet}
 </Prompt>
 

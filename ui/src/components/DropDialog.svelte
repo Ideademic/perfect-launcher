@@ -1,7 +1,8 @@
 <script lang="ts">
   // Files dropped with no instance to put them in, or that could be more than one kind:
   // ask which instance, and "Add as…" for each unclear file.
-  import { kindIcon, type Dropped, type Kind } from "../lib/api";
+  import { kindIcon, kindLabel, type Dropped, type Kind } from "../lib/api";
+  import { t } from "../lib/i18n/index.svelte";
   import { app } from "../lib/state.svelte";
   import Modal from "./Modal.svelte";
   import Field from "./Field.svelte";
@@ -9,7 +10,6 @@
   let { files, target, onadd, onclose }: {
     files: Dropped[]; target: string | null; onadd: (id: string, files: { path: string; kind: Kind }[]) => void; onclose: () => void;
   } = $props();
-  const labels: Record<string, string> = { mod: "Mod", resourcepack: "Resource pack", shader: "Shader pack", datapack: "Data pack" };
   // svelte-ignore state_referenced_locally
   let into = $state(target ?? app.selected ?? app.instances[0]?.id ?? "");
   // svelte-ignore state_referenced_locally
@@ -18,9 +18,9 @@
   const add = () => { if (ready) onadd(into, files.map((f) => ({ path: f.path, kind: kinds[f.path] as Kind }))); };
 </script>
 
-<Modal title={files.length === 1 ? `Add ${files[0].name}` : `Add ${files.length} files`} {onclose} onsubmit={add} width={520}>
+<Modal title={files.length === 1 ? t("drop.addOne", { name: files[0].name }) : t("drop.addMany", { count: files.length })} {onclose} onsubmit={add} width={520}>
   {#if !target}
-    <Field label="Add to instance">
+    <Field label={t("drop.addTo")}>
       <select bind:value={into}>
         {#each app.instances as i (i.id)}<option value={i.id}>{i.name} · {i.minecraft}</option>{/each}
       </select>
@@ -31,23 +31,23 @@
       <m3e-icon variant="rounded" name={kinds[f.path] ? kindIcon(kinds[f.path]) : "help"}></m3e-icon>
       <span class="name" title={f.path}>{f.name}</span>
       {#if f.kind}
-        <span class="kind">{labels[f.kind]}</span>
+        <span class="kind">{kindLabel(f.kind)}</span>
       {:else}
-        <label class="as">Add as
+        <label class="as">{t("drop.addAs")}
           <select bind:value={kinds[f.path]}>
-            <option value="" disabled>Choose…</option>
-            {#each (f.could_be.length ? f.could_be : ["mod", "resourcepack", "shader", "datapack"]) as k}<option value={k}>{labels[k]}</option>{/each}
+            <option value="" disabled>{t("drop.choose")}</option>
+            {#each (f.could_be.length ? f.could_be : ["mod", "resourcepack", "shader", "datapack"]) as k}<option value={k}>{kindLabel(k as Kind)}</option>{/each}
           </select>
         </label>
       {/if}
     </div>
   {/each}
   {#if files.some((f) => !f.kind)}
-    <p class="muted">Perfect Launcher couldn't tell what {files.filter((f) => !f.kind).length === 1 ? "this file is" : "some files are"} from what's inside, so pick where {files.filter((f) => !f.kind).length === 1 ? "it goes" : "they go"}.</p>
+    <p class="muted">{t("drop.unclear", { count: files.filter((f) => !f.kind).length })}</p>
   {/if}
   {#snippet actions()}
-    <m3e-button variant="text" onclick={onclose}>Cancel</m3e-button>
-    <m3e-button variant="filled" disabled={!ready} onclick={add}>Add</m3e-button>
+    <m3e-button variant="text" onclick={onclose}>{t("common.cancel")}</m3e-button>
+    <m3e-button variant="filled" disabled={!ready} onclick={add}>{t("common.add")}</m3e-button>
   {/snippet}
 </Modal>
 

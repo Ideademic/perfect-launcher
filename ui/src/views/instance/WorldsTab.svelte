@@ -4,6 +4,7 @@
   import { app, launch, timeAgo, toast } from "../../lib/state.svelte";
   import Modal from "../../components/Modal.svelte";
   import Field from "../../components/Field.svelte";
+  import { t, formatBytes, formatDateTime } from "../../lib/i18n/index.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let worlds = $state<World[]>([]);
@@ -11,7 +12,7 @@
   let loaded = $state(false);
   let running = $derived(app.running.includes(instance.id));
   let starting = $derived(!!app.progress[instance.id]);
-  const LOCKED = "Quit Minecraft first";
+  const LOCKED = () => t("worlds.quitFirst");
 
   async function loadWorlds() {
     const id = instance.id;
@@ -27,10 +28,10 @@
   let wasRunning = false;
   $effect(() => { if (wasRunning && !running) { loadWorlds(); loadServers(); } wasRunning = running; });
 
-  const size = (b: number) => (b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1024))} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(2)} GB`);
+  const size = (b: number) => formatBytes(b, { minKb: true });
   const played = (ms: number | null) => timeAgo(ms ? new Date(ms).toISOString() : null);
-  const date = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const modeLabel: Record<World["game_mode"], string> = { survival: "Survival", creative: "Creative", adventure: "Adventure", spectator: "Spectator", hardcore: "Hardcore" };
+  const date = (ms: number) => formatDateTime(ms);
+  const modeLabel = (m: World["game_mode"]) => t(`worlds.mode.${m}`);
 
   /** Run an action, toast its error, and reload worlds afterwards. */
   async function act(fn: () => Promise<unknown>, done?: string) {
@@ -44,21 +45,21 @@
   const playWorld = (w: World) => launch(instance.id, { kind: "singleplayer", target: w.folder });
   async function backup(w: World) {
     busy = w.folder;
-    await act(() => api.backupWorld(instance.id, w.folder), `Backed up ${w.name}`);
+    await act(() => api.backupWorld(instance.id, w.folder), t("worlds.backedUp", { name: w.name }));
     busy = null;
   }
   async function backupAll() {
     busy = "all";
     try {
       const n = await api.backupAllWorlds(instance.id);
-      toast(n === 1 ? "Backed up 1 world" : `Backed up ${n} worlds`);
+      toast(t("worlds.backedUpWorlds", { count: n }));
     } catch (e) { toast(String(e), true); }
     busy = null;
   }
   async function openWorldFolder(w: World) {
     try { await openPath(await api.worldFolder(instance.id, w.folder)); } catch (e) { toast(String(e), true); }
   }
-  const duplicate = (w: World) => act(() => api.duplicateWorld(instance.id, w.folder), `Copied ${w.name}`);
+  const duplicate = (w: World) => act(() => api.duplicateWorld(instance.id, w.folder), t("worlds.copied", { name: w.name }));
 
   // ---------- dialogs ----------
   type Dialog =
@@ -77,9 +78,9 @@
 
   function askDelete(w: World) {
     dialog = {
-      kind: "confirm", title: `Delete ${w.name}?`, label: "Delete",
-      text: `The world folder "${w.folder}" moves to the ${trashName()}. Its backups are kept, so you can also restore it later from a backup.`,
-      run: () => act(() => api.deleteWorld(instance.id, w.folder), `${movedToTrash()}: ${w.name}`),
+      kind: "confirm", title: t("worlds.deleteTitle", { name: w.name }), label: t("common.delete"),
+      text: t("worlds.deleteText", { folder: w.folder, trash: trashName() }),
+      run: () => act(() => api.deleteWorld(instance.id, w.folder), t("worlds.movedToTrash", { moved: movedToTrash(), name: w.name })),
     };
   }
 
@@ -88,7 +89,7 @@
   function askRename(w: World) { newName = w.name; dialog = { kind: "rename", world: w }; }
   async function rename(w: World) {
     working = true;
-    await act(() => api.renameWorld(instance.id, w.folder, newName), "Renamed");
+    await act(() => api.renameWorld(instance.id, w.folder, newName), t("worlds.renamed"));
     working = false; dialog = null;
   }
 
@@ -101,7 +102,7 @@
   }
   async function backupFromDialog(w: World) {
     working = true;
-    try { await api.backupWorld(instance.id, w.folder); backups = await api.worldBackups(instance.id, w.folder); toast(`Backed up ${w.name}`); }
+    try { await api.backupWorld(instance.id, w.folder); backups = await api.worldBackups(instance.id, w.folder); toast(t("worlds.backedUp", { name: w.name })); }
     catch (e) { toast(String(e), true); }
     working = false;
   }
@@ -112,10 +113,10 @@
     try {
       if (action === "restore") {
         const safety = await api.restoreWorld(instance.id, w.folder, file);
-        toast(safety ? `Restored ${w.name}. The world as it was is saved as backup ${safety.file.replace(/\.zip$/, "")}.` : `Restored ${w.name}`);
+        toast(safety ? t("worlds.restoredSafety", { name: w.name, backup: safety.file.replace(/\.zip$/, "") }) : t("worlds.restored", { name: w.name }));
       } else {
         await api.deleteWorldBackup(instance.id, w.folder, file);
-        toast(`${movedToTrash()}: backup ${file.replace(/\.zip$/, "")}`);
+        toast(t("worlds.backupMovedToTrash", { moved: movedToTrash(), backup: file.replace(/\.zip$/, "") }));
       }
       backups = await api.worldBackups(instance.id, w.folder);
     } catch (e) { toast(String(e), true); }
@@ -165,8 +166,8 @@
   }
   function askRemoveServer(m: { server: Server; index: number }) {
     dialog = {
-      kind: "confirm", title: `Remove ${m.server.name}?`, label: "Remove",
-      text: `${m.server.ip} is removed from the game's server list.`,
+      kind: "confirm", title: t("worlds.removeServerTitle", { name: m.server.name }), label: t("common.remove"),
+      text: t("worlds.removeServerText", { address: m.server.ip }),
       run: async () => {
         try { servers = await api.editServers(instance.id, { op: "remove", index: m.index, ip: m.server.ip }); }
         catch (e) { toast(String(e), true); await loadServers(); }
@@ -179,20 +180,20 @@
   {#if running}
     <div class="note">
       <m3e-icon variant="rounded" name="info"></m3e-icon>
-      <span>Minecraft is running. Restoring, renaming, copying and deleting worlds, changing data packs and editing servers are off until it quits, since the game has those files open.</span>
+      <span>{t("worlds.runningNote")}</span>
     </div>
   {/if}
 
   <div class="group">
-    <span class="gtitle">Worlds</span>
+    <span class="gtitle">{t("worlds.worlds")}</span>
     {#if worlds.length > 1}
       <m3e-button variant="text" size="small" disabled={!!busy} onclick={backupAll}>
-        <m3e-icon variant="rounded" slot="icon" name={busy === "all" ? "progress_activity" : "backup"} class:spin={busy === "all"}></m3e-icon>{busy === "all" ? "Backing up…" : "Back up all"}
+        <m3e-icon variant="rounded" slot="icon" name={busy === "all" ? "progress_activity" : "backup"} class:spin={busy === "all"}></m3e-icon>{busy === "all" ? t("worlds.backingUp") : t("worlds.backUpAll")}
       </m3e-button>
     {/if}
   </div>
   {#if loaded && worlds.length === 0}
-    <div class="nolog empty">No worlds yet. Worlds you create in the game show up here.</div>
+    <div class="nolog empty">{t("worlds.noWorlds")}</div>
   {/if}
   {#each worlds as w (w.folder)}
     <div class="item">
@@ -201,32 +202,32 @@
       <div class="itext">
         <div class="name">{w.name}</div>
         <div class="sub">
-          <span class="mode {w.game_mode}">{modeLabel[w.game_mode]}</span>
-          {#if w.cheats}<span>· Cheats</span>{/if}
+          <span class="mode {w.game_mode}">{modeLabel(w.game_mode)}</span>
+          {#if w.cheats}<span>· {t("worlds.cheats")}</span>{/if}
           {#if w.version}<span>· {w.version}</span>{/if}
           <span>· {played(w.last_played)}</span>
           <span>· {size(w.size)}</span>
         </div>
         {#if w.folder !== w.name}<div class="sub folder">saves/{w.folder}</div>{/if}
       </div>
-      {#if busy === w.folder}<m3e-icon variant="rounded" name="progress_activity" class="spin muted" title="Backing up…"></m3e-icon>{/if}
-      <m3e-icon-button aria-label="Play {w.name}" title={running ? "Minecraft is already running" : "Play this world"} disabled={running || starting} onclick={() => playWorld(w)}>
+      {#if busy === w.folder}<m3e-icon variant="rounded" name="progress_activity" class="spin muted" title={t("worlds.backingUp")}></m3e-icon>{/if}
+      <m3e-icon-button aria-label={t("worlds.playName", { name: w.name })} title={running ? t("worlds.alreadyRunning") : t("worlds.playWorld")} disabled={running || starting} onclick={() => playWorld(w)}>
         <m3e-icon variant="rounded" name="play_arrow" filled></m3e-icon>
       </m3e-icon-button>
-      <m3e-icon-button aria-label="More for {w.name}" onclick={() => (menuWorld = w)}>
+      <m3e-icon-button aria-label={t("worlds.moreFor", { name: w.name })} onclick={() => (menuWorld = w)}>
         <m3e-menu-trigger for="world-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
       </m3e-icon-button>
     </div>
   {/each}
 
   <div class="group">
-    <span class="gtitle">Servers</span>
-    <m3e-button variant="text" size="small" disabled={running} title={running ? LOCKED : undefined} onclick={() => editServer(null, null)}>
-      <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>Add server
+    <span class="gtitle">{t("worlds.servers")}</span>
+    <m3e-button variant="text" size="small" disabled={running} title={running ? LOCKED() : undefined} onclick={() => editServer(null, null)}>
+      <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>{t("worlds.addServer")}
     </m3e-button>
   </div>
   {#if servers.length === 0}
-    <div class="nolog empty">No servers yet. Add one here or in the game's Multiplayer screen.</div>
+    <div class="nolog empty">{t("worlds.noServers")}</div>
   {/if}
   {#each servers as s, index (index + s.ip)}
     <div class="item">
@@ -236,10 +237,10 @@
         <div class="name">{s.name}</div>
         <div class="sub">{s.ip}</div>
       </div>
-      <m3e-icon-button aria-label="Join {s.name}" title={running ? "Minecraft is already running" : "Join this server"} disabled={running || starting} onclick={() => playServer(s)}>
+      <m3e-icon-button aria-label={t("worlds.joinName", { name: s.name })} title={running ? t("worlds.alreadyRunning") : t("worlds.joinServer")} disabled={running || starting} onclick={() => playServer(s)}>
         <m3e-icon variant="rounded" name="play_arrow" filled></m3e-icon>
       </m3e-icon-button>
-      <m3e-icon-button aria-label="More for {s.name}" onclick={() => (menuServer = { server: s, index })}>
+      <m3e-icon-button aria-label={t("worlds.moreFor", { name: s.name })} onclick={() => (menuServer = { server: s, index })}>
         <m3e-menu-trigger for="server-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
       </m3e-icon-button>
     </div>
@@ -249,27 +250,27 @@
 <m3e-menu id="world-menu">
   {#if menuWorld}
     {@const w = menuWorld}
-    <m3e-menu-item disabled={running || starting} onclick={() => playWorld(w)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>Play</m3e-menu-item>
-    <m3e-menu-item disabled={!!busy} onclick={() => backup(w)}><m3e-icon variant="rounded" slot="icon" name="backup"></m3e-icon>Back up</m3e-menu-item>
-    <m3e-menu-item onclick={() => openBackups(w)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>Backups…</m3e-menu-item>
-    <m3e-menu-item onclick={() => openPacks(w)}><m3e-icon variant="rounded" slot="icon" name="deployed_code"></m3e-icon>Data packs…</m3e-menu-item>
-    <m3e-menu-item onclick={() => openWorldFolder(w)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Open folder</m3e-menu-item>
+    <m3e-menu-item disabled={running || starting} onclick={() => playWorld(w)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>{t("common.play")}</m3e-menu-item>
+    <m3e-menu-item disabled={!!busy} onclick={() => backup(w)}><m3e-icon variant="rounded" slot="icon" name="backup"></m3e-icon>{t("worlds.backUp")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => openBackups(w)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>{t("worlds.backupsMenu")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => openPacks(w)}><m3e-icon variant="rounded" slot="icon" name="deployed_code"></m3e-icon>{t("worlds.dataPacksMenu")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => openWorldFolder(w)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("common.openFolder")}</m3e-menu-item>
     <m3e-divider></m3e-divider>
-    <m3e-menu-item disabled={running} onclick={() => duplicate(w)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate{running ? " (quit Minecraft first)" : ""}</m3e-menu-item>
-    <m3e-menu-item disabled={running} onclick={() => askRename(w)}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>Rename{running ? " (quit Minecraft first)" : ""}</m3e-menu-item>
-    <m3e-menu-item disabled={running} onclick={() => askDelete(w)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete{running ? " (quit Minecraft first)" : ""}</m3e-menu-item>
+    <m3e-menu-item disabled={running} onclick={() => duplicate(w)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("common.duplicate")}{running ? t("worlds.quitFirstSuffix") : ""}</m3e-menu-item>
+    <m3e-menu-item disabled={running} onclick={() => askRename(w)}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>{t("common.rename")}{running ? t("worlds.quitFirstSuffix") : ""}</m3e-menu-item>
+    <m3e-menu-item disabled={running} onclick={() => askDelete(w)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.delete")}{running ? t("worlds.quitFirstSuffix") : ""}</m3e-menu-item>
   {/if}
 </m3e-menu>
 
 <m3e-menu id="server-menu">
   {#if menuServer}
     {@const m = menuServer}
-    <m3e-menu-item disabled={running || starting} onclick={() => playServer(m.server)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>Play</m3e-menu-item>
-    <m3e-menu-item disabled={running} onclick={() => editServer(m.index, m.server)}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>Edit{running ? " (quit Minecraft first)" : ""}</m3e-menu-item>
-    <m3e-menu-item disabled={running || m.index === 0} onclick={() => moveServer(m, -1)}><m3e-icon variant="rounded" slot="icon" name="arrow_upward"></m3e-icon>Move up</m3e-menu-item>
-    <m3e-menu-item disabled={running || m.index === servers.length - 1} onclick={() => moveServer(m, 1)}><m3e-icon variant="rounded" slot="icon" name="arrow_downward"></m3e-icon>Move down</m3e-menu-item>
+    <m3e-menu-item disabled={running || starting} onclick={() => playServer(m.server)}><m3e-icon variant="rounded" slot="icon" name="play_arrow"></m3e-icon>{t("common.play")}</m3e-menu-item>
+    <m3e-menu-item disabled={running} onclick={() => editServer(m.index, m.server)}><m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>{t("common.edit")}{running ? t("worlds.quitFirstSuffix") : ""}</m3e-menu-item>
+    <m3e-menu-item disabled={running || m.index === 0} onclick={() => moveServer(m, -1)}><m3e-icon variant="rounded" slot="icon" name="arrow_upward"></m3e-icon>{t("worlds.moveUp")}</m3e-menu-item>
+    <m3e-menu-item disabled={running || m.index === servers.length - 1} onclick={() => moveServer(m, 1)}><m3e-icon variant="rounded" slot="icon" name="arrow_downward"></m3e-icon>{t("worlds.moveDown")}</m3e-menu-item>
     <m3e-divider></m3e-divider>
-    <m3e-menu-item disabled={running} onclick={() => askRemoveServer(m)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Remove{running ? " (quit Minecraft first)" : ""}</m3e-menu-item>
+    <m3e-menu-item disabled={running} onclick={() => askRemoveServer(m)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.remove")}{running ? t("worlds.quitFirstSuffix") : ""}</m3e-menu-item>
   {/if}
 </m3e-menu>
 
@@ -278,30 +279,30 @@
   <Modal title={d.title} onclose={close} busy={working} onsubmit={() => confirmRun(d.run)}>
     <p class="text">{d.text}</p>
     {#snippet actions()}
-      <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>
+      <m3e-button variant="text" disabled={working} onclick={close}>{t("common.cancel")}</m3e-button>
       <m3e-button variant="filled" disabled={working} onclick={() => confirmRun(d.run)}>{d.label}</m3e-button>
     {/snippet}
   </Modal>
 {:else if dialog?.kind === "rename"}
   {@const w = dialog.world}
-  <Modal title="Rename world" onclose={close} busy={working} onsubmit={() => newName.trim() && !running && rename(w)}>
-    <Field label="Name" hint={`The name shown in the game. The folder stays "${w.folder}".`}>
+  <Modal title={t("worlds.renameTitle")} onclose={close} busy={working} onsubmit={() => newName.trim() && !running && rename(w)}>
+    <Field label={t("common.name")} hint={t("worlds.renameHint", { folder: w.folder })}>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={newName} autofocus />
     </Field>
     {#snippet actions()}
-      <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>
-      <m3e-button variant="filled" disabled={working || !newName.trim() || running} onclick={() => rename(w)}>Rename</m3e-button>
+      <m3e-button variant="text" disabled={working} onclick={close}>{t("common.cancel")}</m3e-button>
+      <m3e-button variant="filled" disabled={working || !newName.trim() || running} onclick={() => rename(w)}>{t("common.rename")}</m3e-button>
     {/snippet}
   </Modal>
 {:else if dialog?.kind === "backups"}
   {@const w = dialog.world}
-  <Modal title="Backups of {w.name}" onclose={close} busy={working} width={560}>
-    {#if running}<p class="text muted">Restoring is off while Minecraft is running.</p>{/if}
+  <Modal title={t("worlds.backupsTitle", { name: w.name })} onclose={close} busy={working} width={560}>
+    {#if running}<p class="text muted">{t("worlds.restoreOff")}</p>{/if}
     {#if backups === null}
       <div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>
     {:else if backups.length === 0}
-      <p class="text muted">No backups yet.</p>
+      <p class="text muted">{t("worlds.noBackups")}</p>
     {:else}
       <div class="rows">
         {#each backups as b (b.file)}
@@ -309,14 +310,14 @@
             <m3e-icon variant="rounded" name="folder_zip"></m3e-icon>
             <div class="itext"><div>{date(b.created)}</div><div class="sub">{size(b.size)}</div></div>
             {#if pending?.file === b.file}
-              <span class="ask">{pending.action === "restore" ? "Replace the world? It's backed up first." : "Delete this backup?"}</span>
-              <m3e-button variant="text" size="small" disabled={working} onclick={() => (pending = null)}>Cancel</m3e-button>
-              <m3e-button variant="filled" size="small" disabled={working} onclick={() => runPending(w)}>{pending.action === "restore" ? "Restore" : "Delete"}</m3e-button>
+              <span class="ask">{pending.action === "restore" ? t("worlds.askRestore") : t("worlds.askDeleteBackup")}</span>
+              <m3e-button variant="text" size="small" disabled={working} onclick={() => (pending = null)}>{t("common.cancel")}</m3e-button>
+              <m3e-button variant="filled" size="small" disabled={working} onclick={() => runPending(w)}>{pending.action === "restore" ? t("common.restore") : t("common.delete")}</m3e-button>
             {:else}
-              <m3e-button variant="tonal" size="small" disabled={working || running} title={running ? LOCKED : undefined} onclick={() => (pending = { file: b.file, action: "restore" })}>
-                <m3e-icon variant="rounded" slot="icon" name="settings_backup_restore"></m3e-icon>Restore
+              <m3e-button variant="tonal" size="small" disabled={working || running} title={running ? LOCKED() : undefined} onclick={() => (pending = { file: b.file, action: "restore" })}>
+                <m3e-icon variant="rounded" slot="icon" name="settings_backup_restore"></m3e-icon>{t("common.restore")}
               </m3e-button>
-              <m3e-icon-button aria-label="Delete backup" title="Delete backup" disabled={working} onclick={() => (pending = { file: b.file, action: "delete" })}>
+              <m3e-icon-button aria-label={t("worlds.deleteBackup")} title={t("worlds.deleteBackup")} disabled={working} onclick={() => (pending = { file: b.file, action: "delete" })}>
                 <m3e-icon variant="rounded" name="delete"></m3e-icon>
               </m3e-icon-button>
             {/if}
@@ -326,22 +327,22 @@
     {/if}
     {#snippet actions()}
       <m3e-button variant="text" disabled={working} onclick={() => backupFromDialog(w)}>
-        <m3e-icon variant="rounded" slot="icon" name={working && !pending ? "progress_activity" : "backup"} class:spin={working && !pending}></m3e-icon>Back up now
+        <m3e-icon variant="rounded" slot="icon" name={working && !pending ? "progress_activity" : "backup"} class:spin={working && !pending}></m3e-icon>{t("worlds.backUpNow")}
       </m3e-button>
-      <m3e-button variant="filled" disabled={working} onclick={close}>Done</m3e-button>
+      <m3e-button variant="filled" disabled={working} onclick={close}>{t("common.done")}</m3e-button>
     {/snippet}
   </Modal>
 {:else if dialog?.kind === "datapacks"}
   {@const w = dialog.world}
-  <Modal title="Data packs in {w.name}" onclose={close} width={520}>
-    <p class="text muted">Tick a pack from the instance's <strong>datapacks</strong> folder to copy it into this world; untick to take it out. Changes apply the next time the world loads.</p>
-    {#if running}<p class="text muted">Changing data packs is off while Minecraft is running.</p>{/if}
+  <Modal title={t("worlds.packsTitle", { name: w.name })} onclose={close} width={520}>
+    <p class="text muted">{#each t("worlds.packsIntro", { folder: "\u0000" }).split("\u0000") as part, i}{#if i}<strong>datapacks</strong>{/if}{part}{/each}</p>
+    {#if running}<p class="text muted">{t("worlds.packsOff")}</p>{/if}
     {#if packs === null}
       <div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>
     {:else}
       <div class="rows">
         {#if instancePacks.length === 0}
-          <p class="text muted">The instance's datapacks folder is empty. Put .zip data packs or pack folders in it to add them to worlds.</p>
+          <p class="text muted">{t("worlds.packsEmpty")}</p>
         {/if}
         {#each instancePacks as p (p.name)}
           <label class="prow">
@@ -352,12 +353,12 @@
           </label>
         {/each}
         {#if worldOnlyPacks.length}
-          <div class="section">Only in this world <span>Not in the instance's datapacks folder.</span></div>
+          <div class="section">{t("worlds.onlyInWorld")} <span>{t("worlds.onlyInWorldHint")}</span></div>
           {#each worldOnlyPacks as p (p.name)}
             <div class="prow">
               <m3e-icon variant="rounded" name={p.name.toLowerCase().endsWith(".zip") ? "folder_zip" : "folder"}></m3e-icon>
               <span class="grow">{p.name}</span>
-              <m3e-icon-button aria-label="Remove {p.name}" title={running ? LOCKED : "Remove from this world"} disabled={running || packBusy !== null} onclick={() => setPack(w, p, false)}>
+              <m3e-icon-button aria-label={t("worlds.removeName", { name: p.name })} title={running ? LOCKED() : t("worlds.removeFromWorld")} disabled={running || packBusy !== null} onclick={() => setPack(w, p, false)}>
                 <m3e-icon variant="rounded" name="delete"></m3e-icon>
               </m3e-icon-button>
             </div>
@@ -366,21 +367,21 @@
       </div>
     {/if}
     {#snippet actions()}
-      <m3e-button variant="text" onclick={openPacksFolder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Open datapacks folder</m3e-button>
-      <m3e-button variant="filled" onclick={close}>Done</m3e-button>
+      <m3e-button variant="text" onclick={openPacksFolder}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("worlds.openPacksFolder")}</m3e-button>
+      <m3e-button variant="filled" onclick={close}>{t("common.done")}</m3e-button>
     {/snippet}
   </Modal>
 {:else if dialog?.kind === "server"}
   {@const d = dialog}
-  <Modal title={d.server ? "Edit server" : "Add server"} onclose={close} busy={working} onsubmit={() => serverIp.trim() && !running && saveServer(d.index, d.server)}>
-    <Field label="Name"><input bind:value={serverName} placeholder="Minecraft Server" /></Field>
-    <Field label="Address" hint="Host name or IP, with :port if it isn't 25565">
+  <Modal title={d.server ? t("worlds.editServer") : t("worlds.addServer")} onclose={close} busy={working} onsubmit={() => serverIp.trim() && !running && saveServer(d.index, d.server)}>
+    <Field label={t("common.name")}><input bind:value={serverName} placeholder={t("worlds.serverNamePlaceholder")} /></Field>
+    <Field label={t("worlds.address")} hint={t("worlds.addressHint", { port: "25565" })}>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={serverIp} placeholder="play.example.net" autofocus={!d.server} />
     </Field>
     {#snippet actions()}
-      <m3e-button variant="text" disabled={working} onclick={close}>Cancel</m3e-button>
-      <m3e-button variant="filled" disabled={working || !serverIp.trim() || running} onclick={() => saveServer(d.index, d.server)}>{d.server ? "Save" : "Add"}</m3e-button>
+      <m3e-button variant="text" disabled={working} onclick={close}>{t("common.cancel")}</m3e-button>
+      <m3e-button variant="filled" disabled={working || !serverIp.trim() || running} onclick={() => saveServer(d.index, d.server)}>{d.server ? t("common.save") : t("common.add")}</m3e-button>
     {/snippet}
   </Modal>
 {/if}

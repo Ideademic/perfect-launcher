@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from "svelte";
   import { IdleAnimation, SkinViewer, WalkingAnimation } from "skinview3d";
   import type { SkinVariant } from "../lib/api";
+  import { t } from "../lib/i18n/index.svelte";
 
   let { skin, variant, cape = null, animation = "idle", width = 300, height = 400, back = false }:
     { skin: string | null; variant: SkinVariant; cape?: string | null; animation?: "idle" | "walk" | "none"; width?: number; height?: number; back?: boolean } = $props();
@@ -65,8 +66,8 @@
 </script>
 
 <div class="viewer" style:width="{width}px" style:height="{height}px">
-  <canvas bind:this={canvas} aria-label="3D preview of the skin. Drag to turn, scroll to zoom."></canvas>
-  {#if failed}<div class="fail">3D preview isn't available on this computer.</div>{/if}
+  <canvas bind:this={canvas} aria-label={t("skins.viewerLabel")}></canvas>
+  {#if failed}<div class="fail">{t("skins.viewerFailed")}</div>{/if}
 </div>
 
 <style>

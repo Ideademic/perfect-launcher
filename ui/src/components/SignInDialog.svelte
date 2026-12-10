@@ -3,6 +3,7 @@
   // Microsoft rejects that for this app), copy the code, and wait for the person to finish.
   import { api, openUrl, type DeviceCode } from "../lib/api";
   import { app, toast } from "../lib/state.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import Modal from "./Modal.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -21,7 +22,7 @@
       if (closed) return;
       app.accounts = list;
       const who = list.accounts.find((a) => a.uuid === list.active);
-      toast(who ? `Signed in as ${who.name}` : "Signed in");
+      toast(who ? t("signIn.signedInAs", { name: who.name }) : t("signIn.signedIn"));
       onclose();
     } catch (e) {
       if (!closed) { toast(String(e), true); onclose(); }
@@ -31,23 +32,23 @@
   function close() { closed = true; onclose(); }
 </script>
 
-<Modal title="Add a Microsoft account" onclose={close}>
+<Modal title={t("signIn.title")} onclose={close}>
   <div class="signin">
     {#if code}
       <m3e-loading-indicator variant="contained"></m3e-loading-indicator>
-      <h3>Finish signing in in your browser</h3>
-      <p>We opened microsoft.com/link. Paste this code there:</p>
+      <h3>{t("signIn.finishInBrowser")}</h3>
+      <p>{t("signIn.pasteCode", { site: "microsoft.com/link" })}</p>
       <button class="code" onclick={() => { navigator.clipboard.writeText(code!.user_code); copied = true; }}>{code.user_code}</button>
-      <p class="muted">{copied ? "Copied to your clipboard." : "Click the code to copy it."} This updates by itself when you're done.</p>
-      <m3e-button variant="text" onclick={() => openUrl(code!.verification_uri)}>Open the page again</m3e-button>
+      <p class="muted">{copied ? t("signIn.copied") : t("signIn.clickToCopy")} {t("signIn.updatesItself")}</p>
+      <m3e-button variant="text" onclick={() => openUrl(code!.verification_uri)}>{t("signIn.openAgain")}</m3e-button>
     {:else}
       <m3e-loading-indicator></m3e-loading-indicator>
-      <p>Contacting Microsoft…</p>
+      <p>{t("signIn.contacting")}</p>
     {/if}
-    <p class="muted small">Sign-in happens on microsoft.com in your own browser. Perfect Launcher never sees your password and doesn't register any link handlers, so other apps' sign-ins keep working.</p>
+    <p class="muted small">{t("signIn.privacy")}</p>
   </div>
   {#snippet actions()}
-    <m3e-button variant="text" onclick={close}>Cancel</m3e-button>
+    <m3e-button variant="text" onclick={close}>{t("common.cancel")}</m3e-button>
   {/snippet}
 </Modal>
 

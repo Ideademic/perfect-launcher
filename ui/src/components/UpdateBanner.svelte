@@ -1,6 +1,7 @@
 <script lang="ts">
   import { updater, updateAndRestart, bannerShown } from "../lib/updates.svelte";
   import { app } from "../lib/state.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   let pct = $derived(updater.total ? Math.min(100, (updater.done / updater.total) * 100) : 0);
 </script>
 
@@ -8,21 +9,21 @@
   <div class="banner" role="status">
     <m3e-icon variant="rounded" name={updater.phase === "waiting" ? "schedule" : "system_update_alt"}></m3e-icon>
     <div class="text">
-      <strong>Perfect Launcher {updater.available.version} is available</strong>
+      <strong>{t("updates.available", { version: updater.available.version })}</strong>
       {#if updater.phase === "downloading"}
-        <span>Downloading… {pct ? `${Math.round(pct)}%` : ""}</span>
+        <span>{t("updates.downloading")} {pct ? `${Math.round(pct)}%` : ""}</span>
         <m3e-linear-progress-indicator mode={updater.total ? "determinate" : "indeterminate"} value={pct}></m3e-linear-progress-indicator>
       {:else if updater.phase === "waiting"}
-        <span>It will install and restart when you close the game.</span>
+        <span>{t("updates.waiting")}</span>
       {:else if updater.phase === "installing"}
-        <span>Installing…</span>
+        <span>{t("updates.installing")}</span>
       {:else if app.running.length}
-        <span>It will install after the game closes.</span>
+        <span>{t("updates.afterGame")}</span>
       {/if}
     </div>
     {#if updater.phase === "idle"}
-      <m3e-button variant="text" size="small" onclick={() => (updater.dismissed = true)}>Later</m3e-button>
-      <m3e-button variant="filled" size="small" onclick={updateAndRestart}>Update and restart</m3e-button>
+      <m3e-button variant="text" size="small" onclick={() => (updater.dismissed = true)}>{t("common.later")}</m3e-button>
+      <m3e-button variant="filled" size="small" onclick={updateAndRestart}>{t("updates.updateAndRestart")}</m3e-button>
     {/if}
   </div>
 {/if}

@@ -3,6 +3,7 @@
   import type { NeedsJava } from "../lib/api";
   import { app, downloadJavaAndLaunch, saveSettings } from "../lib/state.svelte";
   import { isMac, thisComputer } from "../lib/platform";
+  import { t } from "../lib/i18n/index.svelte";
 
   let { need }: { need: NeedsJava } = $props();
   let always = $state(false);
@@ -18,19 +19,19 @@
 <div class="scrim" onclick={close} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="jp-title">
   <m3e-icon variant="rounded" name="coffee" class="hero"></m3e-icon>
-  <h2 id="jp-title">Minecraft {need.minecraft} needs Java {need.major}</h2>
+  <h2 id="jp-title">{t("java.needsTitle", { minecraft: need.minecraft, major: String(need.major) })}</h2>
   <p>
-    Perfect Launcher didn't find a Java {need.major}{need.intel && isMac ? " for Intel" : ""} it can use on {thisComputer()}.
-    It can download one from Mojang (about 100 MB, kept inside Perfect Launcher's folder).
+    {need.intel && isMac ? t("java.notFoundIntel", { major: String(need.major), computer: thisComputer() }) : t("java.notFound", { major: String(need.major), computer: thisComputer() })}
+    {t("java.canDownload")}
   </p>
   <p class="muted">
-    Prefer your own? Install Java {need.major} (for example Temurin) and press Play again, or pick a Java in
-    <button class="link" onclick={openSettings}>Settings</button>.
+    {t("java.preferOwn", { major: String(need.major) })}
+    <button class="link" onclick={openSettings}>{t("nav.settings")}</button>{t("java.preferOwnEnd")}
   </p>
-  <label class="row"><input type="checkbox" bind:checked={always} /> Download Java automatically from now on</label>
+  <label class="row"><input type="checkbox" bind:checked={always} /> {t("java.alwaysDownload")}</label>
   <div class="actions">
-    <m3e-button variant="text" onclick={close}>Cancel</m3e-button>
-    <m3e-button variant="filled" onclick={download}>Download Java {need.major}</m3e-button>
+    <m3e-button variant="text" onclick={close}>{t("common.cancel")}</m3e-button>
+    <m3e-button variant="filled" onclick={download}>{t("java.download", { major: String(need.major) })}</m3e-button>
   </div>
 </div>
 

@@ -11,7 +11,8 @@
   import SettingsTab from "./instance/SettingsTab.svelte";
   import WorldsTab from "./instance/WorldsTab.svelte";
   import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
-  import { addShortcut, shortcutOptions } from "../lib/shortcuts";
+  import { addShortcut, destinationLabel, shortcutOptions } from "../lib/shortcuts";
+  import { t } from "../lib/i18n/index.svelte";
   import CrashPanel from "./instance/CrashPanel.svelte";
   import DeleteInstanceDialog from "../components/DeleteInstanceDialog.svelte";
   import { duplicateInstance, openInstanceFolder } from "../lib/instanceActions";
@@ -21,7 +22,7 @@
   type Tab = "content" | "worlds" | "screenshots" | "logs" | "settings";
   // Each instance remembers its tab for the session.
   let tab = $derived((app.instanceTabs[instance.id] as Tab | undefined) ?? "content");
-  const setTab = (t: Tab) => (app.instanceTabs[instance.id] = t);
+  const setTab = (next: Tab) => (app.instanceTabs[instance.id] = next);
   let running = $derived(app.running.includes(instance.id));
   // Show the log when this instance starts (only on that change, not on every progress event).
   let busy = $derived(running || !!app.progress[instance.id]);
@@ -57,7 +58,7 @@
 
 <section class="detail">
   <header>
-    <button class="icon-btn" onclick={() => (pickingIcon = true)} aria-label="Change icon" title="Change icon">
+    <button class="icon-btn" onclick={() => (pickingIcon = true)} aria-label={t("instance.changeIcon")} title={t("instance.changeIcon")}>
       <InstanceIcon {instance} size={72} />
       <span class="edit"><m3e-icon variant="rounded" name="edit" filled></m3e-icon></span>
     </button>
@@ -66,47 +67,47 @@
       <div class="chips">
         <span class="chip">{instance.minecraft}</span>
         <span class="chip">{loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</span>
-        {#if played}<span class="chip" title={instance.last_session_secs ? `Last session: ${Math.max(1, Math.round(instance.last_session_secs / 60))} min` : undefined}>{played}</span>{/if}
+        {#if played}<span class="chip" title={instance.last_session_secs ? t("instance.lastSession", { duration: t("time.minutes", { m: Math.max(1, Math.round(instance.last_session_secs / 60)) }) }) : undefined}>{played}</span>{/if}
       </div>
     </div>
-    <m3e-icon-button onclick={onclose} aria-label="Close"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
+    <m3e-icon-button onclick={onclose} aria-label={t("common.close")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
   </header>
 
   <div class="toolbar">
     {#if running}
       <m3e-button variant="tonal" size="medium" onclick={() => stopGame(instance.id)}
-                  title={app.stopping[instance.id] ? "Click again to force quit the game" : "Ask the game to quit"}>
-        <m3e-icon variant="rounded" slot="icon" name={app.stopping[instance.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[instance.id] ? "Stopping…" : "Stop"}
+                  title={app.stopping[instance.id] ? t("library.stopAgain") : t("library.stopHint")}>
+        <m3e-icon variant="rounded" slot="icon" name={app.stopping[instance.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[instance.id] ? t("common.stopping") : t("common.stop")}
       </m3e-button>
     {:else}
-      <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play</m3e-button>
+      <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>{t("common.play")}</m3e-button>
     {/if}
-    <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles()}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
+    <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles()}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("instance.folder")}</m3e-button>
     <m3e-button variant="outlined" size="medium">
-      <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>Export</m3e-menu-trigger>
+      <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>{t("library.export")}</m3e-menu-trigger>
     </m3e-button>
     <m3e-menu id="export-menu">
-      <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
-      <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
+      <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
+      <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.exportP2p")}</m3e-menu-item>
     </m3e-menu>
-    <m3e-icon-button aria-label="More actions" title="More">
+    <m3e-icon-button aria-label={t("instance.moreActions")} title={t("common.more")}>
       <m3e-menu-trigger for="instance-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
     </m3e-icon-button>
     <m3e-menu id="instance-menu">
-      <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
-      <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
-      <m3e-menu-item onclick={() => (deleting = true)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>Delete…</m3e-menu-item>
+      <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("common.duplicate")}</m3e-menu-item>
+      <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("library.changeVersion")}</m3e-menu-item>
+      <m3e-menu-item onclick={() => (deleting = true)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
       {#if shortcutDests.length}
         <m3e-menu-item>
           <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
-          <m3e-menu-trigger for="shortcut-menu">Add shortcut</m3e-menu-trigger>
+          <m3e-menu-trigger for="shortcut-menu">{t("library.addShortcut")}</m3e-menu-trigger>
         </m3e-menu-item>
       {/if}
     </m3e-menu>
     <m3e-menu id="shortcut-menu">
       {#each shortcutDests as d (d.id)}
         <m3e-menu-item onclick={() => addShortcut(instance, d.id)}>
-          <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{d.label}
+          <m3e-icon variant="rounded" slot="icon" name={d.id === "desktop" ? "desktop_windows" : "apps"}></m3e-icon>{destinationLabel(d)}
         </m3e-menu-item>
       {/each}
     </m3e-menu>
@@ -116,7 +117,7 @@
     <CrashPanel {instance} crash={app.crashes[instance.id]!} onchange={() => { if (tab === "content") reload++; }} />
   {/if}
 
-  <Choice bind:value={() => tab, setTab} label="Section" options={[{ value: "content", label: "Content" }, { value: "worlds", label: "Worlds" }, { value: "screenshots", label: "Screenshots" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
+  <Choice bind:value={() => tab, setTab} label={t("instance.section")} options={[{ value: "content", label: t("instance.tabContent") }, { value: "worlds", label: t("instance.tabWorlds") }, { value: "screenshots", label: t("instance.tabScreenshots") }, { value: "logs", label: t("instance.tabLog") }, { value: "settings", label: t("instance.tabSettings") }]} />
 
   {#key `${instance.id}:${reload}`}
     {#if tab === "content"}

@@ -8,27 +8,28 @@
 <script lang="ts">
   // Memory for the game, capped at what this computer has, with a warning when it's most of it.
   import { thisComputer } from "../lib/platform";
+  import { formatGb, t } from "../lib/i18n/index.svelte";
   import Field from "./Field.svelte";
 
-  let { value, onchange, label = "Memory", hint }: { value: number; onchange: (mb: number) => void; label?: string; hint?: string } = $props();
+  let { value, onchange, label, hint }: { value: number; onchange: (mb: number) => void; label?: string; hint?: string } = $props();
   let total = $state(0);
   systemMemory().then((m) => (total = m));
   let shown = $state(0);
   $effect.pre(() => { shown = value; });
 
-  const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
+  const gb = (mb: number) => formatGb(mb);
   /** Up to the installed memory (whole 512 MB steps), or 16 GB when unknown. */
   let max = $derived(total > 0 ? Math.max(2048, Math.floor(total / 512) * 512) : 16384);
   let tooMuch = $derived(total > 0 && shown > total * 0.75);
 </script>
 
-<Field label="{label}: {gb(shown)}{total ? ` of ${gb(total)} installed` : ''}" {hint}>
+<Field label={total ? t("memory.labelOfTotal", { label: label ?? t("memory.memory"), amount: gb(shown), total: gb(total) }) : t("memory.label", { label: label ?? t("memory.memory"), amount: gb(shown) })} {hint}>
   <input type="range" class="range" min="1024" {max} step="512" value={Math.min(shown, max)}
          oninput={(e) => (shown = +(e.target as HTMLInputElement).value)}
          onchange={(e) => onchange(+(e.target as HTMLInputElement).value)} />
 </Field>
 {#if tooMuch}
-  <p class="warn"><m3e-icon variant="rounded" name="warning"></m3e-icon>That's more than three quarters of {thisComputer()}'s memory. Minecraft and everything else may slow down; leave some for the system.</p>
+  <p class="warn"><m3e-icon variant="rounded" name="warning"></m3e-icon>{t("memory.tooMuch", { computer: thisComputer() })}</p>
 {/if}
 
 <style>
