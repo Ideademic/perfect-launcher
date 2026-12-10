@@ -2,13 +2,12 @@
   import { onMount, untrack } from "svelte";
   import { api, type Instance } from "../lib/api";
   import { refreshInstances, toast } from "../lib/state.svelte";
-  import { parseIcon, symbolIcon, SHAPES, SWATCHES, SUGGESTED, allSymbols, inkFor } from "../lib/icons";
+  import { parseIcon, loaderIcon, symbolIcon, SHAPES, SWATCHES, SUGGESTED, allSymbols, inkFor } from "../lib/icons";
   import InstanceIcon, { rememberPicture } from "./InstanceIcon.svelte";
   import Choice from "./Choice.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
 
-  const loaderSymbol: Record<string, string> = { vanilla: "grass", fabric: "texture", quilt: "grid_view", forge: "hardware", neoforge: "construction" };
   // The dialog edits a copy of the icon as it was when opened.
   const start = untrack(() => parseIcon(instance.icon));
   const startLoader = untrack(() => instance.loader.kind);
@@ -16,9 +15,12 @@
   const lastSymbol = untrack(() => (start.type === "symbol" ? start : parseIcon(instance.symbol_icon)));
   const lastPicture = untrack(() => (start.type === "image" ? instance.icon : parseIcon(instance.picture_icon).type === "image" ? instance.picture_icon : null));
   let mode = $state<"symbol" | "picture" | "default">(start.type === "image" ? "picture" : start.type === "symbol" ? "symbol" : "default");
-  let shape = $state(lastSymbol.type === "symbol" ? lastSymbol.shape : "cookie9");
-  let color = $state(lastSymbol.type === "symbol" ? lastSymbol.color : "#3d7a4f");
-  let symbol = $state(lastSymbol.type === "symbol" ? lastSymbol.symbol : loaderSymbol[startLoader]);
+  // With no symbol of its own yet, start from the loader's symbol.
+  const base = untrack(() => parseIcon(loaderIcon(startLoader)));
+  const from = lastSymbol.type === "symbol" ? lastSymbol : base.type === "symbol" ? base : null;
+  let shape = $state(from?.shape ?? "cookie9");
+  let color = $state(from?.color ?? "#3d7a4f");
+  let symbol = $state(from?.symbol ?? "grass");
   let picture = $state<string | null>(null); // a newly chosen picture, as a PNG data URL
   let query = $state("");
   let names = $state<string[]>([]);

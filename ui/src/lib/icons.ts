@@ -19,6 +19,16 @@ export function parseIcon(icon: string | null | undefined): IconSpec {
 
 export const symbolIcon = (shape: string, color: string, symbol: string) => `symbol:${shape}:${color}:${symbol}`;
 
+/** The icon an instance shows when it has none of its own: a symbol per loader, drawn like any other symbol icon. */
+export const LOADER_ICONS: Record<string, string> = {
+  vanilla: symbolIcon("clover4", "#a3c95b", "grass"),
+  fabric: symbolIcon("pentagon", "#0b7fab", "history_edu"),
+  neoforge: symbolIcon("diamond", "#e0802b", "local_fire_department"),
+  quilt: symbolIcon("clover8", "#8e4585", "view_quilt"),
+  forge: symbolIcon("gem", "#546e7a", "handyman"),
+};
+export const loaderIcon = (kind: string) => LOADER_ICONS[kind] ?? LOADER_ICONS.vanilla;
+
 /** Dark or light ink, whichever reads better on `hex`. */
 export function inkFor(hex: string): string {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));

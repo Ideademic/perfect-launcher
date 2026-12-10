@@ -24,7 +24,11 @@ struct LoaderEntry { loader: LoaderVersion }
 /// Loader versions compatible with `minecraft`, newest first.
 pub async fn versions(http: &Http, flavor: Flavor, minecraft: &str) -> Result<Vec<LoaderVersion>> {
     let url = format!("{}/versions/loader/{}", flavor.meta(), minecraft);
-    let entries: Vec<LoaderEntry> = http.get_json(&url).await?;
+    // Quilt answers 404 for Minecraft versions it doesn't support yet; that just means none.
+    let entries: Vec<LoaderEntry> = match http.get_json(&url).await {
+        Err(crate::Error::Status { status: 404, .. }) => vec![],
+        r => r?,
+    };
     Ok(entries.into_iter().map(|e| e.loader).collect())
 }
 

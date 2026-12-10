@@ -14,13 +14,13 @@
 
 <script lang="ts">
   import type { Instance } from "../lib/api";
-  import { parseIcon, SHAPES, inkFor } from "../lib/icons";
-  import LoaderBadge from "./LoaderBadge.svelte";
+  import { parseIcon, SHAPES, inkFor, loaderIcon } from "../lib/icons";
 
   // `icon` overrides instance.icon (used for the picker's live preview); `picture` likewise.
   let { instance, size = 56, icon, picture }: { instance: Instance; size?: number; icon?: string | null; picture?: string | null } = $props();
   let raw = $derived(icon === undefined ? instance.icon : icon);
-  let spec = $derived(parseIcon(raw));
+  // No icon of its own: the loader's symbol, drawn (and tilting) like any symbol icon.
+  let spec = $derived.by(() => { const s = parseIcon(raw); return s.type === "default" ? parseIcon(loaderIcon(instance.loader.kind)) : s; });
   $effect(() => { if (spec.type === "image" && picture === undefined && raw) loadPicture(instance.id, raw); });
   let src = $derived(picture ?? (raw ? pictures[`${instance.id}|${raw}`] : null));
 </script>
@@ -34,8 +34,6 @@
   <span class="frame" style:width="{size}px" style:height="{size}px" style:border-radius="{Math.round(size * 0.24)}px">
     {#if src}<img {src} alt="" draggable="false" />{/if}
   </span>
-{:else}
-  <LoaderBadge {instance} {size} />
 {/if}
 
 <style>

@@ -35,6 +35,19 @@ export interface AccountSummary { uuid: string; name: string; skin_url: string |
 export interface AccountList { active: string | null; accounts: AccountSummary[] }
 export interface DeviceCode { device_code: string; user_code: string; verification_uri: string; expires_in: number; interval: number; message: string | null }
 export interface VersionItem { id: string; kind: string; release_time: string }
+export interface LoaderVersionItem { version: string; pre: boolean }
+/** The order loaders are offered in everywhere. */
+export const LOADER_ORDER: LoaderKind[] = ["vanilla", "fabric", "neoforge", "quilt", "forge"];
+/** "snapshot" covers snapshots, pre-releases, release candidates and April Fools versions. */
+export function versionNote(v: VersionItem): string {
+  if (v.kind === "release") return "";
+  if (v.kind === "old_beta") return " (beta)";
+  if (v.kind === "old_alpha") return " (alpha)";
+  if (v.release_time.slice(5, 10) === "04-01" || /^\d\dw\d\d[a-z]{2,}/.test(v.id) || /shareware|^1\.rv/i.test(v.id)) return " (April Fools)";
+  if (/-pre|pre-release/i.test(v.id)) return " (pre-release)";
+  if (/-rc/i.test(v.id)) return " (release candidate)";
+  return " (snapshot)";
+}
 export interface LaunchProgress { instance: string; stage: string; done: number; total: number }
 export interface GameLog { instance: string; line: string }
 export interface GameExit { instance: string; code: number | null; crashed: boolean; crash: CrashInfo | null }
@@ -210,7 +223,8 @@ export const api = {
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   dataDir: () => invoke<string>("data_dir"),
   listVersions: () => invoke<VersionItem[]>("list_versions"),
-  loaderVersions: (kind: LoaderKind, minecraft: string) => invoke<string[]>("loader_versions", { kind, minecraft }),
+  /** Newest first; `pre` marks betas/alphas/release candidates (and Forge builds before a recommended one). */
+  loaderVersions: (kind: LoaderKind, minecraft: string) => invoke<LoaderVersionItem[]>("loader_versions", { kind, minecraft }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   createInstance: (name: string, minecraft: string, loader: Loader, icon: string | null = null) => invoke<Instance>("create_instance", { name, minecraft, loader, icon }),
   updateInstance: (instance: Instance) => invoke<void>("update_instance", { instance }),

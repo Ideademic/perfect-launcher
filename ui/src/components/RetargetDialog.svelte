@@ -2,7 +2,7 @@
   // Change an instance's Minecraft version, loader and loader version, and
   // move its content along: pick a target, check what happens to each item, apply.
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, kindIcon, listen, loaderLabel, openUrl, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
+  import { api, kindIcon, listen, loaderLabel, LOADER_ORDER, versionNote, openUrl, type LoaderVersionItem, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
     type RetargetPlan, type RetargetProgress, type RetargetResult, type VersionItem } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "./Choice.svelte";
@@ -19,9 +19,12 @@
   let kind = $state<LoaderKind>("vanilla");
   let loaderVersion = $state("");
   /** Loader versions per loader for the chosen Minecraft version; missing while loading. */
-  let available = $state<Partial<Record<LoaderKind, string[]>>>({});
+  let all = $state<Partial<Record<LoaderKind, LoaderVersionItem[]>>>({});
+  let prereleases = $state(false);
+  /** Offered versions per loader: stable ones, plus pre-releases when that's on (and always the instance's own). */
+  let available = $derived(Object.fromEntries(Object.entries(all).map(([k, list]) => [k, list!.filter((v) => prereleases || !v.pre || (k === instance.loader.kind && v.version === instance.loader.version)).map((v) => v.version)])) as Partial<Record<LoaderKind, string[]>>);
   let loadingLoaders = $state(false);
-  const LOADERS: LoaderKind[] = ["vanilla", "fabric", "quilt", "neoforge", "forge"];
+  const LOADERS = LOADER_ORDER;
 
   onMount(async () => {
     minecraft = instance.minecraft;
@@ -40,19 +43,19 @@
     const mc = minecraft;
     if (!mc) return;
     loadingLoaders = true;
-    available = {};
-    Promise.all(LOADERS.filter((k) => k !== "vanilla").map((k) => api.loaderVersions(k, mc).then((v) => [k, v] as const).catch(() => [k, []] as const)))
+    all = {};
+    Promise.all(LOADERS.filter((k) => k !== "vanilla").map((k) => api.loaderVersions(k, mc).then((v) => [k, v] as const).catch(() => [k, [] as LoaderVersionItem[]] as const)))
       .then((list) => {
         if (mc !== minecraft) return;
-        available = Object.fromEntries([["vanilla", []], ...list]);
+        all = Object.fromEntries([["vanilla", []], ...list]);
         // Keep the loader when it exists for this version; otherwise fall back to vanilla.
         if (kind !== "vanilla" && !(available[kind]?.length)) kind = "vanilla";
         pickLoaderVersion();
       })
       .finally(() => { if (mc === minecraft) loadingLoaders = false; });
   });
-  // A different loader: pick its version again.
-  $effect(() => { kind; untrack(pickLoaderVersion); });
+  // A different loader, or pre-releases toggled: pick its version again.
+  $effect(() => { kind; available; untrack(pickLoaderVersion); });
   /** The instance's own loader version when it's still offered, else the newest. */
   function pickLoaderVersion() {
     const list = available[kind];
@@ -132,19 +135,20 @@
     <div class="two">
       <Field label="Minecraft version">
         <select bind:value={minecraft} disabled={busy}>
-          {#each shown as v (v.id)}<option value={v.id}>{v.id}{v.kind !== "release" ? ` (${v.kind.replace("_", " ")})` : ""}{v.id === instance.minecraft ? " (current)" : ""}</option>{/each}
+          {#each shown as v (v.id)}<option value={v.id}>{v.id}{versionNote(v)}{v.id === instance.minecraft ? " (current)" : ""}</option>{/each}
         </select>
       </Field>
-      <label class="row snap"><span>Show snapshots</span><input type="checkbox" class="switch" bind:checked={snapshots} disabled={busy} /></label>
+      <label class="row snap"><span>Snapshots &amp; April Fools</span><input type="checkbox" class="switch" bind:checked={snapshots} disabled={busy} /></label>
+      <label class="row snap"><span>Loader pre-releases</span><input type="checkbox" class="switch" bind:checked={prereleases} disabled={busy} /></label>
     </div>
-    <Field label="Mod loader" hint={loadingLoaders ? "Checking which loaders support this version…" : missing.length ? `Not available for ${minecraft}: ${missing.join(", ")}` : undefined}>
+    <Field label="Mod loader" hint={loadingLoaders ? "Checking which loaders support this version…" : missing.length ? `Not available for ${minecraft}: ${missing.join(", ")}${!prereleases && missing.some((m) => all[LOADERS.find((k) => loaderLabel[k] === m)!]?.length) ? " (some only as pre-releases)" : ""}` : undefined}>
       <Choice bind:value={kind} label="Mod loader" options={loaderOptions} />
     </Field>
     {#if kind !== "vanilla"}
       <Field label="{loaderLabel[kind]} version">
         <select bind:value={loaderVersion} disabled={busy || loadingLoaders}>
           {#if loadingLoaders}<option value={loaderVersion}>Loading…</option>{/if}
-          {#each available[kind] ?? [] as v, n (v)}<option value={v}>{v}{n === 0 ? " (latest)" : ""}{v === instance.loader.version && kind === instance.loader.kind ? " (current)" : ""}</option>{/each}
+          {#each available[kind] ?? [] as v, n (v)}<option value={v}>{v}{all[kind]?.find((x) => x.version === v)?.pre ? " (pre-release)" : ""}{n === 0 ? " (latest)" : ""}{v === instance.loader.version && kind === instance.loader.kind ? " (current)" : ""}</option>{/each}
         </select>
       </Field>
     {/if}

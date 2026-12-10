@@ -86,15 +86,8 @@ async fn list_versions(s: State<'_, Arc<AppState>>) -> Res<Vec<VersionItem>> {
 }
 
 #[tauri::command]
-async fn loader_versions(s: State<'_, Arc<AppState>>, kind: LoaderKind, minecraft: String) -> Res<Vec<String>> {
-    use loaders::fabric::{versions, Flavor};
-    match kind {
-        LoaderKind::Vanilla => Ok(vec![]),
-        LoaderKind::Fabric => Ok(versions(&s.http, Flavor::Fabric, &minecraft).await.map_err(e)?.into_iter().map(|v| v.version).collect()),
-        LoaderKind::Quilt => Ok(versions(&s.http, Flavor::Quilt, &minecraft).await.map_err(e)?.into_iter().map(|v| v.version).collect()),
-        LoaderKind::Forge => loaders::forge::versions(&s.http, loaders::forge::Flavor::Forge, &minecraft).await.map_err(e),
-        LoaderKind::NeoForge => loaders::forge::versions(&s.http, loaders::forge::Flavor::NeoForge, &minecraft).await.map_err(e),
-    }
+async fn loader_versions(s: State<'_, Arc<AppState>>, kind: LoaderKind, minecraft: String) -> Res<Vec<loaders::LoaderVersionItem>> {
+    loaders::list(&s.http, kind, &minecraft).await.map_err(e)
 }
 
 // ---------- instances ----------

@@ -4,6 +4,29 @@
 pub mod fabric;
 pub mod forge;
 
+/// A loader version and whether it's a pre-release (beta, alpha, rc...).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LoaderVersionItem { pub version: String, pub pre: bool }
+
+/// Pre-release by its name: "26.4.0.1-beta", "0.20.0-beta.9", "1.0.0-rc.1", "0.1-alpha".
+pub fn is_pre(version: &str) -> bool {
+    let v = version.to_ascii_lowercase();
+    ["alpha", "beta", "-rc", ".rc", "-pre", "snapshot"].iter().any(|t| v.contains(t))
+}
+
+/// Versions of a loader for `minecraft`, newest first, with pre-releases marked.
+pub async fn list(http: &Http, kind: crate::instance::LoaderKind, minecraft: &str) -> crate::Result<Vec<LoaderVersionItem>> {
+    use crate::instance::LoaderKind as K;
+    let fab = |v: Vec<fabric::LoaderVersion>| v.into_iter().map(|v| LoaderVersionItem { pre: is_pre(&v.version), version: v.version }).collect();
+    Ok(match kind {
+        K::Vanilla => vec![],
+        K::Fabric => fab(fabric::versions(http, fabric::Flavor::Fabric, minecraft).await?),
+        K::Quilt => fab(fabric::versions(http, fabric::Flavor::Quilt, minecraft).await?),
+        K::Forge => forge::list(http, forge::Flavor::Forge, minecraft).await?,
+        K::NeoForge => forge::list(http, forge::Flavor::NeoForge, minecraft).await?,
+    })
+}
+
 use crate::http::Http;
 use crate::instance::{Loader, LoaderKind};
 use crate::paths::Paths;
