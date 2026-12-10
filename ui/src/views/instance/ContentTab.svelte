@@ -547,7 +547,7 @@
     {:else if checked && unlockedUpdates === 0 && items.some((i) => i.project_id)}
       <span class="status">{t("content.allUpToDate")}</span>
     {:else}
-      <span class="status hint">{t("content.selectHint", { key: modKey })}</span>
+      <span class="status hint" title={t("content.selectHint", { key: modKey })}>{t("content.selectHint", { key: modKey })}</span>
     {/if}
     {#if unlockedUpdates > 0}
       <m3e-button variant="filled" size="small" disabled={!!updating || locked} title={locked ? lockedHint : undefined} onclick={() => update()}>
@@ -646,7 +646,7 @@
 {/if}
 
 <style>
-  .status { flex: 1; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+  .status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
   .status.hint { opacity: .75; }
   .arrow { opacity: .7; }
   .newver { color: var(--md-sys-color-primary); font-weight: 600; }

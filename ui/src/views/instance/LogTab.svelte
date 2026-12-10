@@ -151,5 +151,5 @@
     border-radius: 18px; font: inherit; font-size: 13px; font-weight: 500; --m3e-icon-size: 18px; box-shadow: 0 3px 12px rgb(0 0 0 / .2);
     background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);
   }
-  .logbar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: -8px; }
+  .logbar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 8px; margin-top: -8px; }
 </style>

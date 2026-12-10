@@ -512,7 +512,7 @@ const messages: Catalog = {
     intro: "Mods, pacotes de recursos e shaders passam para versões feitas para a nova escolha, quando existem.",
     current: " (atual)",
     latest: " (mais recente)",
-    snapshots: "Snapshots e versões de April Fools",
+    snapshots: "Snapshots e versões de Primeiro de Abril",
     loaderPre: "Pré-lançamentos do carregador",
     checkingLoaders: "Verificando quais carregadores suportam esta versão…",
     notAvailable: "Indisponível para {minecraft}: {loaders}",
