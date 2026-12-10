@@ -26,7 +26,7 @@
       const r = await api.importModpackBytes(bytes);
       await refreshInstances();
       app.view = "library"; app.selected = r.instance.id;
-      packReady(r.instance, "is imported", r.manual.length, launch);
+      packReady(r.instance, "imported", r.manual.length, launch);
       onclose();
     } catch (e) {
       if (String(e) === "Cancelled") return;

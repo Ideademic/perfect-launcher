@@ -146,6 +146,18 @@ export default {
     dropToAddHint: "Modpacks become a new instance.",
     dropPack: "Drop a modpack to import it",
     dropPackHint: "Or drop mods and packs on an instance in the Library.",
+    duplicated: "Made {name}",
+    packImported: "{name} is imported.",
+    packInstalled: "{name} is ready in your Library.",
+    packManual: { one: "One file must be downloaded from CurseForge's site (see its Content tab).", other: "{count} files must be downloaded from CurseForge's site (see its Content tab)." },
+    shortcutAdded: "Added a shortcut for {name} to {place}",
+    shortcutApplications: "Applications",
+    shortcutDesktop: "the Desktop",
+    shortcutStartMenu: "the Start menu",
+    destApplicationsFolder: "Applications folder",
+    destApplicationsMenu: "Applications menu",
+    destDesktop: "Desktop",
+    destStartMenu: "Start menu",
   },
   /** Native file dialogs. */
   fileDialog: {

@@ -58,7 +58,7 @@
         const r = await api.importModpackFile(pack.path);
         await refreshInstances();
         app.view = "library"; app.selected = r.instance.id;
-        packReady(r.instance, "is imported", r.manual.length, launch);
+        packReady(r.instance, "imported", r.manual.length, launch);
       } catch (e) { toast(String(e), true); }
     }
     const content = items.filter((d) => d.kind !== "modpack");

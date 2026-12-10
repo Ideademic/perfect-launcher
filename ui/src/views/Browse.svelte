@@ -81,7 +81,7 @@
         const r = await api.installModpack(source, project, version);
         await refreshInstances();
         manual = r.manual;
-        packReady(r.instance, "is ready in your Library", r.manual.length, launch);
+        packReady(r.instance, "installed", r.manual.length, launch);
       } else {
         if (!inst) { toast("Pick an instance to install into first.", true); return; }
         const others = [{ source: h.source, id: h.id }, ...h.others].filter((r) => r.source !== source || r.id !== project);

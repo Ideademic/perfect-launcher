@@ -1,5 +1,6 @@
 // Instance actions shared by the detail view's menus and the Library's right-click menu.
 import { api, openPath, type Instance } from "./api";
+import { t } from "./i18n/index.svelte";
 import { app, refreshInstances, toast } from "./state.svelte";
 
 /** Dialogs the detail view opens for an instance; the Library's context menu asks for them here. */
@@ -17,7 +18,7 @@ export async function duplicateInstance(inst: Instance) {
     const copy = await api.duplicateInstance(inst.id);
     await refreshInstances();
     app.selected = copy.id;
-    toast(`Made ${copy.name}`, false, { label: "Open", run: () => { app.view = "library"; app.selected = copy.id; } });
+    toast(t("app.duplicated", { name: copy.name }), false, { label: t("common.open"), run: () => { app.view = "library"; app.selected = copy.id; } });
   } catch (e) { toast(String(e), true); }
 }
 
@@ -26,8 +27,9 @@ export async function openInstanceFolder(inst: Instance) {
 }
 
 /** After a modpack became a new instance: say so, with Play and Open. */
-export function packReady(inst: Instance, verb: string, manualCount: number, launch: (id: string) => void) {
-  const extra = manualCount ? ` ${manualCount === 1 ? "One file" : `${manualCount} files`} must be downloaded from CurseForge's site (see its Content tab).` : "";
-  toast(`${inst.name} ${verb}.${extra}`, false, { label: "Play", run: () => launch(inst.id) },
-    { label: "Open", run: () => { app.view = "library"; app.selected = inst.id; } });
+export function packReady(inst: Instance, how: "imported" | "installed", manualCount: number, launch: (id: string) => void) {
+  const done = how === "imported" ? t("app.packImported", { name: inst.name }) : t("app.packInstalled", { name: inst.name });
+  const extra = manualCount ? ` ${t("app.packManual", { count: manualCount })}` : "";
+  toast(done + extra, false, { label: t("common.play"), run: () => launch(inst.id) },
+    { label: t("common.open"), run: () => { app.view = "library"; app.selected = inst.id; } });
 }

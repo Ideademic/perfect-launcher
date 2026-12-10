@@ -22,7 +22,7 @@
       const r = await api.importModpackFile(path);
       await refreshInstances();
       app.selected = r.instance.id;
-      packReady(r.instance, "is imported", r.manual.length, launch);
+      packReady(r.instance, "imported", r.manual.length, launch);
     } catch (e) { toast(String(e), true); }
     finally { importing = false; }
   }
