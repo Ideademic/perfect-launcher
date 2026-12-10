@@ -50,6 +50,35 @@ function fakeVersions(source: string, id: string, minecraft: string, loader: str
   });
 }
 
+const loaderNames: Record<string, string> = { vanilla: "Minecraft", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" };
+const targetLabel = (minecraft: string, kind: string) => `${loaderNames[kind] ?? kind} ${minecraft}`;
+/** Mock: what changing an instance's version would do. Every status shows up with the sample content. */
+function retargetPlan(id: string, minecraft: string, loader: { kind: string; version: string | null }) {
+  const inst = instances.find((i) => i.id === id);
+  const label = targetLabel(minecraft, loader.kind);
+  const sameFamily = (a: string, b: string) => a === b || (a === "fabric" && b === "quilt") || (a === "quilt" && b === "fabric");
+  const items: any[] = (content[id] ?? []).map((c, n) => {
+    const base = { title: c.title, source: c.source, project_id: c.project_id, kind: c.kind, path: c.path, current: c.version_name,
+      to_version_id: null, to_version: null, locked: c.locked, dependency: c.dependency, disabled: c.path.endsWith(".disabled"), note: null };
+    if (c.kind === "mod" && loader.kind === "vanilla") return { ...base, action: "disable", note: "Vanilla Minecraft can't load mods." };
+    // The third sample mod never has a version for the target; the rest do unless the loader family changes.
+    if (n === 2 || (c.kind === "mod" && !sameFamily(inst.loader.kind, loader.kind) && n !== 0)) return { ...base, action: "disable", note: `No version for ${c.kind === "mod" ? label : `Minecraft ${minecraft}`}.` };
+    if (minecraft === inst.minecraft && sameFamily(inst.loader.kind, loader.kind)) return { ...base, action: "keep" };
+    return { ...base, action: "update", to_version_id: `${c.project_id}-${minecraft}`, to_version: `${minecraft}-${c.version_name.split("-").pop()}`,
+      note: c.locked ? "Locked, but its version has to change. It stays locked afterwards." : null };
+  });
+  items.push({ title: "Fresh Animations", source: "modrinth", project_id: "50dA9Sha", kind: "resourcepack", path: "resourcepacks/FreshAnimations.zip", current: "1.9.2",
+    action: "keep", to_version_id: null, to_version: null, locked: false, dependency: false, disabled: false, note: null });
+  items.push({ title: "Cloth Config", source: "modrinth", project_id: "", kind: "mod", path: "mods/cloth-config.jar", current: "cloth-config.jar",
+    action: "unknown", to_version_id: null, to_version: null, locked: false, dependency: false, disabled: false, note: "Came with a modpack and couldn't be identified, so it's left as it is." });
+  for (const f of localFiles[id] ?? []) items.push({ title: f.name, source: null, project_id: "", kind: f.kind, path: f.path, current: f.name, action: "unknown",
+    to_version_id: null, to_version: null, locked: false, dependency: false, disabled: f.path.endsWith(".disabled"), note: "Your own file: the launcher can't tell if it works, so it's left as it is." });
+  const warnings: string[] = [];
+  if (inst.source) warnings.push("This instance came from a modpack. Changing its version detaches it from the pack, so it won't get the pack's updates.");
+  if (minecraft.startsWith("1.21") && inst.minecraft.startsWith("1.20")) warnings.push(`This instance is set to use Java 17 (/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home/bin/java), but Minecraft ${minecraft} needs Java 21. Change or clear the Java setting before playing.`);
+  return { target: { minecraft, loader }, items, warnings };
+}
+
 let javaInstalled = false;
 const MOCK_PACK_SIZE = 6 * 1024 * 1024;
 const exportPrefs: Record<string, { version: string; files: string[]; excludedLocal: string[] }> = {};
@@ -172,6 +201,52 @@ const handlers: Record<string, (a: any) => unknown> = {
     const inst = { ...structuredClone(instances[0]), id: `received-${Date.now()}`, name: "Received pack", last_played: null, created: new Date().toISOString() };
     instances.push(inst);
     return { instance: inst, manual: [] };
+  },
+  retarget_plan: async ({ id, minecraft, loader }) => { await new Promise((r) => setTimeout(r, 900)); return retargetPlan(id, minecraft, loader); },
+  retarget_apply: async ({ id, minecraft, loader, options }) => {
+    const plan = retargetPlan(id, minecraft, loader);
+    const src = instances.find((i) => i.id === id);
+    const step = async (stage: string, total: number) => {
+      for (let d = 0; d <= total; d++) { emit("retarget-progress", { instance: id, stage, done: d, total }); await new Promise((r) => setTimeout(r, total ? 250 : 400)); }
+    };
+    let inst = src;
+    if (options.copy) {
+      await step("copy", 0);
+      inst = { ...structuredClone(src), id: `${src.id}-${Date.now()}`, name: `${src.name} (${targetLabel(minecraft, loader.kind)})`, last_played: null };
+      instances.push(inst);
+      content[inst.id] = structuredClone(content[id] ?? []);
+      localFiles[inst.id] = structuredClone(localFiles[id] ?? []);
+    }
+    await step("check", 0);
+    const ups = plan.items.filter((p) => p.action === "update");
+    await step("update", ups.length);
+    const gone = plan.items.filter((p) => p.action === "disable");
+    await step("disable", gone.length);
+    await step("save", 0);
+    for (const p of ups) { const c = (content[inst.id] ?? []).find((c) => c.project_id === p.project_id); if (c) { c.version_id = p.to_version_id; c.version_name = p.to_version; } }
+    for (const p of gone) {
+      if (options.remove_incompatible) content[inst.id] = (content[inst.id] ?? []).filter((c) => c.project_id !== p.project_id);
+      else for (const c of content[inst.id] ?? []) if (c.project_id === p.project_id && !c.path.endsWith(".disabled")) c.path += ".disabled";
+    }
+    Object.assign(inst, { minecraft, loader: { ...loader, version: loader.kind === "vanilla" ? null : loader.version }, source: null });
+    const cf = ups.find((p) => p.source === "curseforge");
+    return {
+      instance: structuredClone(inst), updated: ups.map((p) => ({ title: p.title, from: p.current, to: p.to_version })),
+      kept: plan.items.filter((p) => p.action === "keep").length,
+      disabled: options.remove_incompatible ? [] : gone.map((p) => p.title), removed: options.remove_incompatible ? gone.map((p) => p.title) : [],
+      unknown: plan.items.filter((p) => p.action === "unknown").length,
+      failed: ups.length > 2 ? [{ title: ups[ups.length - 1].title, error: "Network problem while contacting cdn.modrinth.com: connection reset" }] : [],
+      manual: cf ? [{ name: cf.title, url: "https://www.curseforge.com/projects/238222" }] : [],
+      notices: plan.warnings.filter((w) => !w.startsWith("This instance came from a modpack")),
+    };
+  },
+  duplicate_instance: ({ id }) => {
+    const src = instances.find((i) => i.id === id);
+    const inst = { ...structuredClone(src), id: `${src.id}-copy-${Date.now()}`, name: `${src.name} (copy)`, last_played: null, created: new Date().toISOString() };
+    instances.push(inst);
+    content[inst.id] = structuredClone(content[id] ?? []);
+    localFiles[inst.id] = structuredClone(localFiles[id] ?? []);
+    return structuredClone(inst);
   },
   stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
 };

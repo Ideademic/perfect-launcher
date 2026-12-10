@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { api, type Instance } from "../../lib/api";
+  import { api, loaderLabel, type Instance } from "../../lib/api";
   import { app, refreshInstances, toast } from "../../lib/state.svelte";
   import Field from "../../components/Field.svelte";
 
-  let { instance, onpickicon }: { instance: Instance; onpickicon: () => void } = $props();
+  let { instance, onpickicon, onchangeversion }: { instance: Instance; onpickicon: () => void; onchangeversion: () => void } = $props();
   let confirmDelete = $state(false);
   let name = $state(""), memory = $state(0), useDefaultMemory = $state(true), jvm = $state("");
   $effect(() => {
@@ -28,6 +28,13 @@
 </script>
 
   <div class="form">
+  <div class="row version">
+    <div>
+      <div class="vlabel">Version</div>
+      <div>Minecraft {instance.minecraft} · {loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</div>
+    </div>
+    <m3e-button variant="tonal" size="small" onclick={onchangeversion}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change…</m3e-button>
+  </div>
     <Field label="Name"><input bind:value={name} /></Field>
     <div class="row"><span>Icon</span>
       <m3e-button variant="tonal" size="small" onclick={onpickicon}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>Change icon</m3e-button></div>
@@ -53,6 +60,8 @@
   </div>
 
 <style>
+  .version { padding: 14px 16px; border-radius: 20px; background: var(--md-sys-color-surface-container); }
+  .vlabel { font-size: 13px; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
   .form { display: flex; flex-direction: column; gap: 18px; overflow: auto; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

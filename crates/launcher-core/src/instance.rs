@@ -47,12 +47,39 @@ fn slug(name: &str) -> String {
     if s.is_empty() { "instance".into() } else { s }
 }
 
+/// A folder name under `instances/` for `name` that isn't taken yet.
+fn free_id(paths: &Paths, name: &str) -> String {
+    let base = slug(name);
+    let mut id = base.clone();
+    let mut n = 2;
+    while paths.instance_dir(&id).exists() { id = format!("{base}-{n}"); n += 1; }
+    id
+}
+
+/// Copy a folder's contents into `to` (created). Symlinks stay links on Unix.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(to).at(to)?;
+    for e in std::fs::read_dir(from).at(from)? {
+        let e = e.at(from)?;
+        let (src, dest) = (e.path(), to.join(e.file_name()));
+        let ty = e.file_type().at(&src)?;
+        if ty.is_dir() {
+            copy_dir(&src, &dest)?;
+        } else if ty.is_symlink() {
+            #[cfg(unix)]
+            { let target = std::fs::read_link(&src).at(&src)?; std::os::unix::fs::symlink(target, &dest).at(&dest)?; }
+            #[cfg(not(unix))]
+            { if src.is_file() { std::fs::copy(&src, &dest).at(&dest)?; } }
+        } else {
+            std::fs::copy(&src, &dest).at(&dest)?;
+        }
+    }
+    Ok(())
+}
+
 impl Instance {
     pub fn new(paths: &Paths, name: &str, minecraft: &str, loader: Loader) -> Self {
-        let base = slug(name);
-        let mut id = base.clone();
-        let mut n = 2;
-        while paths.instance_dir(&id).exists() { id = format!("{base}-{n}"); n += 1; }
+        let id = free_id(paths, name);
         Instance {
             id, name: name.into(), minecraft: minecraft.into(), loader,
             memory_mb: None, java_path: None, jvm_args: vec![], icon: None,
@@ -78,6 +105,22 @@ impl Instance {
         serde_json::from_slice(&data).map_err(|source| Error::Json { what: file.display().to_string(), source })
     }
 
+    /// Copy the whole instance folder (game files, content.json,
+    /// .perfectlauncher, icon picture) to a new instance called `name`.
+    pub fn duplicate(&self, paths: &Paths, name: &str) -> Result<Instance> {
+        let mut copy = self.clone();
+        copy.id = free_id(paths, name);
+        copy.name = name.to_string();
+        copy.created = Some(chrono::Utc::now());
+        copy.last_played = None;
+        let dest = paths.instance_dir(&copy.id);
+        if let Err(err) = copy_dir(&paths.instance_dir(&self.id), &dest).and_then(|_| copy.save(paths)) {
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(err);
+        }
+        Ok(copy)
+    }
+
     pub fn list(paths: &Paths) -> Vec<Self> {
         let Ok(rd) = std::fs::read_dir(paths.instances()) else { return vec![] };
         let mut v: Vec<Self> = rd.flatten()
@@ -90,6 +133,34 @@ impl Instance {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_copies_everything_under_a_new_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let mut a = Instance::new(&paths, "Survival", "1.21.4", Loader { kind: LoaderKind::Fabric, version: Some("0.16.9".into()) });
+        a.last_played = Some(chrono::Utc::now());
+        a.save(&paths).unwrap();
+        let root = paths.instance_dir(&a.id);
+        let files = ["content.json", ".perfectlauncher/export.json", "minecraft/mods/a.jar", "minecraft/saves/w/level.dat"];
+        for f in files {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), f).unwrap();
+        }
+        let b = a.duplicate(&paths, "Survival (copy)").unwrap();
+        assert_eq!(b.id, "survival-copy");
+        assert!(b.last_played.is_none());
+        let loaded = Instance::load(&paths, &b.id).unwrap();
+        assert_eq!((loaded.name.as_str(), loaded.minecraft.as_str()), ("Survival (copy)", "1.21.4"));
+        for f in files {
+            assert_eq!(std::fs::read_to_string(paths.instance_dir(&b.id).join(f)).unwrap(), f);
+        }
+        // The original is untouched; another copy gets the next free id.
+        assert_eq!(Instance::load(&paths, &a.id).unwrap().name, "Survival");
+        assert_eq!(a.duplicate(&paths, "Survival (copy)").unwrap().id, "survival-copy-2");
+    }
+
     #[test]
     fn slugs() {
         assert_eq!(super::slug("My Cool Pack!! 1.21"), "my-cool-pack-1-21");

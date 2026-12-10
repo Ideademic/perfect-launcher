@@ -6,6 +6,7 @@ pub mod export;
 pub mod icons;
 pub mod modpack;
 pub mod modrinth;
+pub mod retarget;
 
 use crate::download::{download_all, Job};
 use crate::error::IoCtx;
@@ -355,7 +356,7 @@ fn sort_newest_first(v: &mut [FileRef]) {
 }
 
 /// A project to install: (project id, title, is_dependency, specific version).
-type Root = (String, String, bool, Option<String>);
+pub(crate) type Root = (String, String, bool, Option<String>);
 
 pub struct Content { pub http: Http, pub curseforge_key: Option<String> }
 
@@ -439,7 +440,7 @@ impl Content {
     /// Install each root at its chosen (or newest) version, replacing what's
     /// there, plus any required dependencies not yet installed. Once the files
     /// are in, `replace` (the same projects from another platform) are removed.
-    async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<Vec<(String, String)>> {
+    pub(crate) async fn install_many(&self, paths: &Paths, inst: &Instance, source: Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<Vec<(String, String)>> {
         let mut manifest = Manifest::load(paths, inst);
         let mut manual = vec![];
         let forced: HashSet<String> = roots.iter().map(|r| r.0.clone()).collect();

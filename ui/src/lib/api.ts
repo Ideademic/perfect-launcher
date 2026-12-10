@@ -59,6 +59,22 @@ export interface ExportSelection { name: string; version: string; files: string[
 /** Left out of an exported pack (e.g. the CurseForge author blocks other apps). */
 export interface Skipped { title: string; reason: string; url: string | null }
 export interface Exported { path: string; size: number; skipped: Skipped[] }
+/** Changing an instance's version: update to `to_version`, keep, disable (nothing fits), or unknown (left as is). */
+export type RetargetAction = "update" | "keep" | "disable" | "unknown";
+export interface RetargetTarget { minecraft: string; loader: Loader }
+export interface RetargetItem {
+  title: string; source: Source | null; project_id: string; kind: Kind; path: string; current: string; action: RetargetAction;
+  to_version_id: string | null; to_version: string | null; locked: boolean; dependency: boolean; disabled: boolean; note: string | null;
+}
+export interface RetargetPlan { target: RetargetTarget; items: RetargetItem[]; warnings: string[] }
+/** `copy`: change a copy and leave the original; `remove_incompatible`: delete instead of disable. */
+export interface RetargetOptions { copy: boolean; remove_incompatible: boolean }
+export interface RetargetResult {
+  instance: Instance; updated: { title: string; from: string; to: string }[]; kept: number; disabled: string[]; removed: string[];
+  unknown: number; failed: { title: string; error: string }[]; manual: ManualDownload[]; notices: string[];
+}
+/** Stages: "copy", "check", "update", "disable", "save". */
+export interface RetargetProgress { instance: string; stage: string; done: number; total: number }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -142,6 +158,12 @@ export const api = {
   exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
   /** Import a pack from its bytes (received over P2P). */
   importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
+  /** What changing instance `id` to another Minecraft version/loader would do to its content. */
+  retargetPlan: (id: string, minecraft: string, loader: Loader) => invoke<RetargetPlan>("retarget_plan", { id, minecraft, loader }),
+  /** Do it; progress comes as "retarget-progress" events. */
+  retargetApply: (id: string, minecraft: string, loader: Loader, options: RetargetOptions) => invoke<RetargetResult>("retarget_apply", { id, minecraft, loader, options }),
+  /** Copy an instance with everything in it as "<name> (copy)". */
+  duplicateInstance: (id: string) => invoke<Instance>("duplicate_instance", { id }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */

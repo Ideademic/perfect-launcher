@@ -1,10 +1,11 @@
 <script lang="ts">
   import { api, loaderLabel, openPath, type Instance } from "../lib/api";
-  import { app, toast, launch } from "../lib/state.svelte";
+  import { app, toast, launch, refreshInstances } from "../lib/state.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import IconPicker from "../components/IconPicker.svelte";
   import Choice from "../components/Choice.svelte";
   import ExportDialog from "../components/ExportDialog.svelte";
+  import RetargetDialog from "../components/RetargetDialog.svelte";
   import ContentTab from "./instance/ContentTab.svelte";
   import LogTab from "./instance/LogTab.svelte";
   import SettingsTab from "./instance/SettingsTab.svelte";
@@ -15,6 +16,16 @@
   $effect(() => { if (running || app.progress[instance.id]) tab = "logs"; });
   let pickingIcon = $state(false);
   let exporting = $state<"mrpack" | "p2p" | null>(null);
+  let retargeting = $state(false);
+  let reload = $state(0); // bumps to remount the tabs after a version change
+  async function duplicate() {
+    try {
+      const copy = await api.duplicateInstance(instance.id);
+      await refreshInstances();
+      app.selected = copy.id;
+      toast(`Made ${copy.name}`);
+    } catch (e) { toast(String(e), true); }
+  }
   async function folder() {
     try { await openPath(await api.instanceFolder(instance.id)); } catch (e) { toast(String(e), true); }
   }
@@ -51,23 +62,35 @@
       <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>Export to .mrpack</m3e-menu-item>
       <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>Export to P2P</m3e-menu-item>
     </m3e-menu>
+    <m3e-icon-button aria-label="More actions" title="More">
+      <m3e-menu-trigger for="instance-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
+    </m3e-icon-button>
+    <m3e-menu id="instance-menu">
+      <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>Duplicate</m3e-menu-item>
+      <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>Change version…</m3e-menu-item>
+    </m3e-menu>
   </div>
 
   <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 
-  {#key instance.id}
+  {#key `${instance.id}:${reload}`}
     {#if tab === "content"}
       <ContentTab {instance} />
     {:else if tab === "logs"}
       <LogTab {instance} />
     {:else}
-      <SettingsTab {instance} onpickicon={() => (pickingIcon = true)} />
+      <SettingsTab {instance} onpickicon={() => (pickingIcon = true)} onchangeversion={() => (retargeting = true)} />
     {/if}
   {/key}
 </section>
 
 {#if pickingIcon}
   <IconPicker {instance} onclose={() => (pickingIcon = false)} />
+{/if}
+{#if retargeting}
+  {#key instance.id}
+    <RetargetDialog {instance} onclose={() => { retargeting = false; reload++; }} />
+  {/key}
 {/if}
 {#if exporting}
   {#key instance.id}
