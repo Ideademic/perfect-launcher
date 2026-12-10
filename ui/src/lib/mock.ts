@@ -1,6 +1,7 @@
 // Browser-only stand-in for the Rust backend, for UI development and screenshots.
 import { mockSkinFor, skinHandlers } from "./mockSkinHandlers";
 import { mockPending, sourceHandlers } from "./mockSources";
+import { toolHandlers } from "./mockSourceTool";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
@@ -560,6 +561,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   reveal_shortcut: () => {},
   ...sourceHandlers({ instances, content }),
+  ...toolHandlers(emit),
   ...skinHandlers(
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",
     (uuid, url) => { const a = accounts.accounts.find((a) => a.uuid === uuid); if (a) a.skin_url = url; },

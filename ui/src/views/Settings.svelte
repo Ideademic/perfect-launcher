@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, openPath, type SystemJava } from "../lib/api";
-  import { app, saveSettings } from "../lib/state.svelte";
+  import { app, saveSettings, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
   import JavaPicker, { systemJavas } from "../components/JavaPicker.svelte";
@@ -143,6 +143,10 @@
         <Field label={t("settings.clientId")} hint={t("settings.clientIdHint")}>
           <input value={s.client_id ?? ""} placeholder={t("settings.builtIn")} onchange={(e) => saveSettings({ client_id: (e.target as HTMLInputElement).value.trim() || null })} />
         </Field>
+        <div class="row">
+          <span class="tool"><span>{t("settings.sourceTool")}</span><span class="note">{t("settings.sourceToolHint")}</span></span>
+          <m3e-button variant="outlined" size="small" onclick={() => api.openSourceTool().catch((e) => toast(String(e), true))}>{t("common.open")}</m3e-button>
+        </div>
       {/if}
     </section>
   </div>
@@ -175,5 +179,6 @@
   .jinfo .path { font-size: 12px; white-space: nowrap; }
   .notes { font-size: 14px; padding: 12px 14px; border-radius: 16px; background: var(--md-sys-color-surface-container); max-height: 240px; overflow: auto; }
   .notes div { white-space: pre-wrap; margin-top: 6px; color: var(--md-sys-color-on-surface-variant); user-select: text; }
+  .tool { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .adv { display: flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; font-size: 16px; background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-sys-color-primary); }
 </style>

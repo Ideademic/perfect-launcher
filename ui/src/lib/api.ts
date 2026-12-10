@@ -187,6 +187,64 @@ export interface Screenshot { name: string; path: string; modified: number; size
 /** Where shortcuts can go on this system; `icon_size` is the PNG size to render the icon at. */
 export interface ShortcutOptions { destinations: { id: string; label: string }[]; icon_size: number }
 
+// ---------- Perfect Source Tool (src-tauri/src/source_tool.rs; engine in content/custom/publish.rs) ----------
+/** The account of the tool's GitHub token. `scopes` is null for fine-grained tokens. */
+export interface ToolAccount { login: string; name: string | null; avatar_url: string | null; html_url: string | null; scopes: string[] | null }
+export interface GhRepo {
+  full_name: string; name: string; private: boolean; description: string | null; default_branch: string; html_url: string;
+  permissions: { admin: boolean; push: boolean; pull: boolean }; pushed_at: string | null;
+}
+export interface ToolRecent { repo: string; files_repo: string; branch: string }
+/** source.json (unknown fields are kept). */
+export interface SourceMetaDoc { format: number; name: string; description: string; color?: string | null; homepage?: string | null; [k: string]: unknown }
+export interface LicenseDoc { id: string; name: string; url: string | null }
+/** projects/<id>.json (unknown fields are kept). */
+export interface ProjectDoc {
+  id: string; slug: string; title: string; description: string; body: string; project_type: string; categories: string[];
+  loaders: string[]; game_versions: string[]; icon_url: string | null; downloads: number; author: string;
+  source_url: string | null; wiki_url: string | null; issues_url: string | null; discord_url?: string | null;
+  client_side?: string | null; server_side?: string | null; license?: LicenseDoc | null; published: string; updated: string;
+  [k: string]: unknown;
+}
+export interface VersionFileDoc { url: string; filename: string; primary: boolean; size: number; hashes: { sha1: string | null; sha512: string | null } }
+/** `source`: "modrinth", "curseforge" or null for this source. */
+export interface DependencyDoc { project_id: string | null; version_id: string | null; file_name: string | null; dependency_type: string; source: string | null }
+export interface VersionDoc {
+  id: string; project_id: string; name: string; version_number: string; changelog: string; game_versions: string[]; loaders: string[];
+  version_type: string; date_published: string; dependencies: DependencyDoc[]; files: VersionFileDoc[]; [k: string]: unknown;
+}
+/** `icon` is a URL to show (repository icons come as data: URLs); `broken` says why the files couldn't be read. */
+export interface DraftProject { project: ProjectDoc; versions: VersionDoc[]; date_modified: string; icon: string | null; broken: string | null }
+/** An open source. `head` is the commit it's as of ("" for an empty repository). */
+export interface ToolSource {
+  repo: string; branch: string; head: string; private: boolean; page: string; files_repo: string;
+  draft: { meta: SourceMetaDoc; projects: DraftProject[]; initialized: boolean }; problems: SourceProblem[];
+}
+export type ToolEdit =
+  | { kind: "init" | "source"; meta: SourceMetaDoc }
+  | { kind: "project"; project: ProjectDoc; is_new: boolean }
+  | { kind: "delete_project"; id: string }
+  | { kind: "version"; project_id: string; version: VersionDoc; original_id: string | null }
+  | { kind: "delete_version"; project_id: string; version_id: string };
+/** `saved` false: the edit would add `problems` (errors), nothing was written. */
+export interface ToolSaved { saved: boolean; problems: SourceProblem[]; message: string; project: string | null; source: ToolSource }
+export interface GhAsset { id: number; name: string; size: number; browser_download_url: string }
+export interface GhRelease { id: number; tag_name: string; name: string | null; draft: boolean; prerelease: boolean; html_url: string; upload_url: string; created_at: string | null; assets: GhAsset[] }
+export interface GhCommit { sha: string; message: string; author: string; date: string; html_url: string }
+export interface SuggestedDep { source: string | null; project_id: string; title: string; dependency_type: string }
+/** What Perfect Source Tool read from a file. `game_versions` are oldest first. */
+export interface FileInfo {
+  path: string; filename: string; size: number; sha1: string; sha512: string; project_type: string | null; mod_id: string | null;
+  name: string | null; version_number: string | null; description: string | null; loaders: string[]; game_versions: string[];
+  requirement: string | null; depends: string[]; suggested: SuggestedDep[]; pack_files: number | null; icon: string | null; notes: string[];
+}
+export interface FileCheck { project: string; filename: string; ok: boolean; error: string | null }
+/** The source as Perfect Launcher reads it ("Preview as a friend"). */
+export interface SourcePreview { name: string; description: string; projects: number; versions: number; problems: SourceProblem[]; error: string | null; files: FileCheck[] }
+export interface UploadProgress { name: string; done: number; total: number }
+/** The error a save gives when the source changed on GitHub since it was loaded. */
+export const SOURCE_CHANGED = "SOURCE_CHANGED";
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -232,6 +290,13 @@ export async function pickJavaPath(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const r = await open({ multiple: false, directory: false, title: t("fileDialog.chooseJava") });
   return typeof r === "string" ? r : null;
+}
+/** Ask for files to add as a version (jar, zip, mrpack). In the browser mock, a file input. */
+export async function pickVersionFiles(): Promise<string[]> {
+  if (!inTauri) return (await import("./mockSourceTool")).pickMockFiles(".jar,.zip,.mrpack");
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: true, directory: false, filters: [{ name: t("fileDialog.versionFiles"), extensions: ["jar", "zip", "mrpack"] }] });
+  return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
 }
 /** Ask for a modpack file to import. Null if cancelled. */
 export async function pickPackFile(): Promise<string | null> {
@@ -403,6 +468,33 @@ export const api = {
   /** Try an import's failed downloads again (all, or `paths`); returns what's still pending. */
   retryPending: (id: string, paths: string[] | null = null) => invoke<Pending[]>("retry_pending", { id, paths }),
   removePending: (id: string, path: string) => invoke<Pending[]>("remove_pending", { id, path }),
+
+  // Perfect Source Tool (its own window; src-tauri/src/source_tool.rs).
+  openSourceTool: () => invoke<void>("open_source_tool"),
+  /** Null when no token is saved; rejects when GitHub refuses the saved one. */
+  toolAccount: () => invoke<ToolAccount | null>("tool_account"),
+  /** Checked with GitHub, then kept in the keychain. The token never comes back. */
+  toolSetToken: (token: string) => invoke<ToolAccount>("tool_set_token", { token }),
+  toolForgetToken: () => invoke<void>("tool_forget_token"),
+  toolRepos: () => invoke<GhRepo[]>("tool_repos"),
+  toolOrgs: () => invoke<string[]>("tool_orgs"),
+  toolRecent: () => invoke<ToolRecent[]>("tool_recent"),
+  toolOpen: (repo: string, branch: string | null = null, filesRepo: string | null = null) => invoke<ToolSource>("tool_open", { repo, branch, filesRepo }),
+  toolReload: () => invoke<ToolSource>("tool_reload"),
+  toolSetFilesRepo: (filesRepo: string | null) => invoke<ToolSource>("tool_set_files_repo", { filesRepo }),
+  toolCreateRepo: (owner: string | null, name: string, priv: boolean, meta: SourceMetaDoc) => invoke<ToolSource>("tool_create_repo", { owner, name, private: priv, meta }),
+  /** One commit. Rejects with SOURCE_CHANGED when GitHub has newer commits than `head`. `iconPng` is base64. */
+  toolSave: (edit: ToolEdit, head: string, iconPng: string | null = null, removeIcon = false) => invoke<ToolSaved>("tool_save", { edit, head, iconPng, removeIcon }),
+  toolCheck: () => invoke<SourceProblem[]>("tool_check"),
+  toolHistory: () => invoke<GhCommit[]>("tool_history"),
+  toolReleases: () => invoke<GhRelease[]>("tool_releases"),
+  toolCreateRelease: (tag: string, name: string | null = null) => invoke<GhRelease>("tool_create_release", { tag, name }),
+  /** Progress arrives as "source-tool-upload" (UploadProgress). */
+  toolUpload: (releaseId: number, files: { path: string; name: string }[]) => invoke<GhAsset[]>("tool_upload", { releaseId, files }),
+  /** Delete release files by download link; returns how many were deleted. */
+  toolDeleteAssets: (urls: string[]) => invoke<number>("tool_delete_assets", { urls }),
+  toolInspectFiles: (paths: string[]) => invoke<FileInfo[]>("tool_inspect_files", { paths }),
+  toolPreview: (readKey: string | null) => invoke<SourcePreview>("tool_preview", { readKey }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
