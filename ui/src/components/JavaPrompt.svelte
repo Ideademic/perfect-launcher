@@ -20,7 +20,7 @@
   <m3e-icon variant="rounded" name="coffee" class="hero"></m3e-icon>
   <h2 id="jp-title">Minecraft {need.minecraft} needs Java {need.major}</h2>
   <p>
-    Perfect Launcher didn't find a Java {need.major}{need.intel && isMac ? " for Intel" : ""} it can use on {thisComputer}.
+    Perfect Launcher didn't find a Java {need.major}{need.intel && isMac ? " for Intel" : ""} it can use on {thisComputer()}.
     It can download one from Mojang (about 100 MB, kept inside Perfect Launcher's folder).
   </p>
   <p class="muted">

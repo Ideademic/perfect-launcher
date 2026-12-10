@@ -15,7 +15,7 @@
   $effect(() => { instance.id; load(); });
 
   const date = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const revealLabel = showInFiles;
+  const revealLabel = $derived(showInFiles());
 
   // One shared "…" menu; the screenshot that opened it is remembered here.
   let menuShot = $state<Screenshot | null>(null);
@@ -41,7 +41,7 @@
       const i = shots.findIndex((x) => x.name === s.name);
       shots = shots.filter((x) => x.name !== s.name);
       if (viewing !== null) viewing = shots.length === 0 ? null : Math.min(i, shots.length - 1);
-      toast(`${movedToTrash}: ${s.name}`);
+      toast(`${movedToTrash()}: ${s.name}`);
     } catch (e) { toast(String(e), true); }
     deleting = false; confirmDelete = null;
   }
@@ -114,7 +114,7 @@
 {#if confirmDelete}
   {@const s = confirmDelete}
   <Modal title="Delete screenshot?" onclose={() => !deleting && (confirmDelete = null)} busy={deleting} onsubmit={() => remove(s)}>
-    <p class="text">{s.name} moves to the {trashName}.</p>
+    <p class="text">{s.name} moves to the {trashName()}.</p>
     {#snippet actions()}
       <m3e-button variant="text" disabled={deleting} onclick={() => (confirmDelete = null)}>Cancel</m3e-button>
       <m3e-button variant="filled" disabled={deleting} onclick={() => remove(s)}>Delete</m3e-button>

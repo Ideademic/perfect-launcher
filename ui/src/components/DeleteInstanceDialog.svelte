@@ -19,7 +19,7 @@
       await api.deleteInstance(instance.id, withBackups);
       if (app.selected === instance.id) app.selected = null;
       await refreshInstances();
-      toast(`${movedToTrash}: ${instance.name}${backups.count && !withBackups ? ". Its world backups were kept." : ""}`);
+      toast(`${movedToTrash()}: ${instance.name}${backups.count && !withBackups ? ". Its world backups were kept." : ""}`);
     } catch (e) { toast(String(e), true); }
   }
   const mb = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(b / (1 << 20)))} MB`);
@@ -29,11 +29,11 @@
   {#if busy}
     <p><strong>Quit the game first.</strong> An instance can't be deleted while it's running or starting.</p>
   {:else}
-    <p>Its worlds, mods, screenshots and settings move to the {trashName}, so you can still get them back from there.</p>
+    <p>Its worlds, mods, screenshots and settings move to the {trashName()}, so you can still get them back from there.</p>
     {#if backups.count}
       <p><strong>It has {backups.count === 1 ? "a world backup" : `${backups.count} world backups`} ({mb(backups.size)}).</strong></p>
       <label class="choice"><input type="radio" name="backups" checked={!withBackups} onchange={() => (withBackups = false)} /> Keep the backups (they stay in the launcher's backups folder)</label>
-      <label class="choice"><input type="radio" name="backups" checked={withBackups} onchange={() => (withBackups = true)} /> Move the backups to the {trashName} too</label>
+      <label class="choice"><input type="radio" name="backups" checked={withBackups} onchange={() => (withBackups = true)} /> Move the backups to the {trashName()} too</label>
     {/if}
   {/if}
   {#snippet actions()}

@@ -1,3 +1,4 @@
+import { formatDuration, setLanguage, t } from "./i18n/index.svelte";
 import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
@@ -48,15 +49,9 @@ export async function stopGame(id: string) {
 }
 
 /** "3 h 20 min", "42 min", "under a minute". */
-export function duration(secs: number): string {
-  if (secs < 60) return "under a minute";
-  const m = Math.floor(secs / 60);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60), rest = m % 60;
-  return h >= 10 || rest === 0 ? `${h} h` : `${h} h ${rest} min`;
-}
+export const duration = formatDuration;
 /** "12 h played", or null before the first session. */
-export const playtime = (secs: number | undefined) => (secs ? `${duration(secs)} played` : null);
+export const playtime = (secs: number | undefined) => (secs ? t("time.played", { duration: duration(secs) }) : null);
 /** How long a running game has run, from the live clock. */
 export const runningFor = (id: string) => (app.runningSince[id] ? duration(Math.max(0, (app.now - app.runningSince[id]) / 1000)) : null);
 
@@ -103,7 +98,7 @@ export async function downloadJavaAndLaunch(need: NeedsJava) {
     await api.installJava(need.instance, need.component, need.intel);
   } catch (e) {
     app.progress[need.instance] = undefined;
-    toast(`Couldn't download Java ${need.major}: ${e}`, true);
+    toast(t("app.javaDownloadFailed", { major: String(need.major), error: String(e) }), true);
     return;
   }
   await launch(need.instance, lastQuickPlay[need.instance] ?? null);
@@ -111,6 +106,7 @@ export async function downloadJavaAndLaunch(need: NeedsJava) {
 
 export async function init() {
   const [settings] = await Promise.all([api.getSettings(), refreshInstances(), refreshAccounts()]);
+  await setLanguage(settings.language);
   app.settings = settings;
   app.running = await api.runningInstances();
   for (const id of app.running) app.runningSince[id] ??= Date.now();
@@ -140,8 +136,8 @@ export async function init() {
       const name = app.instances.find((i) => i.id === instance)?.name ?? instance;
       if (crash) { app.crashes[instance] = crash; app.crashOpen[instance] = true; }
       const open = () => { app.view = "library"; app.selected = instance; if (crash) app.crashOpen[instance] = true; };
-      toast(crash?.suspects.length ? `${name} crashed. It looks like ${crash.suspects[0].title} caused it.`
-        : `${name} crashed${code !== null ? ` (exit code ${code})` : ""}.`, true, { label: "View", run: open });
+      toast(crash?.suspects.length ? t("app.crashedSuspect", { name, suspect: crash.suspects[0].title })
+        : code !== null ? t("app.crashedCode", { name, code: String(code) }) : t("app.crashed", { name }), true, { label: t("common.view"), run: open });
     }
   });
 }
@@ -151,10 +147,10 @@ async function handleLaunchRequests() {
   if (ids.length) await refreshInstances().catch(() => {});
   for (const id of ids) {
     const inst = app.instances.find((i) => i.id === id);
-    if (!inst) { toast("That instance no longer exists. You can delete its shortcut.", true); continue; }
+    if (!inst) { toast(t("app.shortcutGone"), true); continue; }
     app.view = "library"; app.selected = id;
-    if (app.running.includes(id)) toast(`${inst.name} is already running.`);
-    else if (app.progress[id]) toast(`${inst.name} is already starting.`);
+    if (app.running.includes(id)) toast(t("app.alreadyRunning", { name: inst.name }));
+    else if (app.progress[id]) toast(t("app.alreadyStarting", { name: inst.name }));
     else launch(id);
   }
 }
@@ -163,23 +159,23 @@ async function handleLaunchRequests() {
 export async function showLastCrash(id: string) {
   try {
     const c = app.crashes[id] ?? (await api.lastCrash(id)) ?? (await api.analyzeLastCrash(id));
-    if (!c) { toast("No crash found for this instance."); return; }
+    if (!c) { toast(t("app.noCrash")); return; }
     app.crashes[id] = c;
     app.crashOpen[id] = true;
   } catch (e) { toast(String(e), true); }
 }
 
 export function timeAgo(iso: string | null): string {
-  if (!iso) return "Never played";
+  if (!iso) return t("time.neverPlayed");
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "Played just now";
-  if (s < 3600) return `Played ${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `Played ${Math.floor(s / 3600)} h ago`;
+  if (s < 60) return t("time.playedJustNow");
+  if (s < 3600) return t("time.playedMinutesAgo", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("time.playedHoursAgo", { n: Math.floor(s / 3600) });
   const d = Math.floor(s / 86400);
-  return d === 1 ? "Played yesterday" : `Played ${d} days ago`;
+  return d === 1 ? t("time.playedYesterday") : t("time.playedDaysAgo", { count: d });
 }
 
-export const stageLabel: Record<string, string> = {
-  metadata: "Getting version info", java: "Downloading Java", loader: "Installing mod loader",
-  libraries: "Downloading libraries", assets: "Downloading assets", natives: "Preparing", done: "Starting",
-};
+/** "Downloading libraries" for a launch stage (the stage id itself when unknown). */
+export const stageLabel = (stage: string): string =>
+  stage in STAGES ? t(`stage.${stage as keyof typeof STAGES}`) : stage;
+const STAGES = { metadata: 1, java: 1, loader: 1, libraries: 1, assets: 1, natives: 1, done: 1 } as const;

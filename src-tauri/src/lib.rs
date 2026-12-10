@@ -67,6 +67,11 @@ fn set_settings(s: State<'_, Arc<AppState>>, settings: Settings) -> Res<()> {
     Ok(())
 }
 
+/// The OS's preferred languages, most preferred first ("es-MX", "en-US"). The UI matches them
+/// to a translation; the webview's own list doesn't always follow the OS (WKWebView).
+#[tauri::command]
+fn system_locales() -> Vec<String> { sys_locale::get_locales().collect() }
+
 #[tauri::command]
 fn data_dir(s: State<'_, Arc<AppState>>) -> String { s.paths.root.display().to_string() }
 
@@ -694,7 +699,7 @@ pub fn run() {
         .manage(state)
         .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
-            get_settings, set_settings, data_dir, system_memory,
+            get_settings, set_settings, system_locales, data_dir, system_memory,
             list_versions, loader_versions, self_update_mode,
             list_instances, create_instance, update_instance, delete_instance, instance_backups, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,

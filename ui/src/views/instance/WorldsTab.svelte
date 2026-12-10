@@ -78,8 +78,8 @@
   function askDelete(w: World) {
     dialog = {
       kind: "confirm", title: `Delete ${w.name}?`, label: "Delete",
-      text: `The world folder "${w.folder}" moves to the ${trashName}. Its backups are kept, so you can also restore it later from a backup.`,
-      run: () => act(() => api.deleteWorld(instance.id, w.folder), `${movedToTrash}: ${w.name}`),
+      text: `The world folder "${w.folder}" moves to the ${trashName()}. Its backups are kept, so you can also restore it later from a backup.`,
+      run: () => act(() => api.deleteWorld(instance.id, w.folder), `${movedToTrash()}: ${w.name}`),
     };
   }
 
@@ -115,7 +115,7 @@
         toast(safety ? `Restored ${w.name}. The world as it was is saved as backup ${safety.file.replace(/\.zip$/, "")}.` : `Restored ${w.name}`);
       } else {
         await api.deleteWorldBackup(instance.id, w.folder, file);
-        toast(`${movedToTrash}: backup ${file.replace(/\.zip$/, "")}`);
+        toast(`${movedToTrash()}: backup ${file.replace(/\.zip$/, "")}`);
       }
       backups = await api.worldBackups(instance.id, w.folder);
     } catch (e) { toast(String(e), true); }

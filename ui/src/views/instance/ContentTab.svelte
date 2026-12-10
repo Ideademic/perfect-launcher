@@ -127,7 +127,7 @@
     dialog = null;
     try {
       await api.removeContentFiles(instance.id, orphans.map((o) => o.path));
-      toast(orphans.length === 1 ? `${movedToTrash}: ${orphans[0].title}` : `${movedToTrash}: ${orphans.length} libraries`, false, undoRemove(orphans));
+      toast(orphans.length === 1 ? `${movedToTrash()}: ${orphans[0].title}` : `${movedToTrash()}: ${orphans.length} libraries`, false, undoRemove(orphans));
     } catch (e) { toast(String(e), true); }
     await loadContent();
   }
@@ -178,7 +178,7 @@
     try {
       if (paths.length === 1) await api.removeContentFile(instance.id, paths[0]);
       else await api.removeContentFiles(instance.id, paths);
-      toast(`${movedToTrash}: ${what}`, false, undoRemove(gone));
+      toast(`${movedToTrash()}: ${what}`, false, undoRemove(gone));
     } catch (e) { toast(String(e), true); }
     clearSelection();
     await loadContent();
@@ -529,7 +529,7 @@
     {#if menuFor}
       {@const title = menuFor.item?.title ?? shown(menuFor.local?.name ?? "")}
       <m3e-menu-item onclick={() => reveal(menuPath)}>
-        <m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{showInFiles}
+        <m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{showInFiles()}
       </m3e-menu-item>
       <m3e-menu-item disabled={locked} onclick={() => toggle(menuPath, title)}>
         <m3e-icon variant="rounded" slot="icon" name={isDisabled(menuPath) ? "toggle_on" : "toggle_off"}></m3e-icon>{isDisabled(menuPath) ? "Enable" : "Disable"}

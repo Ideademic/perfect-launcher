@@ -28,7 +28,7 @@
          onchange={(e) => onchange(+(e.target as HTMLInputElement).value)} />
 </Field>
 {#if tooMuch}
-  <p class="warn"><m3e-icon variant="rounded" name="warning"></m3e-icon>That's more than three quarters of {thisComputer}'s memory. Minecraft and everything else may slow down; leave some for the system.</p>
+  <p class="warn"><m3e-icon variant="rounded" name="warning"></m3e-icon>That's more than three quarters of {thisComputer()}'s memory. Minecraft and everything else may slow down; leave some for the system.</p>
 {/if}
 
 <style>

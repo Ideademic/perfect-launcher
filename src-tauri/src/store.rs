@@ -25,6 +25,9 @@ pub struct Settings {
     pub curseforge_key: Option<String>,
     /// Look for a new Perfect Launcher version on startup.
     pub auto_check_updates: bool,
+    /// UI language ("en-US", "es-419", "es-ES", "pt-BR"); None follows the system.
+    /// Rust doesn't translate anything yet; see LOCALIZATION.md.
+    pub language: Option<String>,
 }
 
 impl Default for Settings {
@@ -43,6 +46,7 @@ impl Default for Settings {
             client_id: None,
             curseforge_key: None,
             auto_check_updates: true,
+            language: None,
         }
     }
 }

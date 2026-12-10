@@ -19,6 +19,6 @@ export async function addShortcut(instance: Instance, destination: string) {
     const png = await renderInstanceIcon(instance, icon_size);
     const path = await api.createShortcut(instance.id, destination, png);
     toast(`Added a shortcut for ${instance.name} to ${placeName[destination] ?? destination}`, false,
-      { label: showInFiles, run: () => { api.revealShortcut(path).catch((e) => toast(String(e), true)); } });
+      { label: showInFiles(), run: () => { api.revealShortcut(path).catch((e) => toast(String(e), true)); } });
   } catch (e) { toast(String(e), true); }
 }

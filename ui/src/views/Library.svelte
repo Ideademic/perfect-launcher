@@ -154,7 +154,7 @@
               </div>
               <div class="sub">
                 {#if progress}
-                  {stageLabel[progress.stage] ?? progress.stage}{pct(inst.id) !== null ? ` · ${pct(inst.id)}%` : "…"}
+                  {stageLabel(progress.stage)}{pct(inst.id) !== null ? ` · ${pct(inst.id)}%` : "…"}
                 {:else if running}
                   <span class="live"></span> Running{runningFor(inst.id) ? ` · ${runningFor(inst.id)}` : ""}
                 {:else}

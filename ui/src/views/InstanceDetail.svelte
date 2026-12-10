@@ -81,7 +81,7 @@
     {:else}
       <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play</m3e-button>
     {/if}
-    <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
+    <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles()}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>Folder</m3e-button>
     <m3e-button variant="outlined" size="medium">
       <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>Export</m3e-menu-trigger>
     </m3e-button>

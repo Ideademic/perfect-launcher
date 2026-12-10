@@ -7,7 +7,7 @@ const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p
 let settings = {
   accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
   close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null, curseforge_key: null,
-  auto_check_updates: true,
+  auto_check_updates: true, language: null as string | null,
 };
 const now = Date.now();
 let instances: any[] = [
@@ -288,6 +288,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   install_java: () => { javaInstalled = true; },
   set_settings: ({ settings: s }) => { settings = s; },
   data_dir: () => "~/Library/Application Support/Perfect Launcher",
+  system_locales: () => [...navigator.languages],
   list_versions: () => ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2", "1.8.9"]
     .map((id) => ({ id, kind: "release", release_time: "" })).concat([{ id: "25w02a", kind: "snapshot", release_time: "" }]),
   self_update_mode: () => "auto",
