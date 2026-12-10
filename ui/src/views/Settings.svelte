@@ -4,6 +4,10 @@
   import { app, saveSettings } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
+  import JavaPicker, { systemJavas } from "../components/JavaPicker.svelte";
+  import MemorySlider from "../components/MemorySlider.svelte";
+  import WindowSize from "../components/WindowSize.svelte";
+  import { archLabel, showInFiles, thisComputer } from "../lib/platform";
   import { updater, checkForUpdates, updateAndRestart, loadVersion } from "../lib/updates.svelte";
 
   const swatches = ["#3d7a4f", "#2f6db5", "#6750a4", "#b3261e", "#c25e00", "#a0522d", "#00796b", "#c2185b", "#5d6b7a"];
@@ -12,7 +16,7 @@
   onMount(async () => {
     loadVersion();
     dataDir = await api.dataDir();
-    javas = await api.listSystemJavas().catch(() => []);
+    javas = await systemJavas();
   });
 
   let s = $derived(app.settings!);
@@ -47,9 +51,9 @@
 
     <section>
       <h3>Game</h3>
-      <Field label="Default memory: {(s.memory_mb / 1024).toFixed(1)} GB" hint="4 GB is plenty for vanilla and light modpacks. Big modpacks like 6–8 GB.">
-        <input type="range" class="range" min="1024" max="16384" step="512" value={s.memory_mb} onchange={(e) => saveSettings({ memory_mb: +(e.target as HTMLInputElement).value })} />
-      </Field>
+      <MemorySlider label="Default memory" value={s.memory_mb} onchange={(v) => saveSettings({ memory_mb: v })}
+                    hint="4 GB is plenty for vanilla and light modpacks. Big modpacks like 6–8 GB. Instances can use their own." />
+      <WindowSize value={s.resolution} onchange={(v) => saveSettings({ resolution: v })} defaultLabel="Minecraft's default" />
       <label class="row"><span>Hide Perfect Launcher while playing</span>
         <input type="checkbox" class="switch" checked={s.close_on_launch} onchange={(e) => saveSettings({ close_on_launch: (e.target as HTMLInputElement).checked })} /></label>
       <label class="row"><span>Show snapshots when creating instances</span>
@@ -58,7 +62,9 @@
 
     <section>
       <h3>Java</h3>
-      <p class="note">Perfect Launcher uses the Java already on this Mac when it fits the Minecraft version, and asks before downloading one.</p>
+      <p class="note">Perfect Launcher uses the Java already on {thisComputer} when it fits the Minecraft version, and asks before downloading one.</p>
+      <JavaPicker value={s.java_path} onchange={(v) => saveSettings({ java_path: v })} label="Java for every instance"
+                  hint="Automatic is best: each Minecraft version needs a different Java. Instances can pick their own in their Settings." />
       {#if javas === null}
         <m3e-loading-indicator></m3e-loading-indicator>
       {:else if javas.length === 0}
@@ -68,7 +74,7 @@
           {#each javas as j}
             <li>
               <span class="major">{j.major}</span>
-              <span class="jinfo"><b>{j.vendor ?? "Java"} {j.version}</b> <span class="arch">{j.arch === "aarch64" ? "Apple Silicon" : j.arch === "x86_64" ? "Intel" : j.arch}</span><span class="path">{j.home}</span></span>
+              <span class="jinfo"><b>{j.vendor ?? "Java"} {j.version}</b> <span class="arch">{archLabel(j.arch)}</span><span class="path">{j.home}</span></span>
             </li>
           {/each}
         </ul>
@@ -79,7 +85,7 @@
 
     <section>
       <h3>Storage</h3>
-      <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>Show in Finder</m3e-button></div>
+      <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>{showInFiles}</m3e-button></div>
     </section>
 
     <section>
@@ -106,8 +112,8 @@
     <section>
       <button class="adv" onclick={() => (advanced = !advanced)}><m3e-icon variant="rounded" name={advanced ? "expand_less" : "expand_more"}></m3e-icon>Advanced</button>
       {#if advanced}
-        <Field label="Java path" hint="Leave empty to pick the right Java automatically (recommended). Instances can override this.">
-          <input value={s.java_path ?? ""} placeholder="Automatic" onchange={(e) => saveSettings({ java_path: (e.target as HTMLInputElement).value.trim() || null })} />
+        <Field label="Extra Java arguments" hint="Added to every instance's game (before the instance's own). Most people never need these.">
+          <input value={s.jvm_args.join(" ")} placeholder="-XX:+UseZGC" onchange={(e) => saveSettings({ jvm_args: (e.target as HTMLInputElement).value.split(/\s+/).filter(Boolean) })} />
         </Field>
         <Field label="Parallel downloads">
           <input type="number" min="1" max="64" value={s.concurrency} onchange={(e) => saveSettings({ concurrency: Math.max(1, Math.min(64, +(e.target as HTMLInputElement).value || 24)) })} />

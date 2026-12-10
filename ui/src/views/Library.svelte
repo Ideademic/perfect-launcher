@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, launch, timeAgo, stageLabel } from "../lib/state.svelte";
+  import { app, launch, timeAgo, stageLabel, stopGame } from "../lib/state.svelte";
   import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
   import { refreshInstances, toast } from "../lib/state.svelte";
   import ReceiveDialog from "../components/ReceiveDialog.svelte";
@@ -89,8 +89,8 @@
               {/if}
             </div>
             {#if running}
-              <m3e-button variant="tonal" size="small" onclick={() => api.stop(inst.id)}>
-                <m3e-icon variant="rounded" slot="icon" name="stop"></m3e-icon>Stop
+              <m3e-button variant="tonal" size="small" onclick={() => stopGame(inst.id)} title={app.stopping[inst.id] ? "Click again to force quit the game" : "Ask the game to quit"}>
+                <m3e-icon variant="rounded" slot="icon" name={app.stopping[inst.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[inst.id] ? "Stopping…" : "Stop"}
               </m3e-button>
             {:else}
               <m3e-button variant="filled" size="small" shape="round" disabled={!!progress} onclick={() => launch(inst.id)}>

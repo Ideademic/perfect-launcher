@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, loaderLabel, openPath, type Instance } from "../lib/api";
-  import { app, toast, launch, refreshInstances } from "../lib/state.svelte";
+  import { app, toast, launch, refreshInstances, stopGame, playtime } from "../lib/state.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import IconPicker from "../components/IconPicker.svelte";
   import Choice from "../components/Choice.svelte";
@@ -15,9 +15,20 @@
   import CrashPanel from "./instance/CrashPanel.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
-  let tab = $state<"content" | "worlds" | "screenshots" | "logs" | "settings">("content");
+  type Tab = "content" | "worlds" | "screenshots" | "logs" | "settings";
+  // Each instance remembers its tab for the session.
+  let tab = $derived((app.instanceTabs[instance.id] as Tab | undefined) ?? "content");
+  const setTab = (t: Tab) => (app.instanceTabs[instance.id] = t);
   let running = $derived(app.running.includes(instance.id));
-  $effect(() => { if (running || app.progress[instance.id]) tab = "logs"; });
+  // Show the log when this instance starts (only on that change, not on every progress event).
+  let busy = $derived(running || !!app.progress[instance.id]);
+  let seen = { id: "", busy: false };
+  $effect(() => {
+    const id = instance.id, b = busy;
+    if (seen.id === id && b && !seen.busy) setTab("logs");
+    seen = { id, busy: b };
+  });
+  let played = $derived(playtime(instance.playtime_secs));
   let pickingIcon = $state(false);
   let exporting = $state<"mrpack" | "p2p" | null>(null);
   let retargeting = $state(false);
@@ -49,6 +60,7 @@
       <div class="chips">
         <span class="chip">{instance.minecraft}</span>
         <span class="chip">{loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</span>
+        {#if played}<span class="chip" title={instance.last_session_secs ? `Last session: ${Math.max(1, Math.round(instance.last_session_secs / 60))} min` : undefined}>{played}</span>{/if}
       </div>
     </div>
     <m3e-icon-button onclick={onclose} aria-label="Close"><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
@@ -56,7 +68,10 @@
 
   <div class="toolbar">
     {#if running}
-      <m3e-button variant="tonal" size="medium" onclick={() => api.stop(instance.id)}><m3e-icon variant="rounded" slot="icon" name="stop"></m3e-icon>Stop</m3e-button>
+      <m3e-button variant="tonal" size="medium" onclick={() => stopGame(instance.id)}
+                  title={app.stopping[instance.id] ? "Click again to force quit the game" : "Ask the game to quit"}>
+        <m3e-icon variant="rounded" slot="icon" name={app.stopping[instance.id] ? "dangerous" : "stop"}></m3e-icon>{app.stopping[instance.id] ? "Stopping…" : "Stop"}
+      </m3e-button>
     {:else}
       <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>Play</m3e-button>
     {/if}
@@ -94,7 +109,7 @@
     <CrashPanel {instance} crash={app.crashes[instance.id]!} onchange={() => { if (tab === "content") reload++; }} />
   {/if}
 
-  <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "worlds", label: "Worlds" }, { value: "screenshots", label: "Screenshots" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
+  <Choice bind:value={() => tab, setTab} label="Section" options={[{ value: "content", label: "Content" }, { value: "worlds", label: "Worlds" }, { value: "screenshots", label: "Screenshots" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 
   {#key `${instance.id}:${reload}`}
     {#if tab === "content"}

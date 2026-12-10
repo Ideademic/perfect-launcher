@@ -3,6 +3,7 @@
 import { api, type Instance, type ShortcutOptions } from "./api";
 import { renderInstanceIcon } from "./iconRender";
 import { toast } from "./state.svelte";
+import { showInFiles } from "./platform";
 
 let options: Promise<ShortcutOptions> | null = null;
 export function shortcutOptions(): Promise<ShortcutOptions> {
@@ -17,8 +18,7 @@ export async function addShortcut(instance: Instance, destination: string) {
   try {
     const png = await renderInstanceIcon(instance, icon_size);
     const path = await api.createShortcut(instance.id, destination, png);
-    const reveal = navigator.userAgent.includes("Windows") ? "Show in Explorer" : "Show in Finder";
     toast(`Added a shortcut for ${instance.name} to ${placeName[destination] ?? destination}`, false,
-      { label: reveal, run: () => { api.revealShortcut(path).catch((e) => toast(String(e), true)); } });
+      { label: showInFiles, run: () => { api.revealShortcut(path).catch((e) => toast(String(e), true)); } });
   } catch (e) { toast(String(e), true); }
 }

@@ -14,7 +14,37 @@ export const app = $state({
   /** Last crash per instance, and whether its panel is showing. */
   crashes: {} as Record<string, CrashInfo | undefined>,
   crashOpen: {} as Record<string, boolean>,
+  /** The tab each instance's detail showed last, for this session. */
+  instanceTabs: {} as Record<string, string>,
+  /** Stop was pressed; pressing again force-quits. */
+  stopping: {} as Record<string, boolean>,
+  /** When each running game started (ms), for "Running · 42 min". */
+  runningSince: {} as Record<string, number>,
+  /** A clock that ticks every 20 s, for live durations. */
+  now: Date.now(),
 });
+setInterval(() => (app.now = Date.now()), 20000);
+
+/** Stop a game; a second press (while it says "Stopping…") force-quits it. */
+export async function stopGame(id: string) {
+  const force = !!app.stopping[id];
+  app.stopping[id] = true;
+  try { await api.stop(id, force); }
+  catch (e) { app.stopping[id] = false; toast(String(e), true); }
+}
+
+/** "3 h 20 min", "42 min", "under a minute". */
+export function duration(secs: number): string {
+  if (secs < 60) return "under a minute";
+  const m = Math.floor(secs / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), rest = m % 60;
+  return h >= 10 || rest === 0 ? `${h} h` : `${h} h ${rest} min`;
+}
+/** "12 h played", or null before the first session. */
+export const playtime = (secs: number | undefined) => (secs ? `${duration(secs)} played` : null);
+/** How long a running game has run, from the live clock. */
+export const runningFor = (id: string) => (app.runningSince[id] ? duration(Math.max(0, (app.now - app.runningSince[id]) / 1000)) : null);
 
 /** A button on a toast, e.g. "Show" after creating a shortcut. */
 export interface ToastAction { label: string; run: () => void }
@@ -69,9 +99,12 @@ export async function init() {
   const [settings] = await Promise.all([api.getSettings(), refreshInstances(), refreshAccounts()]);
   app.settings = settings;
   app.running = await api.runningInstances();
+  for (const id of app.running) app.runningSince[id] ??= Date.now();
   listen<LaunchProgress>("launch-progress", (p) => {
     if (p.stage === "running") {
       app.progress[p.instance] = undefined;
+      app.runningSince[p.instance] = Date.now();
+      app.now = Date.now();
       if (!app.running.includes(p.instance)) app.running = [...app.running, p.instance];
       refreshInstances();
     } else app.progress[p.instance] = p;
@@ -86,6 +119,9 @@ export async function init() {
   handleLaunchRequests();
   listen<GameExit>("game-exit", ({ instance, crashed, code, crash }) => {
     app.running = app.running.filter((i) => i !== instance);
+    app.stopping[instance] = false;
+    delete app.runningSince[instance];
+    refreshInstances().catch(() => {}); // play time
     if (crashed) {
       const name = app.instances.find((i) => i.id === instance)?.name ?? instance;
       if (crash) { app.crashes[instance] = crash; app.crashOpen[instance] = true; }

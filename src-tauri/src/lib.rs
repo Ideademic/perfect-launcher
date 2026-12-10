@@ -614,6 +614,12 @@ fn list_system_javas(s: State<'_, Arc<AppState>>) -> Vec<java::SystemJava> {
     java::detect_system_javas(Some(&s.paths.runtimes()))
 }
 
+/// Check a Java the person picked (the program, its home folder or a .jdk bundle).
+#[tauri::command]
+fn check_java(path: String) -> Res<java::SystemJava> {
+    java::inspect_java(std::path::Path::new(&path)).ok_or_else(|| "That isn't a Java installation Perfect Launcher can use. Pick the java program in its bin folder, or the Java folder itself.".to_string())
+}
+
 /// Download Mojang's Java `component` (after the user agreed). Progress goes
 /// out as launch-progress with stage "java" for `instance`.
 #[tauri::command]
@@ -674,7 +680,7 @@ pub fn run() {
             list_versions, loader_versions,
             list_instances, create_instance, update_instance, delete_instance, instance_backups, instance_folder, set_instance_image, instance_image,
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
-            running_instances, launch_instance, stop_instance, list_system_javas, install_java,
+            running_instances, launch_instance, stop_instance, list_system_javas, check_java, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,

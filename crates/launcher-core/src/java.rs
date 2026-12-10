@@ -232,6 +232,21 @@ pub fn detect_system_javas(exclude: Option<&std::path::Path>) -> Vec<SystemJava>
     out
 }
 
+/// The Java at `path`: a `java` / `javaw.exe` program, a JAVA_HOME folder, or a
+/// macOS `.jdk` bundle. None when it isn't a Java install with a `release` file.
+pub fn inspect_java(path: &std::path::Path) -> Option<SystemJava> {
+    let path = path.canonicalize().ok()?;
+    let home = if path.is_dir() {
+        [path.clone(), path.join("Contents/Home")].into_iter().find(|h| java_exe(h).exists() && h.join("release").is_file())?
+    } else {
+        let home = path.parent()?.parent()?.to_path_buf();
+        home.join("release").is_file().then_some(home)?
+    };
+    let (major, version, vendor, arch) = parse_release(&std::fs::read_to_string(home.join("release")).ok()?)?;
+    let exe = if path.is_file() { path.clone() } else { java_exe(&home) };
+    Some(SystemJava { path: exe, home, major, version, vendor, arch, source: "Chosen by you".into() })
+}
+
 fn version_key(v: &str) -> Vec<u32> {
     v.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).collect()
 }
@@ -310,5 +325,21 @@ mod tests {
         assert!(pick_java(&have, 21, true, LoaderKind::Vanilla).is_none() || native == "x86_64");
         let intel = vec![j(8, "1.8.0_402", "x86_64")];
         assert_eq!(pick_java(&intel, 8, true, LoaderKind::Vanilla).unwrap().major, 8);
+    }
+
+    #[test]
+    fn inspects_a_chosen_java() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("jdk-21.jdk/Contents/Home");
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        let exe = if cfg!(windows) { home.join("bin/javaw.exe") } else { home.join("bin/java") };
+        std::fs::write(&exe, b"").unwrap();
+        std::fs::write(home.join("release"), "JAVA_VERSION=\"21.0.5\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nOS_ARCH=\"aarch64\"\n").unwrap();
+        for p in [exe.clone(), home.clone(), dir.path().join("jdk-21.jdk")] {
+            let j = inspect_java(&p).unwrap_or_else(|| panic!("{}", p.display()));
+            assert_eq!((j.major, j.vendor.as_deref()), (21, Some("Eclipse Adoptium")));
+            assert!(j.path.ends_with(exe.file_name().unwrap()));
+        }
+        assert!(inspect_java(dir.path()).is_none());
     }
 }

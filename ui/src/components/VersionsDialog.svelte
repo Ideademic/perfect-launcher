@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
+  import { kindIcon, api, openUrl, loaderLabel, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type VersionList } from "../lib/api";
 
   let { hit, kind, inst, installed, oninstall, onclose, action = "Install", busyText = "Installing…", installedText = "Installed", scope }: {
     hit: Hit; kind: Kind; inst: Instance | undefined;
@@ -45,7 +45,7 @@
 <div class="scrim" onclick={onclose} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="vd-title">
   <div class="head">
-    {#if hit.icon}<img src={hit.icon} alt="" />{:else}<span class="ph"><m3e-icon variant="rounded" name="extension"></m3e-icon></span>{/if}
+    {#if hit.icon}<img src={hit.icon} alt="" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(kind)}></m3e-icon></span>{/if}
     <div class="titles">
       <h2 id="vd-title">{hit.title}</h2>
       <div class="sub">

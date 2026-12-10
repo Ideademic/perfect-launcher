@@ -279,6 +279,10 @@ const handlers: Record<string, (a: any) => unknown> = {
     { path: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java", home: "/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home", major: 25, version: "25.0.5", vendor: "Eclipse Adoptium", arch: "aarch64", source: "/Library/Java/JavaVirtualMachines" },
     { path: "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java", home: "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home", major: 21, version: "21.0.13", vendor: "Eclipse Adoptium", arch: "aarch64", source: "/Library/Java/JavaVirtualMachines" },
   ],
+  check_java: ({ path }) => {
+    if (!/java/i.test(path)) throw "That isn't a Java installation Perfect Launcher can use. Pick the java program in its bin folder, or the Java folder itself.";
+    return { path, home: path.replace(/\/bin\/java$/, ""), major: 17, version: "17.0.13", vendor: "Azul Systems, Inc.", arch: "aarch64", source: "Chosen by you" };
+  },
   install_java: () => { javaInstalled = true; },
   set_settings: ({ settings: s }) => { settings = s; },
   data_dir: () => "~/Library/Application Support/Perfect Launcher",

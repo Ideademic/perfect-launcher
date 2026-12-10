@@ -45,7 +45,9 @@ export interface CrashFile { path: string; text: string }
 export type Source = "modrinth" | "curseforge";
 export type Kind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
 /** Material Symbol for a kind of content, when it has no icon of its own. */
-export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : "palette");
+export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : k === "modpack" ? "deployed_code" : "palette");
+/** The game-dir folder a kind of content goes in. */
+export const kindFolder = (k: string) => (k === "resourcepack" ? "resourcepacks" : k === "shader" ? "shaderpacks" : k === "datapack" ? "datapacks" : "mods");
 export interface SearchQuery { text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number }
 /** The same project on another platform. */
 export interface HitRef { source: Source; id: string; slug: string; url: string; downloads: number }
@@ -178,6 +180,13 @@ export async function pickSkinFile(): Promise<string | null> {
   const r = await open({ multiple: false, directory: false, filters: [{ name: "Skin (PNG)", extensions: ["png"] }] });
   return typeof r === "string" ? r : null;
 }
+/** Ask for a Java program (or folder). Null if cancelled. */
+export async function pickJavaPath(): Promise<string | null> {
+  if (!inTauri) return "/Library/Java/JavaVirtualMachines/zulu-17.jdk/Contents/Home/bin/java";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, directory: false, title: "Choose the java program (in a Java folder's bin folder)" });
+  return typeof r === "string" ? r : null;
+}
 /** Ask for a modpack file to import. Null if cancelled. */
 export async function pickPackFile(): Promise<string | null> {
   if (!inTauri) return "~/Downloads/Some Pack.mrpack";
@@ -213,6 +222,8 @@ export const api = {
   /** Ask the game to quit; `force` kills it (for a game that doesn't respond). */
   stop: (id: string, force = false) => invoke<void>("stop_instance", { id, force }),
   listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
+  /** Check a Java the person picked (program, home folder or .jdk); rejects with a sentence when it isn't one. */
+  checkJava: (path: string) => invoke<SystemJava>("check_java", { path }),
   installJava: (instance: string, component: string, intel: boolean) => invoke<void>("install_java", { instance, component, intel }),
   search: (query: SearchQuery) => invoke<SearchResults>("search_content", { query }),
   listContent: (id: string) => invoke<ContentList>("list_content", { id }),

@@ -135,7 +135,7 @@
 
   <div class="actions">
     {#if targets.length}
-      <m3e-button variant="filled" size="small" disabled={busy || !!app.progress[instance.id] || app.running.includes(instance.id)} onclick={disableAllAndPlay}>
+      <m3e-button variant="filled" size="small" class="fix" disabled={busy || !!app.progress[instance.id] || app.running.includes(instance.id)} onclick={disableAllAndPlay}>
         <m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>
         {targets.length === crash.suspects.filter(actionable).length ? (targets.length === 1 ? `Disable ${targets[0].title} and play again` : "Disable all suspects and play again") : `Disable ${targets.length} likely suspects and play again`}
       </m3e-button>
@@ -188,6 +188,47 @@
   .details { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .details li { display: flex; gap: 8px; align-items: flex-start; --m3e-icon-size: 18px; word-break: break-word; user-select: text; }
   .details m3e-icon { flex: none; margin-top: 1px; }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .actions {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    /* Outlined and text buttons on the error container: on-error-container in every state. */
+    --m3e-outlined-button-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-outline-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-hover-outline-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-focus-outline-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-pressed-outline-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-hover-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-focus-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-pressed-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-hover-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-focus-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-pressed-state-layer-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-hover-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-hover-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-focus-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-focus-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-pressed-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-outlined-button-pressed-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-hover-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-hover-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-focus-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-focus-icon-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-pressed-label-text-color: var(--md-sys-color-on-error-container);
+    --m3e-text-button-pressed-icon-color: var(--md-sys-color-on-error-container);
+  }
+  /* The main fix: error-toned, so it reads on the panel (on-error on error). */
+  .actions .fix {
+    --m3e-filled-button-container-color: var(--md-sys-color-error);
+    --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-icon-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-hover-label-text-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-hover-icon-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-focus-label-text-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-focus-icon-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
+    --m3e-filled-button-pressed-icon-color: var(--md-sys-color-on-error);
+  }
   .danger { --m3e-filled-button-container-color: var(--md-sys-color-error); --m3e-filled-button-label-text-color: var(--md-sys-color-on-error); }
 </style>

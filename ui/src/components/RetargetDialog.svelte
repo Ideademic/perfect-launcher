@@ -2,7 +2,7 @@
   // Change an instance's Minecraft version, loader and loader version, and
   // move its content along: pick a target, check what happens to each item, apply.
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, listen, loaderLabel, openUrl, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
+  import { api, kindIcon, listen, loaderLabel, openUrl, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
     type RetargetPlan, type RetargetProgress, type RetargetResult, type VersionItem } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "./Choice.svelte";
@@ -80,7 +80,6 @@
   let sorted = $derived(plan ? [...plan.items].sort((a, b) => order[a.action] - order[b.action] || a.title.localeCompare(b.title, undefined, { sensitivity: "base" })) : []);
   let counts = $derived(plan ? Object.fromEntries((["update", "keep", "disable", "unknown"] as RetargetAction[]).map((a) => [a, plan!.items.filter((i) => i.action === a).length])) as Record<RetargetAction, number> : null);
   let lockedChanging = $derived(plan?.items.filter((i) => i.locked && i.action !== "keep" && i.action !== "unknown").length ?? 0);
-  const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : "palette");
   function status(i: RetargetItem): string {
     switch (i.action) {
       case "update": return `Will update to ${i.to_version}`;
