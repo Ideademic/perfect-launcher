@@ -14,11 +14,11 @@ describe("locale matching", () => {
     expect(matchOne("es_419")).toBe("es-419");
     expect(matchOne("pt-br")).toBe("pt-BR");
   });
-  it("sends Spanish from the Americas to es-419", () => {
-    for (const tag of ["es-MX", "es-AR", "es-CO", "es-US", "es-CL", "es-PE", "es_MX.UTF-8", "es-Latn-MX", "es-005"]) expect(matchOne(tag)).toBe("es-419");
+  it("sends every Spanish except Spain's to es-419", () => {
+    for (const tag of ["es", "ES", "es-MX", "es-AR", "es-CO", "es-US", "es-CL", "es-PE", "es-GQ", "es-PH", "es_MX.UTF-8", "es-Latn-MX", "es-005"]) expect(matchOne(tag)).toBe("es-419");
   });
-  it("sends Spain and other Spanish to es-ES", () => {
-    for (const tag of ["es", "es-ES", "es-GQ", "es-PH", "es_ES.UTF-8@euro", "ES"]) expect(matchOne(tag)).toBe("es-ES");
+  it("sends Spain's Spanish to es-ES", () => {
+    for (const tag of ["es-ES", "es_ES.UTF-8@euro", "es-Latn-ES"]) expect(matchOne(tag)).toBe("es-ES");
   });
   it("sends any Portuguese to pt-BR and any English to en-US", () => {
     for (const tag of ["pt", "pt-PT", "pt-AO", "pt_BR.UTF-8"]) expect(matchOne(tag)).toBe("pt-BR");

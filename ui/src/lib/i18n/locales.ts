@@ -15,13 +15,6 @@ export const LANGUAGE_NAMES: Record<Locale, { native: string; english: string }>
 
 export const isLocale = (s: unknown): s is Locale => typeof s === "string" && (LOCALES as readonly string[]).includes(s);
 
-/** Regions whose Spanish is Latin American Spanish (UN M.49 "419", the Americas, and the US). */
-const SPANISH_AMERICAS = new Set([
-  "419", "AR", "BO", "BR", "BZ", "CL", "CO", "CR", "CU", "DO", "EC", "GT", "HN", "MX", "NI", "PA", "PE", "PR", "PY", "SV", "US", "UY", "VE",
-  // UN M.49 area codes for the Americas.
-  "005", "013", "021", "029", "003", "019",
-]);
-
 /** "es_MX.UTF-8", "es-mx", "es-Latn-MX" → language "es", region "MX". Null for junk. */
 export function parseTag(raw: string): { language: string; region: string | null } | null {
   const tag = raw.trim().replace(/[.@].*$/, "").replace(/_/g, "-");
@@ -35,8 +28,8 @@ export function parseTag(raw: string): { language: string; region: string | null
 }
 
 /** The supported locale for one OS language tag, or null when its language isn't one we have.
- *  Exact tags win; otherwise Spanish from the Americas → es-419, any other Spanish (Spain,
- *  Equatorial Guinea, no region…) → es-ES, any Portuguese → pt-BR, any English → en-US. */
+ *  Exact tags win; otherwise Spanish from Spain → es-ES, any other Spanish (any other region,
+ *  or none) → es-419, any Portuguese → pt-BR, any English → en-US. */
 export function matchOne(raw: string): Locale | null {
   const exact = LOCALES.find((l) => l.toLowerCase() === raw.trim().replace(/_/g, "-").toLowerCase());
   if (exact) return exact;
@@ -45,7 +38,8 @@ export function matchOne(raw: string): Locale | null {
   switch (p.language) {
     case "en": return "en-US";
     case "pt": return "pt-BR";
-    case "es": return p.region && SPANISH_AMERICAS.has(p.region) ? "es-419" : "es-ES";
+    // Only Spain's Spanish is es-ES; every other Spanish (any region, or none) is es-419.
+    case "es": return p.region === "ES" ? "es-ES" : "es-419";
     default: return null;
   }
 }

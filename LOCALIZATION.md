@@ -109,9 +109,8 @@ The choice is saved in `settings.json` (`Settings.language`, `Option<String>` in
 
 1. An exact tag wins (`es-419`, `pt-BR`, case and `_` don't matter).
 2. Otherwise by language and region:
-   - Spanish from the Americas (`es-MX`, `es-AR`, `es-CO`, `es-US`, `es-419`, every country of the
-     Americas, and the UN area codes for them) → `es-419`.
-   - Any other Spanish (`es`, `es-ES`, `es-GQ`, `es-PH`, no region) → `es-ES`.
+   - Spanish from Spain (`es-ES`) → `es-ES`.
+   - Every other Spanish (`es` with no region, `es-MX`, `es-AR`, `es-US`, `es-GQ`, `es-PH`, …) → `es-419`.
    - Any Portuguese (`pt`, `pt-PT`, `pt-AO`) → `pt-BR`.
    - Any English → `en-US`.
 3. Nothing matched → `en-US`.
