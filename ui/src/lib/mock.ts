@@ -50,6 +50,119 @@ function fakeVersions(source: string, id: string, minecraft: string, loader: str
   });
 }
 
+// ---------- worlds, servers, screenshots ----------
+const MB = 1024 * 1024;
+const worlds: Record<string, any[]> = {
+  survival: [
+    { folder: "New World", name: "Our Survival World", game_mode: "survival", last_played: now - 3600e3, size: 412 * MB, icon: "https://picsum.photos/seed/world1/64", version: "1.21.4", cheats: false },
+    { folder: "Creative build", name: "Castle (creative)", game_mode: "creative", last_played: now - 86400e3 * 2, size: 88 * MB, icon: "https://picsum.photos/seed/world2/64", version: "1.21.4", cheats: true },
+    { folder: "Hardcore 2", name: "Hardcore attempt #2", game_mode: "hardcore", last_played: now - 86400e3 * 30, size: 23 * MB, icon: null, version: "1.21.1", cheats: false },
+  ],
+  vanilla: [{ folder: "Speedrun", name: "Speedrun", game_mode: "survival", last_played: now - 86400e3 * 5, size: 12 * MB, icon: null, version: "1.21.4", cheats: false }],
+};
+const backups: Record<string, any[]> = {
+  "survival/New World": [
+    { file: "2026-12-08 20.14.02.zip", created: now - 86400e3, size: 380 * MB },
+    { file: "2026-12-01 18.40.55.zip", created: now - 86400e3 * 8, size: 351 * MB },
+  ],
+};
+const instancePacks = ["Terralith.zip", "vanilla-tweaks-graves", "Incendium_1.21.zip"];
+const worldPacks: Record<string, string[]> = { "survival/New World": ["vanilla-tweaks-graves", "old-pack-from-a-friend.zip"] };
+const ICON = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const servers: Record<string, any[]> = {
+  survival: [
+    { name: "Friends SMP", ip: "smp.example.net", icon: ICON, accept_textures: null },
+    { name: "Hypixel", ip: "mc.hypixel.net", icon: null, accept_textures: true },
+    { name: "Local test server", ip: "localhost:25566", icon: null, accept_textures: null },
+  ],
+};
+const screenshots: Record<string, any[]> = {
+  survival: Array.from({ length: 9 }, (_, n) => {
+    const d = new Date(now - n * 86400e3 * 1.7 - n * 3600e3);
+    const name = `${d.toISOString().slice(0, 10)}_${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}.${String(d.getSeconds()).padStart(2, "0")}.png`;
+    return { name, path: `https://picsum.photos/seed/shot${n}/1280/720`, modified: d.getTime(), size: 2.4 * MB + n * 91e3 };
+  }),
+};
+const key = (id: string, world: string) => `${id}/${world}`;
+const findWorld = (id: string, world: string) => {
+  const w = (worlds[id] ?? []).find((w) => w.folder === world);
+  if (!w) throw `The world "${world}" doesn't exist any more.`;
+  return w;
+};
+const notRunning = (id: string, what: string) => {
+  if (running.has(id)) throw `Quit Minecraft first: ${what} while the game is running could lose your changes or damage the world.`;
+};
+const stamp = () => new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, ".");
+const worldHandlers: Record<string, (a: any) => unknown> = {
+  list_worlds: async ({ id }) => { await new Promise((r) => setTimeout(r, 300)); return structuredClone(worlds[id] ?? []).sort((a: any, b: any) => (b.last_played ?? 0) - (a.last_played ?? 0)); },
+  world_folder: ({ id, world }) => `/instances/${id}/minecraft/saves/${world}`,
+  world_backup: async ({ id, world }) => {
+    const w = findWorld(id, world);
+    await new Promise((r) => setTimeout(r, 900));
+    const b = { file: `${stamp()}.zip`, created: Date.now(), size: Math.round(w.size * 0.9) };
+    (backups[key(id, world)] ??= []).unshift(b);
+    return b;
+  },
+  world_backup_all: async ({ id }) => {
+    for (const w of worlds[id] ?? []) await worldHandlers.world_backup({ id, world: w.folder });
+    return (worlds[id] ?? []).length;
+  },
+  world_backups: ({ id, world }) => structuredClone(backups[key(id, world)] ?? []),
+  world_restore: async ({ id, world, file }) => {
+    notRunning(id, "restoring a world");
+    const safety = (await worldHandlers.world_backup({ id, world })) as any;
+    if (!(backups[key(id, world)] ?? []).some((b) => b.file === file)) throw "That backup doesn't exist any more.";
+    findWorld(id, world).last_played = Date.now() - 86400e3;
+    return safety;
+  },
+  world_delete_backup: ({ id, world, file }) => { backups[key(id, world)] = (backups[key(id, world)] ?? []).filter((b) => b.file !== file); },
+  world_duplicate: async ({ id, world }) => {
+    notRunning(id, "copying a world");
+    const w = findWorld(id, world);
+    let folder = `${world} (copy)`, n = 2;
+    while ((worlds[id] ?? []).some((x) => x.folder === folder)) folder = `${world} (copy) ${n++}`;
+    await new Promise((r) => setTimeout(r, 600));
+    worlds[id].push({ ...structuredClone(w), folder, name: `${w.name} (copy)` });
+    return folder;
+  },
+  world_rename: ({ id, world, name }) => {
+    notRunning(id, "renaming a world");
+    if (!name.trim()) throw "Give the world a name.";
+    findWorld(id, world).name = name.trim();
+  },
+  world_delete: ({ id, world }) => { notRunning(id, "deleting a world"); findWorld(id, world); worlds[id] = worlds[id].filter((w) => w.folder !== world); },
+  world_datapacks: ({ id, world }) => {
+    findWorld(id, world);
+    const here = worldPacks[key(id, world)] ?? [];
+    return [...instancePacks.map((name) => ({ name, in_instance: true, in_world: here.includes(name) })),
+      ...here.filter((n) => !instancePacks.includes(n)).map((name) => ({ name, in_instance: false, in_world: true }))]
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  },
+  world_set_datapack: ({ id, world, name, enabled }) => {
+    notRunning(id, "changing a world's data packs");
+    const here = (worldPacks[key(id, world)] ??= []);
+    if (enabled && !here.includes(name)) here.push(name);
+    if (!enabled) worldPacks[key(id, world)] = here.filter((n) => n !== name);
+  },
+  instance_datapacks_folder: ({ id }) => `/instances/${id}/minecraft/datapacks`,
+  list_servers: ({ id }) => structuredClone(servers[id] ?? []),
+  edit_servers: ({ id, edit }) => {
+    notRunning(id, "changing the server list");
+    const list = (servers[id] ??= []);
+    const check = () => { if (list[edit.index]?.ip !== edit.ip) throw "The server list changed in the meantime. Try again."; };
+    const clean = (ip: string) => { if (!ip.trim()) throw "Enter the server's address."; if (/\s/.test(ip.trim())) throw "A server address can't contain spaces."; return ip.trim(); };
+    if (edit.op === "add") list.push({ name: edit.name.trim() || "Minecraft Server", ip: clean(edit.ip), icon: null, accept_textures: null });
+    else if (edit.op === "edit") { check(); const s = list[edit.index]; s.name = edit.new_name.trim() || "Minecraft Server"; const ip = clean(edit.new_ip); if (ip !== s.ip) { s.ip = ip; s.icon = null; } }
+    else if (edit.op === "remove") { check(); list.splice(edit.index, 1); }
+    else if (edit.op === "move") { check(); const to = Math.max(0, Math.min(list.length - 1, edit.index + edit.by)); list.splice(to, 0, list.splice(edit.index, 1)[0]); }
+    return structuredClone(list);
+  },
+  list_screenshots: async ({ id }) => { await new Promise((r) => setTimeout(r, 200)); return structuredClone(screenshots[id] ?? []); },
+  delete_screenshot: ({ id, name }) => { screenshots[id] = (screenshots[id] ?? []).filter((s) => s.name !== name); },
+  // A 1×1 PNG stands in for the real file.
+  screenshot_bytes: () => Uint8Array.from(atob(ICON), (c) => c.charCodeAt(0)).buffer,
+};
+
 let javaInstalled = false;
 const MOCK_PACK_SIZE = 6 * 1024 * 1024;
 const exportPrefs: Record<string, { version: string; files: string[]; excludedLocal: string[] }> = {};
@@ -85,7 +198,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   set_active_account: ({ uuid }) => { accounts.active = uuid; return structuredClone(accounts); },
   remove_account: ({ uuid }) => { accounts.accounts = accounts.accounts.filter((a) => a.uuid !== uuid); if (accounts.active === uuid) accounts.active = accounts.accounts[0]?.uuid ?? null; return structuredClone(accounts); },
   running_instances: () => [...running],
-  launch_instance: async ({ id }) => {
+  launch_instance: async ({ id, quickPlay }) => {
     // Forge 1.20.1 needs Java 17, which the mock system doesn't have.
     if (id === "create-pack" && !javaInstalled) throw "NEEDS_JAVA:17:java-runtime-gamma:false:1.20.1";
     const stages = ["metadata", "java", "libraries", "assets", "natives"];
@@ -96,7 +209,9 @@ const handlers: Record<string, (a: any) => unknown> = {
     emit("launch-progress", { instance: id, stage: "running", done: 0, total: 0 });
     emit("game-log", { instance: id, line: "[main/INFO]: Setting user: Steve" });
     emit("game-log", { instance: id, line: "[Render thread/INFO]: Backend library: LWJGL version 3.3.3" });
+    if (quickPlay) emit("game-log", { instance: id, line: `[Perfect Launcher] Quick Play: ${quickPlay.kind} ${quickPlay.target}` });
   },
+  ...worldHandlers,
   search_content: ({ query }) => ({
     hits: fakeHits.filter(([, , t]) => t.toLowerCase().includes(query.text.toLowerCase()))
       .map(([source, id, title, author, summary, downloads, other]) => ({

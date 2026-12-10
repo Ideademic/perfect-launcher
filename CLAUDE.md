@@ -52,6 +52,9 @@ Cargo workspace with two crates plus the UI:
 - `content/icons.rs`: list icons are project icons from Modrinth/CurseForge (cached in the manifest's `icon`) or the icon packed in the file (`fabric.mod.json`, `quilt.mod.json`, `mods.toml` `logoFile`, `pack.png`) as data: URLs. Disabling content renames it to `*.disabled`, like Modrinth's app.
 - `auth.rs`: Microsoft OAuth **device code** flow on the consumers endpoint, then Xbox Live → XSTS → Minecraft services. Device code is deliberate: no URL scheme handler or local server is registered.
 - `content/`: Modrinth and CurseForge behind one set of types (`Source`, `Kind`, `Hit`, `SearchResults`) so the UI shows one merged list. Installs resolve required dependencies and record them in a per-instance manifest. CurseForge files whose authors block third-party downloads come back as `ManualDownload` links instead of being fetched. `modpack.rs` imports `.mrpack` and CurseForge `.zip` packs into a new instance.
+- `nbt.rs`: NBT reader/writer (all 13 tag types, ordered compounds, modified UTF-8, gzip auto-detected by `NbtFile`); round-trips files byte for byte, so unknown tags survive edits.
+- `worlds.rs`: worlds in `saves/` (list, rename via level.dat `LevelName`, duplicate, delete), zip backups in `<data>/backups/<instance>/<world>/<timestamp>.zip` (restore backs up the current world first), per-world data packs copied from the instance's `datapacks/`, `servers.dat` edits (`ServerEdit`, which names a server by index *and* address to catch stale lists), and screenshots. Every name from the UI goes through `check_name` (one path component).
+- Quick Play: `LaunchOptions.quick_play` (`QuickPlay`, JSON `{kind: "singleplayer"|"multiplayer", target}`) turns on the `is_quick_play_*` rule features and fills `${quickPlaySingleplayer}`/`${quickPlayMultiplayer}`; `${quickPlayPath}` is dropped. Versions without those args (`supports_quick_play`, pre-1.20) join servers with `--server`/`--port`; singleplayer just starts normally and `launch_instance` logs why.
 
 ### Shell (src-tauri)
 
@@ -59,6 +62,7 @@ Cargo workspace with two crates plus the UI:
 - `launch_instance` is the main orchestration: refresh the account token first (so sign-in problems surface before downloads), resolve the version, choose Java (instance override → settings override → `pick_java` → installed Mojang runtime → download only if `auto_download_java`), ensure the loader profile, install, spawn, then stream stdout/stderr as events with the access token scrubbed.
 - Events to the UI: `launch-progress` (`{instance, stage, done, total}`), `game-log`, `game-exit`.
 - Commands return `Result<T, String>`; the string is shown to the user, so write it as a user-facing sentence. One structured error exists: `NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}`, which the UI parses (`parseNeedsJava` in `ui/src/lib/api.ts`) to open the Java download prompt, which then calls `install_java`.
+- `worlds.rs` holds the Worlds/Screenshots tab commands. Ones that write files the game has open (level.dat, servers.dat, restore, data packs, duplicate, delete) refuse while the instance is in `running`.
 - `store.rs`: `settings.json` and `accounts.json` (summaries only) in the data dir; tokens live in the OS keychain via `keyring`. The Azure client ID resolves as settings override → `PERFECT_LAUNCHER_CLIENT_ID` at build time → `DEFAULT_CLIENT_ID`.
 
 ### UI
@@ -68,8 +72,9 @@ Cargo workspace with two crates plus the UI:
 - `ui/src/lib/state.svelte.ts` holds the global `$state` store (current view, settings, instances, accounts, progress, logs, toast) and the actions that call the API.
 - Views in `ui/src/views/`, shared pieces in `ui/src/components/`. The whole app sits inside `<m3e-theme>` (seed color and scheme from settings, expressive motion). `@m3e/web` components are imported individually in `main.ts`, so add an import there before using a new `m3e-*` element. Icons are Material Symbols Rounded.
 - `Instance.icon` is a string: `null` (loader badge), `symbol:<shape>:<#rrggbb>:<symbol>`, or `image:<file>` (a PNG in the instance folder). See `ui/src/lib/icons.ts`.
-- `src-tauri/capabilities/default.json`: `opener:allow-open-path` is scoped to `$DATA/Perfect Launcher/**` (the data dir); opening a path outside it from JS fails with "not allowed by ACL".
-- The CSP in `src-tauri/tauri.conf.json` allows images from any `https:` origin. `connect-src` allows only IPC plus `wss:`, which Trystero (P2P instance sharing, `ui/src/lib/p2p.ts`) needs for its Nostr signaling relays; all other network access goes through Rust commands.
+- `src-tauri/capabilities/default.json`: `opener:allow-open-path` and `opener:allow-reveal-item-in-dir` are scoped to `$DATA/Perfect Launcher/**` (the data dir); opening a path outside it from JS fails with "not allowed by ACL".
+- Local images (world icons, screenshots) load through Tauri's asset protocol (`protocol-asset` feature, `assetProtocol` scoped to the data dir): use `assetUrl(path)` from `api.ts`, which wraps `convertFileSrc` and passes the mock's URLs through.
+- The CSP in `src-tauri/tauri.conf.json` allows images from any `https:` origin and the asset protocol. `connect-src` allows only IPC plus `wss:`, which Trystero (P2P instance sharing, `ui/src/lib/p2p.ts`) needs for its Nostr signaling relays; all other network access goes through Rust commands.
 - Instance export (`content/export.rs`) remembers selections in `instances/<id>/.perfectlauncher/export.json`, outside the game dir so it's never exported.
 
 ## Conventions

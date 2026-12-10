@@ -12,6 +12,13 @@
         { "path": "$DATA/Perfect Launcher" },
         { "path": "$DATA/Perfect Launcher/**" }
       ]
+    },
+    {
+      "identifier": "opener:allow-reveal-item-in-dir",
+      "allow": [
+        { "path": "$DATA/Perfect Launcher" },
+        { "path": "$DATA/Perfect Launcher/**" }
+      ]
     }
   ]
 }

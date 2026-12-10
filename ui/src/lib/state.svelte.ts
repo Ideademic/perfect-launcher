@@ -1,4 +1,4 @@
-import { api, listen, parseNeedsJava, type NeedsJava, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
+import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
   view: "library" as "library" | "browse" | "accounts" | "settings",
@@ -27,11 +27,16 @@ export async function saveSettings(patch: Partial<Settings>) {
   try { await api.setSettings($state.snapshot(app.settings) as Settings); } catch (e) { toast(String(e), true); }
 }
 
-export async function launch(id: string) {
+/** The Quick Play target of each instance's last launch, kept for the retry after a Java download. */
+const lastQuickPlay: Record<string, QuickPlay | null> = {};
+
+/** Start an instance; with `quickPlay`, straight into a world or server. */
+export async function launch(id: string, quickPlay: QuickPlay | null = null) {
+  lastQuickPlay[id] = quickPlay;
   app.progress[id] = { instance: id, stage: "metadata", done: 0, total: 0 };
   app.logs[id] = [];
   try {
-    await api.launch(id);
+    await api.launch(id, quickPlay);
   } catch (e) {
     app.progress[id] = undefined;
     const need = parseNeedsJava(id, e);
@@ -51,7 +56,7 @@ export async function downloadJavaAndLaunch(need: NeedsJava) {
     toast(`Couldn't download Java ${need.major}: ${e}`, true);
     return;
   }
-  await launch(need.instance);
+  await launch(need.instance, lastQuickPlay[need.instance] ?? null);
 }
 
 export async function init() {

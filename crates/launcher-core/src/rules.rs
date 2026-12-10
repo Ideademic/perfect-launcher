@@ -28,13 +28,20 @@ pub struct OsRule {
 #[derive(Debug, Clone, Default)]
 pub struct Features {
     pub has_custom_resolution: bool,
+    /// Launch straight into a world (1.20+ `--quickPlaySingleplayer`).
+    pub is_quick_play_singleplayer: bool,
+    /// Launch straight into a server (1.20+ `--quickPlayMultiplayer`).
+    pub is_quick_play_multiplayer: bool,
 }
 
 impl Features {
     fn get(&self, name: &str) -> bool {
         match name {
             "has_custom_resolution" => self.has_custom_resolution,
-            _ => false, // is_demo_user, quick play, etc.
+            "is_quick_play_singleplayer" => self.is_quick_play_singleplayer,
+            "is_quick_play_multiplayer" => self.is_quick_play_multiplayer,
+            // is_demo_user, has_quick_plays_support (the quick play log), is_quick_play_realms, etc.
+            _ => false,
         }
     }
 }
@@ -108,5 +115,12 @@ mod tests {
     fn features_off_by_default() {
         let rules: Vec<Rule> = serde_json::from_str(r#"[{"action":"allow","features":{"is_demo_user":true}}]"#).unwrap();
         assert!(!allowed(&rules, &mac_arm(), &Features::default()));
+    }
+
+    #[test]
+    fn quick_play_features() {
+        let rules: Vec<Rule> = serde_json::from_str(r#"[{"action":"allow","features":{"is_quick_play_multiplayer":true}}]"#).unwrap();
+        assert!(!allowed(&rules, &mac_arm(), &Features::default()));
+        assert!(allowed(&rules, &mac_arm(), &Features { is_quick_play_multiplayer: true, ..Default::default() }));
     }
 }

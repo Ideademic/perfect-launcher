@@ -23,6 +23,8 @@ impl Paths {
     pub fn runtimes(&self) -> PathBuf { self.root.join("runtimes") }
     pub fn instances(&self) -> PathBuf { self.root.join("instances") }
     pub fn cache(&self) -> PathBuf { self.root.join("cache") }
+    /// World backups: `backups/<instance id>/<world folder>/<timestamp>.zip`.
+    pub fn backups(&self) -> PathBuf { self.root.join("backups") }
     pub fn natives(&self, version_id: &str) -> PathBuf { self.root.join("natives").join(version_id) }
     pub fn version_json(&self, id: &str) -> PathBuf { self.versions().join(id).join(format!("{id}.json")) }
     pub fn version_jar(&self, id: &str) -> PathBuf { self.versions().join(id).join(format!("{id}.jar")) }
