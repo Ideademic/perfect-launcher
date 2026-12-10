@@ -12,6 +12,11 @@
 //! needs the Java's `bin` folder to be writable; when it isn't (e.g. a Java in
 //! Program Files) we run `javaw.exe` as before.
 //!
+//! On Linux the game runs through a symlink named `Minecraft (PL)` (the process
+//! name system monitors show), with `SDL_APP_ID` / `RESOURCE_NAME` set to our id
+//! so the window's app id (Wayland) and WM_CLASS (X11) name it, and a hidden
+//! `<id>.desktop` entry gives docks and task switchers its name and icon.
+//!
 //! Every step is best effort: on any failure the caller gets the plain `java`.
 
 use crate::paths::Paths;
@@ -20,7 +25,14 @@ use std::path::{Path, PathBuf};
 pub const NAME: &str = "Minecraft (PL)";
 pub const BUNDLE_ID: &str = "com.ideademic.perfect-launcher-runner";
 
+/// Environment for the game process: on Linux, the window's app id for SDL
+/// (Minecraft 1.21.5+, Wayland and X11) and GLFW (older versions, X11 instance name).
+pub fn env() -> &'static [(&'static str, &'static str)] {
+    if cfg!(target_os = "linux") { &[("SDL_APP_ID", BUNDLE_ID), ("RESOURCE_NAME", BUNDLE_ID)] } else { &[] }
+}
+
 /// The program to run in place of `java`, and whether it's the runner.
+/// `icon` is the app icon: an .icns on macOS, a PNG on Linux, unused on Windows.
 pub fn program(paths: &Paths, java: &Path, icon_icns: Option<&[u8]>) -> (PathBuf, bool) {
     match make(paths, java, icon_icns) {
         Ok(p) => (p, true),
@@ -71,12 +83,71 @@ fn make(_paths: &Paths, java: &Path, _icon: Option<&[u8]>) -> std::io::Result<Pa
     Ok(exe)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+fn make(paths: &Paths, java: &Path, icon_png: Option<&[u8]>) -> std::io::Result<PathBuf> {
+    use sha1::{Digest, Sha1};
+    // One folder per Java, like macOS. The Java launcher finds its home through
+    // /proc/self/exe, which resolves the symlink, so it runs exactly as before.
+    let key = hex::encode(&Sha1::digest(java.to_string_lossy().as_bytes())[..6]);
+    let dir = paths.root.join("runner").join(key);
+    std::fs::create_dir_all(&dir)?;
+    let exe = dir.join(NAME);
+    if std::fs::read_link(&exe).ok().as_deref() != Some(java) {
+        let _ = std::fs::remove_file(&exe);
+        std::os::unix::fs::symlink(java, &exe)?;
+    }
+    // The desktop entry is only for looks; the game runs either way.
+    if let Err(e) = desktop_entry(paths, icon_png) { tracing::warn!("couldn't write the {NAME} desktop entry: {e}"); }
+    Ok(exe)
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_entry(paths: &Paths, icon_png: Option<&[u8]>) -> std::io::Result<()> {
+    let icon = match icon_png {
+        Some(png) => {
+            let f = paths.root.join("runner").join("icon.png");
+            write_if_changed(&f, png)?;
+            f.display().to_string()
+        }
+        None => "com.ideademic.perfect-launcher".into(),
+    };
+    let apps = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+        .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
+        .ok_or_else(|| std::io::Error::other("no home folder"))?
+        .join("applications");
+    std::fs::create_dir_all(&apps)?;
+    write_if_changed(&apps.join(format!("{BUNDLE_ID}.desktop")), desktop_text(&icon, &launcher_exec()).as_bytes())
+}
+
+/// The command that opens Perfect Launcher (for the entry's Exec): the AppImage, `flatpak run`, or this program.
+#[cfg(target_os = "linux")]
+fn launcher_exec() -> String {
+    // Exec quoting (desktop entry spec): backslash before " ` $ \\ inside double quotes,
+    // then every backslash doubled again because the value is itself an escaped string.
+    let quote = |s: &str| {
+        let mut q = String::from("\"");
+        for c in s.chars() { if matches!(c, '"' | '`' | '$' | '\\') { q.push('\\'); } q.push(c); }
+        q.push('"');
+        q.replace('\\', "\\\\")
+    };
+    if let Ok(id) = std::env::var("FLATPAK_ID") { return format!("flatpak run {}", quote(&id)); }
+    if let Some(img) = std::env::var_os("APPIMAGE") { return quote(&img.to_string_lossy()); }
+    std::env::current_exe().map(|e| quote(&e.to_string_lossy())).unwrap_or_else(|_| "perfect-launcher".into())
+}
+
+/// The hidden desktop entry that names and draws the game's window.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_text(icon: &str, exec: &str) -> String {
+    format!("[Desktop Entry]\nType=Application\nName={NAME}\nComment=Minecraft, started by Perfect Launcher\nIcon={icon}\nExec={exec}\n\
+        Terminal=false\nNoDisplay=true\nCategories=Game;\nStartupWMClass={BUNDLE_ID}\n")
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn make(_paths: &Paths, _java: &Path, _icon: Option<&[u8]>) -> std::io::Result<PathBuf> {
     Err(std::io::Error::other("not supported on this platform"))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn write_if_changed(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if std::fs::read(path).ok().as_deref() == Some(data) { return Ok(()); }
     std::fs::write(path, data)
@@ -104,6 +175,16 @@ fn info_plist(icon: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linux_desktop_entry() {
+        let t = desktop_text("/x/icon.png", "\"/a b/PL.AppImage\"");
+        assert!(t.contains("Name=Minecraft (PL)\n") && t.contains("NoDisplay=true\n"));
+        assert!(t.contains("StartupWMClass=com.ideademic.perfect-launcher-runner\n"));
+        assert!(t.contains("Exec=\"/a b/PL.AppImage\"\n"));
+        // The Linux process name (comm) keeps only 15 bytes: the whole name fits.
+        assert!(NAME.len() <= 15);
+    }
+
     use super::*;
 
     #[test]
