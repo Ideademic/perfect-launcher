@@ -1,6 +1,7 @@
 mod retarget;
 mod skins;
 mod store;
+mod worlds;
 
 use launcher_core::auth::{Authenticator, DeviceCode};
 use launcher_core::http::Http;
@@ -365,11 +366,17 @@ struct GameExit { instance: String, code: Option<i32>, crashed: bool }
 fn running_instances(s: State<'_, Arc<AppState>>) -> Vec<String> { s.running.lock().unwrap().keys().cloned().collect() }
 
 #[tauri::command]
-async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
+async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, quick_play: Option<launch::QuickPlay>) -> Res<()> {
     if s.running.lock().unwrap().contains_key(&id) { return Err("This instance is already running.".into()); }
     let state = s.inner().clone();
     let settings = state.settings.lock().unwrap().clone();
     let mut inst = Instance::load(&state.paths, &id).map_err(e)?;
+    if let Some(launch::QuickPlay::Singleplayer(world)) = &quick_play {
+        launcher_core::worlds::check_name(world).map_err(e)?;
+        if !launcher_core::worlds::saves_dir(&inst.game_dir(&state.paths)).join(world).join("level.dat").is_file() {
+            return Err(format!("The world \"{world}\" doesn't exist any more."));
+        }
+    }
 
     // Account first, so a sign-in problem shows before a long download.
     let mut list = AccountList::load(&state.paths);
@@ -435,6 +442,14 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         extra_jvm_args: jvm_args,
         resolution: settings.resolution,
         client_id: settings.client_id(),
+        quick_play: quick_play.clone(),
+    };
+    let quick_play_note = match (&quick_play, launch::supports_quick_play(&resolved.version)) {
+        (Some(launch::QuickPlay::Singleplayer(_)), false) =>
+            Some(format!("Minecraft {} can't open a world directly (that needs 1.20 or newer), so it starts at the title screen.", inst.minecraft)),
+        (Some(launch::QuickPlay::Multiplayer(server)), false) =>
+            Some(format!("Minecraft {} has no Quick Play, so it joins {server} with --server and --port.", inst.minecraft)),
+        _ => None,
     };
     let session = account.session();
     let (java_program, args) = launch::build_command(&state.paths, &resolved, &session, &opts);
@@ -455,6 +470,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
 
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] Java: {java_label}") });
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {}", launch::redact(&args, &session).join(" ")) });
+    if let Some(note) = quick_play_note { let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {note}") }); }
     for (pipe, is_err) in [(child.stdout.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), false),
                            (child.stderr.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), true)] {
         if let Some(pipe) = pipe {
@@ -542,6 +558,9 @@ pub fn run() {
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,
             skins::skin_profile, skins::skin_library, skins::read_skin_file, skins::add_library_skin, skins::apply_skin_file,
             skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape,
+            worlds::list_worlds, worlds::world_folder, worlds::world_backup, worlds::world_backup_all, worlds::world_backups, worlds::world_restore, worlds::world_delete_backup,
+            worlds::world_duplicate, worlds::world_rename, worlds::world_delete, worlds::world_datapacks, worlds::world_set_datapack, worlds::instance_datapacks_folder,
+            worlds::list_servers, worlds::edit_servers, worlds::list_screenshots, worlds::delete_screenshot, worlds::screenshot_bytes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

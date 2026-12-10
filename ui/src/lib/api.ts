@@ -1,6 +1,6 @@
 // Thin typed wrapper around Tauri commands. In a plain browser (vite dev
 // without Tauri) a mock backend is used so the UI can be developed alone.
-import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, convertFileSrc, type InvokeArgs } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import { mock } from "./mock";
 
@@ -86,6 +86,26 @@ export interface CapeItem { id: string; alias: string | null; active: boolean; d
 export interface SkinView { uuid: string; name: string; skin: CurrentSkin | null; capes: CapeItem[]; current: string | null; library: LibrarySkin[] }
 export interface SkinFile { name: string; data: string }
 
+/** Launch straight into a world (its folder name) or a server ("host[:port]"). */
+export interface QuickPlay { kind: "singleplayer" | "multiplayer"; target: string }
+/** A world in `saves/`. Times are Unix milliseconds; `icon` is an absolute path (see `assetUrl`). */
+export interface World {
+  folder: string; name: string; game_mode: "survival" | "creative" | "adventure" | "spectator" | "hardcore";
+  last_played: number | null; size: number; icon: string | null; version: string | null; cheats: boolean;
+}
+export interface WorldBackup { file: string; created: number; size: number }
+/** A data pack in the instance's `datapacks/` folder and/or the world's. */
+export interface DataPack { name: string; in_instance: boolean; in_world: boolean }
+/** An entry of servers.dat. `icon` is base64 PNG. */
+export interface Server { name: string; ip: string; icon: string | null; accept_textures: boolean | null }
+/** Edits name the server by index and its current address, so a stale list is caught. */
+export type ServerEdit =
+  | { op: "add"; name: string; ip: string }
+  | { op: "edit"; index: number; ip: string; new_name: string; new_ip: string }
+  | { op: "remove"; index: number; ip: string }
+  | { op: "move"; index: number; ip: string; by: number };
+export interface Screenshot { name: string; path: string; modified: number; size: number }
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
@@ -102,6 +122,14 @@ export async function openUrl(url: string) {
 }
 export async function openPath(path: string) {
   if (inTauri) { const { openPath } = await import("@tauri-apps/plugin-opener"); await openPath(path); }
+}
+/** Show a file selected in Finder / Explorer. */
+export async function revealPath(path: string) {
+  if (inTauri) { const { revealItemInDir } = await import("@tauri-apps/plugin-opener"); await revealItemInDir(path); }
+}
+/** URL for a local file under the data dir (asset protocol). The mock already hands out URLs. */
+export function assetUrl(path: string): string {
+  return inTauri && !/^(https?|data):/.test(path) ? convertFileSrc(path) : path;
 }
 
 /** Ask where to save a pack. Null if cancelled. */
@@ -144,7 +172,7 @@ export const api = {
   setActiveAccount: (uuid: string) => invoke<AccountList>("set_active_account", { uuid }),
   removeAccount: (uuid: string) => invoke<AccountList>("remove_account", { uuid }),
   runningInstances: () => invoke<string[]>("running_instances"),
-  launch: (id: string) => invoke<void>("launch_instance", { id }),
+  launch: (id: string, quickPlay: QuickPlay | null = null) => invoke<void>("launch_instance", { id, quickPlay }),
   stop: (id: string) => invoke<void>("stop_instance", { id }),
   listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
   installJava: (instance: string, component: string, intel: boolean) => invoke<void>("install_java", { instance, component, intel }),
@@ -195,6 +223,29 @@ export const api = {
   resetSkin: (uuid: string) => invoke<SkinView>("reset_skin", { uuid }),
   /** Show a cape, or hide it with null. */
   setCape: (uuid: string, cape: string | null) => invoke<SkinView>("set_cape", { uuid, cape }),
+
+  // Worlds, servers and screenshots (src-tauri/src/worlds.rs). `world` is the folder name under saves/.
+  listWorlds: (id: string) => invoke<World[]>("list_worlds", { id }),
+  worldFolder: (id: string, world: string) => invoke<string>("world_folder", { id, world }),
+  backupWorld: (id: string, world: string) => invoke<WorldBackup>("world_backup", { id, world }),
+  /** Back up every world; returns how many. */
+  backupAllWorlds: (id: string) => invoke<number>("world_backup_all", { id }),
+  worldBackups: (id: string, world: string) => invoke<WorldBackup[]>("world_backups", { id, world }),
+  /** Replace the world with a backup; the current world is backed up first and that backup returned. */
+  restoreWorld: (id: string, world: string, file: string) => invoke<WorldBackup | null>("world_restore", { id, world, file }),
+  deleteWorldBackup: (id: string, world: string, file: string) => invoke<void>("world_delete_backup", { id, world, file }),
+  /** Returns the copy's folder name. */
+  duplicateWorld: (id: string, world: string) => invoke<string>("world_duplicate", { id, world }),
+  renameWorld: (id: string, world: string, name: string) => invoke<void>("world_rename", { id, world, name }),
+  deleteWorld: (id: string, world: string) => invoke<void>("world_delete", { id, world }),
+  worldDatapacks: (id: string, world: string) => invoke<DataPack[]>("world_datapacks", { id, world }),
+  setWorldDatapack: (id: string, world: string, name: string, enabled: boolean) => invoke<void>("world_set_datapack", { id, world, name, enabled }),
+  instanceDatapacksFolder: (id: string) => invoke<string>("instance_datapacks_folder", { id }),
+  listServers: (id: string) => invoke<Server[]>("list_servers", { id }),
+  editServers: (id: string, edit: ServerEdit) => invoke<Server[]>("edit_servers", { id, edit }),
+  listScreenshots: (id: string) => invoke<Screenshot[]>("list_screenshots", { id }),
+  deleteScreenshot: (id: string, name: string) => invoke<void>("delete_screenshot", { id, name }),
+  screenshotBytes: (id: string, name: string) => invoke<ArrayBuffer>("screenshot_bytes", { id, name }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */

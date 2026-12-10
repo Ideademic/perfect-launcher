@@ -9,9 +9,11 @@
   import ContentTab from "./instance/ContentTab.svelte";
   import LogTab from "./instance/LogTab.svelte";
   import SettingsTab from "./instance/SettingsTab.svelte";
+  import WorldsTab from "./instance/WorldsTab.svelte";
+  import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
-  let tab = $state<"content" | "logs" | "settings">("content");
+  let tab = $state<"content" | "worlds" | "screenshots" | "logs" | "settings">("content");
   let running = $derived(app.running.includes(instance.id));
   $effect(() => { if (running || app.progress[instance.id]) tab = "logs"; });
   let pickingIcon = $state(false);
@@ -71,11 +73,15 @@
     </m3e-menu>
   </div>
 
-  <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
+  <Choice bind:value={tab} label="Section" options={[{ value: "content", label: "Content" }, { value: "worlds", label: "Worlds" }, { value: "screenshots", label: "Screenshots" }, { value: "logs", label: "Log" }, { value: "settings", label: "Settings" }]} />
 
   {#key `${instance.id}:${reload}`}
     {#if tab === "content"}
       <ContentTab {instance} />
+    {:else if tab === "worlds"}
+      <WorldsTab {instance} />
+    {:else if tab === "screenshots"}
+      <ScreenshotsTab {instance} />
     {:else if tab === "logs"}
       <LogTab {instance} />
     {:else}

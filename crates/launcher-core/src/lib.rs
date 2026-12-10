@@ -12,11 +12,13 @@ pub mod launch;
 pub mod loaders;
 pub mod maven;
 pub mod meta;
+pub mod nbt;
 pub mod paths;
 pub mod platform;
 pub mod rules;
 pub mod runner;
 pub mod skins;
+pub mod worlds;
 pub mod install;
 
 pub use error::{Error, Result};
