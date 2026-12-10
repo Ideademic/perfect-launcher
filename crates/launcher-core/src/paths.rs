@@ -32,6 +32,8 @@ impl Paths {
     pub fn log_config(&self, id: &str) -> PathBuf { self.assets().join("log_configs").join(id) }
     pub fn settings_file(&self) -> PathBuf { self.root.join("settings.json") }
     pub fn accounts_file(&self) -> PathBuf { self.root.join("accounts.json") }
+    /// The local skin library: `<sha1>.png` files plus `index.json`.
+    pub fn skins(&self) -> PathBuf { self.root.join("skins") }
 
     pub fn instance_dir(&self, id: &str) -> PathBuf { self.instances().join(id) }
 }

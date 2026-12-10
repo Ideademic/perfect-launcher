@@ -1,7 +1,7 @@
 import { api, listen, parseNeedsJava, type NeedsJava, type AccountList, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
-  view: "library" as "library" | "browse" | "accounts" | "settings",
+  view: "library" as "library" | "browse" | "skins" | "accounts" | "settings",
   selected: null as string | null,
   settings: null as Settings | null,
   instances: [] as Instance[],

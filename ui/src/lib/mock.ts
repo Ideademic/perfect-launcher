@@ -1,4 +1,5 @@
 // Browser-only stand-in for the Rust backend, for UI development and screenshots.
+import { mockSkinFor, skinHandlers } from "./mockSkinHandlers";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
@@ -14,7 +15,7 @@ let instances: any[] = [
   { id: "vanilla", name: "Vanilla 1.21.4", minecraft: "1.21.4", loader: { kind: "vanilla", version: null }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: null },
   { id: "neo", name: "NeoForge playground", minecraft: "1.21.1", loader: { kind: "neoforge", version: "21.1.77" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: null, last_played: null, source: "modrinth:abc" },
 ];
-let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: null }] };
+let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
 const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
 /** Mock: a newer version for anything whose version_id is still "v". */
 const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
@@ -249,6 +250,10 @@ const handlers: Record<string, (a: any) => unknown> = {
     return structuredClone(inst);
   },
   stop_instance: ({ id }) => { running.delete(id); emit("game-exit", { instance: id, code: 0, crashed: false }); },
+  ...skinHandlers(
+    (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",
+    (uuid, url) => { const a = accounts.accounts.find((a) => a.uuid === uuid); if (a) a.skin_url = url; },
+  ),
 };
 
 export const mock = {

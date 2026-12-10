@@ -6,6 +6,7 @@
   import Accounts from "./views/Accounts.svelte";
   import Settings from "./views/Settings.svelte";
   import Browse from "./views/Browse.svelte";
+  import Skins from "./views/Skins.svelte";
   import Head from "./components/Head.svelte";
   import JavaPrompt from "./components/JavaPrompt.svelte";
 
@@ -38,6 +39,7 @@
   const nav = [
     { id: "library", label: "Library", icon: "stacks" },
     { id: "browse", label: "Browse", icon: "explore" },
+    { id: "skins", label: "Skins", icon: "checkroom" },
     { id: "accounts", label: "Accounts", icon: "account_circle" },
     { id: "settings", label: "Settings", icon: "settings" },
   ] as const;
@@ -74,6 +76,8 @@
         <Library />
       {:else if app.view === "browse"}
         <Browse />
+      {:else if app.view === "skins"}
+        <Skins />
       {:else if app.view === "accounts"}
         <Accounts />
       {:else}

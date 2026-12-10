@@ -1,4 +1,5 @@
 mod retarget;
+mod skins;
 mod store;
 
 use launcher_core::auth::{Authenticator, DeviceCode};
@@ -539,6 +540,8 @@ pub fn run() {
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
             export_options, export_mrpack, export_bytes, import_modpack_bytes,
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,
+            skins::skin_profile, skins::skin_library, skins::read_skin_file, skins::add_library_skin, skins::apply_skin_file,
+            skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Perfect Launcher");
