@@ -35,6 +35,18 @@ impl AppState {
     }
 }
 
+/// Custom sources' names and colors follow their source.json (as last read),
+/// unless the person renamed or recolored them here.
+pub(crate) fn follow_snapshots(s: &AppState) {
+    let cache = s.paths.cache().join("sources");
+    let mut st = s.settings.lock().unwrap();
+    let mut changed = false;
+    for c in st.sources.iter_mut().filter(|c| !c.builtin()) {
+        if let Some(snap) = custom::load_snapshot(&cache, &c.id) && snap.refreshed.is_some() { changed |= c.follow(&snap.meta); }
+    }
+    if changed { let _ = st.save(&s.paths); }
+}
+
 /// A source as Settings shows it. Never includes the key itself.
 #[derive(Serialize)]
 pub struct SourceInfo {
@@ -62,6 +74,7 @@ fn info(s: &AppState, c: &SourceConfig, keys: &HashMap<String, String>) -> Sourc
 }
 
 fn list(s: &AppState) -> Vec<SourceInfo> {
+    follow_snapshots(s);
     let sources = s.settings.lock().unwrap().sources.clone();
     let keys = s.source_keys(&sources);
     sources.iter().map(|c| info(s, c, &keys)).collect()
@@ -85,10 +98,13 @@ pub async fn add_source(s: State<'_, Arc<AppState>>, url: String, git_ref: Optio
     let key = api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     let (loc, mut snap) = custom::probe(&s.http, &url, git_ref.as_deref(), host, key.as_deref()).await.map_err(e)?;
     let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| snap.meta.name.trim().to_string());
+    // A name or color picked here (not source.json's) stays; otherwise they follow source.json.
+    let renamed = name != snap.meta.name.trim();
+    let recolored = color.is_some() && color != snap.meta.color;
     let id = custom::new_id(&name, &current);
     let config = SourceConfig {
         id: id.clone(), color: custom::pick_color(color.as_deref().or(snap.meta.color.as_deref()), &current), name, enabled: true,
-        url: Some(url.trim().to_string()), git_ref: loc.git_ref.clone(), host: Some(loc.kind),
+        url: Some(url.trim().to_string()), git_ref: loc.git_ref.clone(), host: Some(loc.kind), renamed, recolored,
     };
     if key.is_some() { store::save_source_key(&id, key.as_deref())?; }
     s.keys.lock().unwrap().insert(id.clone(), key);
@@ -106,8 +122,16 @@ pub async fn add_source(s: State<'_, Arc<AppState>>, url: String, git_ref: Optio
 pub fn update_source(s: State<'_, Arc<AppState>>, id: String, name: Option<String>, color: Option<String>, enabled: Option<bool>) -> Res<Vec<SourceInfo>> {
     let mut sources = s.settings.lock().unwrap().sources.clone();
     let c = sources.iter_mut().find(|c| c.id == id).ok_or("That source isn't in the list any more.")?;
-    if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) && !c.builtin() { c.name = n; }
-    if let Some(col) = color.filter(|c| custom::PALETTE.contains(&c.as_str())) { c.color = col; }
+    // Picking the name or color source.json suggests goes back to following it.
+    let meta = (!c.builtin()).then(|| custom::load_snapshot(&s.paths.cache().join("sources"), &c.id)).flatten().map(|snap| snap.meta);
+    if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) && !c.builtin() {
+        c.renamed = meta.as_ref().is_none_or(|m| m.name.trim() != n);
+        c.name = n;
+    }
+    if let Some(col) = color.filter(|c| custom::PALETTE.contains(&c.as_str())) {
+        c.recolored = !c.builtin() && meta.as_ref().is_none_or(|m| m.color.as_deref() != Some(col.as_str()));
+        c.color = col;
+    }
     if let Some(on) = enabled { c.enabled = on; }
     s.save_sources(sources)?;
     Ok(list(&s))
@@ -140,6 +164,7 @@ pub fn set_source_key(s: State<'_, Arc<AppState>>, id: String, api_key: Option<S
 #[tauri::command]
 pub async fn refresh_source(s: State<'_, Arc<AppState>>, id: String) -> Res<SourceInfo> {
     let r = content_api(&s).refresh_source(&id).await;
+    follow_snapshots(&s);
     let sources = s.settings.lock().unwrap().sources.clone();
     let c = sources.iter().find(|c| c.id == id).ok_or("That source isn't in the list any more.")?;
     r.map_err(e)?;

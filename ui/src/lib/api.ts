@@ -70,6 +70,8 @@ export interface SourceStatus { description: string; refreshed: string | null; c
 /** An entry of Settings → Sources (in priority order). `key` is the Source value; the API key itself never leaves Rust. */
 export interface SourceInfo {
   id: string; name: string; color: string; enabled: boolean; url?: string | null; git_ref?: string | null; host?: HostKind | null;
+  /** Renamed / recolored in Settings: no longer follows source.json. */
+  renamed?: boolean; recolored?: boolean;
   key: Source; builtin: boolean; has_key: boolean; host_label: string | null; page: string | null; status: SourceStatus | null;
 }
 /** A custom source named by a pack (perfectlauncher.json): enough to add it. Never a key. */

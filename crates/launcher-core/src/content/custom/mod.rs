@@ -56,9 +56,25 @@ pub struct SourceConfig {
     /// Custom sources: the kind of server, found when the source was added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<HostKind>,
+    /// Custom sources: renamed in Settings, so the name no longer follows source.json.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renamed: bool,
+    /// Custom sources: recolored in Settings, so the color no longer follows source.json.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recolored: bool,
 }
 
 impl SourceConfig {
+    /// Take the name and color from the source's source.json, unless the person
+    /// picked their own in Settings. True when something changed.
+    pub fn follow(&mut self, meta: &format::SourceMeta) -> bool {
+        let before = (self.name.clone(), self.color.clone());
+        let name = meta.name.trim();
+        if !self.builtin() && !self.renamed && !name.is_empty() { self.name = name.to_string(); }
+        if !self.builtin() && !self.recolored && let Some(c) = meta.color.as_deref().filter(|c| PALETTE.contains(c)) { self.color = c.to_string(); }
+        before != (self.name.clone(), self.color.clone())
+    }
+
     pub fn source(&self) -> Source { Source::from_id(&self.id) }
     pub fn builtin(&self) -> bool { matches!(self.id.as_str(), "modrinth" | "curseforge") }
     pub fn location(&self) -> Result<Location> {
@@ -69,7 +85,7 @@ impl SourceConfig {
 
 /// Modrinth and CurseForge, in their default order.
 pub fn builtins() -> Vec<SourceConfig> {
-    let b = |id: &str, name: &str, color: &str| SourceConfig { id: id.into(), name: name.into(), color: color.into(), enabled: true, url: None, git_ref: None, host: None };
+    let b = |id: &str, name: &str, color: &str| SourceConfig { id: id.into(), name: name.into(), color: color.into(), enabled: true, url: None, git_ref: None, host: None, renamed: false, recolored: false };
     vec![b("modrinth", "Modrinth", "mint"), b("curseforge", "CurseForge", "apricot")]
 }
 

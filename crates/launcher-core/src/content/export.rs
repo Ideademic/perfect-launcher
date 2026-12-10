@@ -660,7 +660,7 @@ mod tests {
             item(friends.clone(), "mods/friend.jar"), item(friends.clone(), "mods/friend2.jar")] }.save(&paths, &inst).unwrap();
         // Priority: the custom source first, then CurseForge, then Modrinth.
         let mut list = vec![crate::content::custom::SourceConfig { id: "friends".into(), name: "Friends' Mods".into(), color: "lavender".into(), enabled: true,
-            url: Some("https://github.com/me/friends".into()), git_ref: None, host: None }];
+            url: Some("https://github.com/me/friends".into()), git_ref: None, host: None, renamed: false, recolored: false }];
         list.extend(crate::content::custom::builtins().into_iter().rev());
         let c = Content::configured(Http::new(), &list, &HashMap::new(), None);
         let o = options(&c, &paths, &inst);

@@ -131,7 +131,7 @@ fn plain_source(s: &Server, root: &str, name: &str) {
 }
 
 fn config(id: &str, name: &str, url: &str, host: Option<HostKind>) -> SourceConfig {
-    SourceConfig { id: id.into(), name: name.into(), color: "lavender".into(), enabled: true, url: Some(url.into()), git_ref: None, host }
+    SourceConfig { id: id.into(), name: name.into(), color: "lavender".into(), enabled: true, url: Some(url.into()), git_ref: None, host, renamed: false, recolored: false }
 }
 
 /// `custom` first, Modrinth and CurseForge turned off (no network in tests).
@@ -468,7 +468,7 @@ async fn export_links_custom_files_and_import_asks_for_the_source() {
 #[test]
 fn sources_list_normalizes_and_makes_ids() {
     let list = normalize(vec![
-        SourceConfig { id: "curseforge".into(), name: "x".into(), color: "nope".into(), enabled: false, url: Some("https://e".into()), git_ref: None, host: None },
+        SourceConfig { id: "curseforge".into(), name: "x".into(), color: "nope".into(), enabled: false, url: Some("https://e".into()), git_ref: None, host: None, renamed: false, recolored: false },
         config("friends", "Friends", "https://github.com/a/b", None),
         config("friends", "Dupe", "https://github.com/a/c", None),
         config("Bad Id", "Bad", "https://github.com/a/d", None),
@@ -497,4 +497,18 @@ fn sources_serialize_as_before() {
     let r: modpack::PackRecord = serde_json::from_str(r#"{"source":"curseforge","project":"1","version_id":"2","version_name":"v","files_source":"curseforge",
         "files":[{"path":"mods/a.jar","sha1":"x","project":"9"}],"overrides":[]}"#).unwrap();
     assert_eq!((r.files_source, r.files[0].source.clone()), (Source::CurseForge, None));
+}
+
+#[test]
+fn name_and_color_follow_source_json_unless_changed() {
+    let meta = |name: &str, color: Option<&str>| format::SourceMeta { name: name.into(), color: color.map(String::from), ..Default::default() };
+    let mut c = config("mat-group", "mat-group", "https://github.com/me/mat", Some(HostKind::Github));
+    assert!(c.follow(&meta("MAT Group", Some("blush"))));
+    assert_eq!((c.name.as_str(), c.color.as_str()), ("MAT Group", "blush"));
+    assert!(!c.follow(&meta("MAT Group", Some("blush"))));
+    // Not a palette color, or no name: keep what's there.
+    assert!(!c.follow(&meta("  ", Some("hotpink"))));
+    c.renamed = true; c.recolored = true;
+    assert!(!c.follow(&meta("Other", Some("mint"))));
+    assert_eq!((c.name.as_str(), c.color.as_str()), ("MAT Group", "blush"));
 }

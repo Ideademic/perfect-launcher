@@ -714,6 +714,11 @@ pub fn run() {
         paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()),
         starting: Mutex::new(HashSet::new()), crash: Default::default(), keys: Default::default(),
     });
+    // Custom sources' names and colors follow their last-read source.json.
+    sources_cmds::follow_snapshots(&state);
+    // Read the sources' API keys from the keychain now, in the background: the first
+    // read in a run can take seconds, and shouldn't hold up the first search or refresh.
+    { let st = state.clone(); std::thread::spawn(move || { let list = st.settings.lock().unwrap().sources.clone(); st.source_keys(&list); }); }
     let app = tauri::Builder::default()
         // First: a second copy (e.g. started by a shortcut) hands its arguments over and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| shortcuts::on_second_instance(app, argv)))
