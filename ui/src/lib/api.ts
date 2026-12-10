@@ -59,6 +59,16 @@ export interface ExportSelection { name: string; version: string; files: string[
 /** Left out of an exported pack (e.g. the CurseForge author blocks other apps). */
 export interface Skipped { title: string; reason: string; url: string | null }
 export interface Exported { path: string; size: number; skipped: Skipped[] }
+/** Classic = Steve (4px arms), Slim = Alex (3px arms). */
+export type SkinVariant = "classic" | "slim";
+/** A skin in the local library; `data` is the PNG as a data: URL. */
+export interface LibrarySkin { id: string; name: string; variant: SkinVariant; added: string; data: string }
+/** `alias` is set for one of Minecraft's default skins. */
+export interface CurrentSkin { data: string | null; variant: SkinVariant; alias: string | null }
+export interface CapeItem { id: string; alias: string | null; active: boolean; data: string | null }
+/** The live Minecraft profile of an account, plus the library. `current` is the library id of the current skin. */
+export interface SkinView { uuid: string; name: string; skin: CurrentSkin | null; capes: CapeItem[]; current: string | null; library: LibrarySkin[] }
+export interface SkinFile { name: string; data: string }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -83,6 +93,13 @@ export async function pickSavePath(defaultName: string): Promise<string | null> 
   if (!inTauri) return `~/Downloads/${defaultName}`;
   const { save } = await import("@tauri-apps/plugin-dialog");
   return save({ defaultPath: defaultName, filters: [{ name: "Modrinth modpack", extensions: ["mrpack"] }] });
+}
+/** Ask for a skin PNG. Null if cancelled. */
+export async function pickSkinFile(): Promise<string | null> {
+  if (!inTauri) return "~/Downloads/My Skin.png";
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, directory: false, filters: [{ name: "Skin (PNG)", extensions: ["png"] }] });
+  return typeof r === "string" ? r : null;
 }
 /** Ask for a modpack file to import. Null if cancelled. */
 export async function pickPackFile(): Promise<string | null> {
@@ -142,6 +159,20 @@ export const api = {
   exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
   /** Import a pack from its bytes (received over P2P). */
   importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
+  /** Live profile from Minecraft; a current skin missing from the library is added to it. */
+  skinProfile: (uuid: string) => invoke<SkinView>("skin_profile", { uuid }),
+  skinLibrary: () => invoke<LibrarySkin[]>("skin_library"),
+  /** Read and validate a skin PNG for previewing. */
+  readSkinFile: (path: string) => invoke<SkinFile>("read_skin_file", { path }),
+  addLibrarySkin: (path: string, name: string, variant: SkinVariant) => invoke<LibrarySkin[]>("add_library_skin", { path, name, variant }),
+  /** Add a skin file to the library and upload it as the account's skin. */
+  applySkinFile: (uuid: string, path: string, name: string, variant: SkinVariant) => invoke<SkinView>("apply_skin_file", { uuid, path, name, variant }),
+  applyLibrarySkin: (uuid: string, id: string, variant: SkinVariant) => invoke<SkinView>("apply_library_skin", { uuid, id, variant }),
+  renameLibrarySkin: (id: string, name: string) => invoke<LibrarySkin[]>("rename_library_skin", { id, name }),
+  deleteLibrarySkin: (id: string) => invoke<LibrarySkin[]>("delete_library_skin", { id }),
+  resetSkin: (uuid: string) => invoke<SkinView>("reset_skin", { uuid }),
+  /** Show a cape, or hide it with null. */
+  setCape: (uuid: string, cape: string | null) => invoke<SkinView>("set_cape", { uuid, cape }),
 };
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
