@@ -31,6 +31,17 @@ pub fn env() -> &'static [(&'static str, &'static str)] {
     if cfg!(target_os = "linux") { &[("SDL_APP_ID", BUNDLE_ID), ("RESOURCE_NAME", BUNDLE_ID)] } else { &[] }
 }
 
+/// Minecraft's own icon for the version being launched, from its asset index
+/// (`icons/minecraft.icns` on macOS, `icons/icon_256x256.png` on Linux; the
+/// snapshot variants for snapshots), so the runner shows the real game icon.
+pub fn minecraft_icon(paths: &Paths, r: &crate::install::Resolved) -> Option<Vec<u8>> {
+    let file = if cfg!(target_os = "macos") { "minecraft.icns" } else if cfg!(target_os = "linux") { "icon_256x256.png" } else { return None };
+    let index = r.assets_index.as_ref()?;
+    let snapshot = r.version.kind != "release" && !r.version.kind.is_empty();
+    let keys = if snapshot { vec![format!("icons/snapshot/{file}"), format!("icons/{file}")] } else { vec![format!("icons/{file}")] };
+    keys.iter().find_map(|k| index.objects.get(k)).and_then(|o| std::fs::read(paths.asset_object(&o.hash)).ok())
+}
+
 /// The program to run in place of `java`, and whether it's the runner.
 /// `icon` is the app icon: an .icns on macOS, a PNG on Linux, unused on Windows.
 pub fn program(paths: &Paths, java: &Path, icon_icns: Option<&[u8]>) -> (PathBuf, bool) {
@@ -52,11 +63,17 @@ fn make(paths: &Paths, java: &Path, icon_icns: Option<&[u8]>) -> std::io::Result
     let contents = app.join("Contents");
     let exe = contents.join("MacOS").join(NAME);
     std::fs::create_dir_all(exe.parent().unwrap())?;
-    write_if_changed(&contents.join("Info.plist"), info_plist(icon_icns.is_some()).as_bytes())?;
-    if let Some(icon) = icon_icns {
-        std::fs::create_dir_all(contents.join("Resources"))?;
-        write_if_changed(&contents.join("Resources").join("icon.icns"), icon)?;
+    let mut changed = write_if_changed(&contents.join("Info.plist"), info_plist(icon_icns.is_some()).as_bytes())?;
+    let icns = contents.join("Resources").join("icon.icns");
+    match icon_icns {
+        Some(icon) => {
+            std::fs::create_dir_all(contents.join("Resources"))?;
+            changed |= write_if_changed(&icns, icon)?;
+        }
+        None => { changed |= std::fs::remove_file(&icns).is_ok(); }
     }
+    // Make Finder / Screen Time pick up a new icon.
+    if changed { let _ = std::process::Command::new("/usr/bin/touch").arg(&app).status(); }
     if std::fs::read_link(&exe).ok().as_deref() != Some(java) {
         let _ = std::fs::remove_file(&exe);
         std::os::unix::fs::symlink(java, &exe)?;
@@ -109,14 +126,15 @@ fn desktop_entry(paths: &Paths, icon_png: Option<&[u8]>) -> std::io::Result<()> 
             write_if_changed(&f, png)?;
             f.display().to_string()
         }
-        None => "com.ideademic.perfect-launcher".into(),
+        // No Minecraft icon found: leave it to the game window's own icon.
+        None => "application-x-executable".into(),
     };
     let apps = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
         .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
         .ok_or_else(|| std::io::Error::other("no home folder"))?
         .join("applications");
     std::fs::create_dir_all(&apps)?;
-    write_if_changed(&apps.join(format!("{BUNDLE_ID}.desktop")), desktop_text(&icon, &launcher_exec()).as_bytes())
+    write_if_changed(&apps.join(format!("{BUNDLE_ID}.desktop")), desktop_text(&icon, &launcher_exec()).as_bytes()).map(|_| ())
 }
 
 /// The command that opens Perfect Launcher (for the entry's Exec): the AppImage, `flatpak run`, or this program.
@@ -148,9 +166,10 @@ fn make(_paths: &Paths, _java: &Path, _icon: Option<&[u8]>) -> std::io::Result<P
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn write_if_changed(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if std::fs::read(path).ok().as_deref() == Some(data) { return Ok(()); }
-    std::fs::write(path, data)
+/// Write unless the file already has exactly this content; true when it wrote.
+fn write_if_changed(path: &Path, data: &[u8]) -> std::io::Result<bool> {
+    if std::fs::read(path).ok().as_deref() == Some(data) { return Ok(false); }
+    std::fs::write(path, data).map(|_| true)
 }
 
 #[cfg(any(target_os = "macos", test))]
