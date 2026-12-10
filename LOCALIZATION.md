@@ -42,6 +42,15 @@ locale (`12,345` / `12.345`); pass a **string** for numbers that must stay raw: 
 years, Java major versions, Minecraft versions. Never build sentences by concatenating translated
 pieces; give the whole sentence one key with placeholders, so word order can change.
 
+### Markup inside a message
+
+When part of a sentence is a button, `<code>` or `<strong>`, keep the sentence one message and split
+it at a placeholder instead of using `{@html}`:
+
+```svelte
+{#each t("settings.updatedByFlatpak", { command: "\u0000" }).split("\u0000") as part, i}{#if i}<code>flatpak update</code>{/if}{part}{/each}
+```
+
 ### Plurals
 
 A plural message is an object with CLDR forms, chosen by `Intl.PluralRules` from `count`:
@@ -123,7 +132,10 @@ WKWebView's `navigator.languages` only lists languages the app bundle declares. 
 - By eye: `pnpm --dir ui dev`, open Settings → Language, and pick each language; it switches at once.
   The mock keeps the choice until reload. To test "System", change the browser's language list.
   Spanish and Portuguese run 20–30% longer than English: check the nav rail, toolbars, chips, menus
-  and dialogs. Fix overflow with wrapping, or ellipsis plus a `title`, never by dropping a feature.
+  and dialogs, at the default window size (1100×720) and the minimum (820×560). Fix overflow with
+  wrapping, or ellipsis plus a `title`, never by dropping a feature. Button groups (`Choice.svelte`)
+  wrap to a second row, toolbars and bars wrap, chips don't break inside.
+- In the console of the mock, `document.documentElement.lang` shows the active locale.
 
 ## Strings from Rust
 
@@ -160,6 +172,7 @@ Minecraft's own translations (`es_mx`, `es_es`, `pt_br` in the game) decide the 
 | Data pack          | Paquete de datos             | Paquete de datos             | Pacote de dados             |
 | Shaders / shader pack | Shaders / paquete de shaders | Shaders / paquete de shaders | Shaders / pacote de shaders |
 | Snapshot           | Snapshot                     | Snapshot                     | Snapshot                    |
+| April Fools (version) | broma del 1 de abril      | broma del 1 de abril         | Primeiro de Abril           |
 | Survival / Creative / Adventure / Spectator / Hardcore | Supervivencia / Creativo / Aventura / Espectador / Extremo | Supervivencia / Creativo / Aventura / Espectador / Extremo | Sobrevivência / Criativo / Aventura / Espectador / Hardcore |
 | Cheats             | Trucos                       | Trucos                       | Comandos                    |
 | Screenshot         | Captura de pantalla          | Captura de pantalla          | Captura de tela             |
