@@ -591,16 +591,46 @@ pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &Ex
     build(c, paths, inst, sel, dest, symbol_png, &[]).await
 }
 
-/// A top-level entry of the game folder that can be sent with a shared pack.
+/// A file or folder of the game folder that can be sent with a shared pack; folders
+/// carry their contents in `children` (worlds are whole: `saves` lists them, nothing deeper).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareEntry {
-    /// "config", "options.txt", "saves".
+    /// The path from the game folder: "config", "config/sodium", "options.txt", "saves/My World".
     pub name: String,
     pub folder: bool,
     pub files: usize,
     pub size: u64,
     /// Ticked unless the person chose otherwise (the usual modpack configuration).
     pub default_on: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ShareEntry>,
+}
+
+/// Files (path, size) as a tree of entries under `prefix` ("" or "config/").
+fn share_tree(files: &[(String, u64)], prefix: &str) -> Vec<ShareEntry> {
+    let mut out: Vec<ShareEntry> = vec![];
+    for (path, size) in files.iter().filter(|(p, _)| p.starts_with(prefix)) {
+        let rest = &path[prefix.len()..];
+        let (first, deeper) = match rest.split_once('/') { Some((f, _)) => (f, true), None => (rest, false) };
+        let name = format!("{prefix}{first}");
+        match out.iter_mut().find(|e| e.name == name) {
+            Some(e) => { e.files += 1; e.size += size; }
+            None => out.push(ShareEntry { default_on: default_on(&name), name, folder: deeper, files: 1, size: *size, children: vec![] }),
+        }
+    }
+    for e in out.iter_mut().filter(|e| e.folder) { e.children = share_tree(files, &format!("{}/", e.name)); }
+    out.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
+/// Whether `path` is picked: it, or a folder it's in, is in `picked`.
+pub fn share_picked(path: &str, picked: &[String]) -> bool {
+    picked.iter().any(|w| path == w || path.strip_prefix(w.as_str()).is_some_and(|r| r.starts_with('/')))
+}
+
+/// "saves" or one world ("saves/<name>"), never anything that leaves it.
+fn worlds_path(p: &str) -> bool {
+    p == SAVES || p.strip_prefix("saves/").is_some_and(|w| !w.is_empty() && !w.contains('/') && w != "." && w != "..")
 }
 
 /// Worlds can go with a shared pack only when picked on purpose.
@@ -610,21 +640,17 @@ pub const SAVES: &str = "saves";
 /// the export dialog offers, by top-level name, plus `saves` when there are worlds.
 pub fn share_entries(paths: &Paths, inst: &Instance) -> Vec<ShareEntry> {
     let game = inst.game_dir(paths);
-    let mut out: Vec<ShareEntry> = vec![];
-    for (path, size) in override_candidates(&game) {
-        let name = top(&path).to_string();
-        let folder = path.contains('/');
-        match out.iter_mut().find(|e| e.name == name) {
-            Some(e) => { e.files += 1; e.size += size; }
-            None => out.push(ShareEntry { default_on: default_on(&path), name, folder, files: 1, size }),
-        }
-    }
+    let mut out = share_tree(&override_candidates(&game), "");
     let saves = game.join(SAVES);
     if saves.is_dir() {
         let mut files = vec![];
         walk(&game, &saves, &mut files);
-        if !files.is_empty() {
-            out.push(ShareEntry { name: SAVES.into(), folder: true, files: files.len(), size: files.iter().map(|f| f.1).sum(), default_on: false });
+        // Worlds go whole: "saves" lists each world, nothing inside them.
+        if let Some(mut e) = share_tree(&files, "").into_iter().next() {
+            e.default_on = false;
+            for w in e.children.iter_mut() { w.children.clear(); w.folder = true; w.default_on = false; }
+            e.children.retain(|w| worlds_path(&w.name));
+            if !e.children.is_empty() { out.push(e); }
         }
     }
     out
@@ -635,16 +661,19 @@ pub fn share_entries(paths: &Paths, inst: &Instance) -> Vec<ShareEntry> {
 /// every file under the top-level `entries` (see [`share_entries`]). Doesn't
 /// change the export dialog's remembered choices.
 pub async fn export_shared(c: &Content, paths: &Paths, inst: &Instance, version: &str, entries: &[String], dest: &Path, symbol_png: Option<&[u8]>) -> Result<Exported> {
+    // A pick inside another pick adds nothing (and would add its files twice).
+    let entries: Vec<String> = entries.iter().filter(|e| !entries.iter().any(|o| o != *e && share_picked(e, std::slice::from_ref(o)))).cloned().collect();
+    let entries = entries.as_slice();
     let opts = options(c, paths, inst);
-    let wanted: HashSet<&str> = entries.iter().map(String::as_str).collect();
     let sel = ExportSelection {
         name: inst.name.clone(), version: version.to_string(),
-        files: opts.files.iter().filter(|f| wanted.contains(top(&f.path))).map(|f| f.path.clone()).collect(),
+        files: opts.files.iter().filter(|f| share_picked(&f.path, entries)).map(|f| f.path.clone()).collect(),
         sections: opts.sections.iter().map(|s| (s.key.clone(), s.choice)).collect(),
         items: opts.items.iter().map(|i| (i.path.clone(), i.choice)).collect(),
         local: vec![],
     };
-    let extra: Vec<String> = if wanted.contains(SAVES) && inst.game_dir(paths).join(SAVES).is_dir() { vec![SAVES.to_string()] } else { vec![] };
+    let game = inst.game_dir(paths);
+    let extra: Vec<String> = entries.iter().filter(|e| worlds_path(e) && game.join(e.as_str()).is_dir()).cloned().collect();
     build(c, paths, inst, &sel, dest, symbol_png, &extra).await
 }
 
@@ -658,7 +687,7 @@ async fn build(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelectio
     let allowed: HashSet<&str> = opts.files.iter().map(|f| f.path.as_str()).chain(opts.items.iter().map(|i| i.path.as_str())).collect();
     let mut overrides: Vec<String> = plan.overrides.into_iter().filter(|p| allowed.contains(p.as_str())).collect();
     overrides.extend(sel.files.iter().filter(|p| allowed.contains(p.as_str())).cloned());
-    overrides.extend(extra.iter().filter(|p| p.as_str() == SAVES).cloned());
+    overrides.extend(extra.iter().filter(|p| worlds_path(p)).cloned());
     let name = if sel.name.trim().is_empty() { inst.name.clone() } else { sel.name.trim().to_string() };
     let version = if sel.version.trim().is_empty() { "1.0.0".to_string() } else { sel.version.trim().to_string() };
     let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files: plan.files, dependencies: deps };
@@ -675,6 +704,54 @@ mod tests {
     fn put(game: &Path, rel: &str, data: &[u8]) {
         std::fs::create_dir_all(game.join(rel).parent().unwrap()).unwrap();
         std::fs::write(game.join(rel), data).unwrap();
+    }
+
+    #[test]
+    fn share_entries_are_a_tree_and_picks_match_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "Pack", "1.21.4", Loader { kind: LoaderKind::Fabric, version: Some("0.16.14".into()) });
+        inst.save(&paths).unwrap();
+        let game = inst.game_dir(&paths);
+        for f in ["config/a.toml", "config/sodium/b.json", "config/sodium/deep/c.json", "options.txt", "saves/World/level.dat", "saves/World/region/r.mca", "saves/Other/level.dat"] {
+            put(&game, f, b"xy");
+        }
+        let e = share_entries(&paths, &inst);
+        let names: Vec<&str> = e.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["config", "options.txt", "saves"]);
+        let config = &e[0];
+        assert_eq!((config.files, config.size, config.default_on), (3, 6, true));
+        let kids: Vec<(&str, bool)> = config.children.iter().map(|c| (c.name.as_str(), c.folder)).collect();
+        assert_eq!(kids, [("config/sodium", true), ("config/a.toml", false)]);
+        assert_eq!(config.children[0].children[0].name, "config/sodium/deep");
+        // Worlds are listed one by one, with nothing inside.
+        let worlds: Vec<(&str, usize, bool)> = e[2].children.iter().map(|w| (w.name.as_str(), w.files, w.children.is_empty())).collect();
+        assert_eq!(worlds, [("saves/Other", 1, true), ("saves/World", 2, true)]);
+
+        let picks = vec!["config/sodium".to_string(), "saves/World".to_string()];
+        assert!(share_picked("config/sodium/deep/c.json", &picks));
+        assert!(!share_picked("config/a.toml", &picks));
+        assert!(!share_picked("config/sodium2/x", &picks));
+        assert!(worlds_path("saves/World") && worlds_path("saves") && !worlds_path("saves/../config") && !worlds_path("saves/a/b"));
+    }
+
+    #[tokio::test]
+    async fn shared_packs_carry_only_the_picked_subfolders_and_worlds() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "Pack", "1.21.4", Loader { kind: LoaderKind::Fabric, version: Some("0.16.14".into()) });
+        inst.save(&paths).unwrap();
+        let game = inst.game_dir(&paths);
+        for f in ["config/a.toml", "config/sodium/b.json", "options.txt", "saves/World/level.dat", "saves/Other/level.dat"] { put(&game, f, b"x"); }
+        let c = Content::new(Http::new(), None);
+        let dest = dir.path().join("p.mrpack");
+        // "config/sodium/b.json" is inside "config/sodium": it must not be added twice.
+        let picks = ["config/sodium".to_string(), "config/sodium/b.json".to_string(), "saves/World".to_string(), "saves/../config".to_string()];
+        export_shared(&c, &paths, &inst, "1", &picks, &dest, None).await.unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).filter(|n| n.starts_with("overrides/")).collect();
+        names.sort();
+        assert_eq!(names, ["overrides/config/sodium/b.json", "overrides/saves/World/level.dat"]);
     }
 
     #[test]

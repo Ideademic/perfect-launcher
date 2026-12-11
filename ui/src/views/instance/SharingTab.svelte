@@ -9,6 +9,9 @@
   import { friendName, shareError } from "../../lib/shareActions.svelte";
   import { renderInstanceIcon } from "../../lib/iconRender";
   import { parseIcon } from "../../lib/icons";
+  import { leaf, tick, toggle } from "../../lib/shareTree";
+  import type { ShareEntry } from "../../lib/api";
+  import "@m3e/web/checkbox";
   import { formatAgo, formatBytes, formatList, t } from "../../lib/i18n/index.svelte";
   import ShareChangesList from "../../components/ShareChangesList.svelte";
   import Modal from "../../components/Modal.svelte";
@@ -18,6 +21,14 @@
   let info = $state<ShareInfo | null>(null);
   let stage = $state<ShareProgress["stage"] | null>(null);
   const folders = new SvelteSet<string>();
+  /** Folders opened in the "What goes" tree. */
+  const opened = new SvelteSet<string>();
+  function pick(path: string) {
+    if (!info) return;
+    const next = toggle(info.entries, folders, path);
+    folders.clear();
+    for (const p of next) folders.add(p);
+  }
   let foldersFrom = "";
 
   async function load() {
@@ -202,13 +213,7 @@
       <p class="note">{t("sharing.tab.whatGoesText")}</p>
       <div class="entries">
         {#each info.entries as e (e.name)}
-          <label class="entry" class:worlds={e.name === "saves"}>
-            <input type="checkbox" checked={folders.has(e.name)} onchange={() => (folders.has(e.name) ? folders.delete(e.name) : folders.add(e.name))} />
-            <m3e-icon variant="rounded" name={e.name === "saves" ? "public" : e.folder ? "folder" : "description"}></m3e-icon>
-            <span class="grow">{e.name === "saves" ? t("sharing.tab.worlds") : e.folder ? `${e.name}/` : e.name}
-              {#if e.name === "saves"}<span class="sub">{t("sharing.tab.worldsHint")}</span>{/if}</span>
-            <span class="size">{e.folder ? t("sharing.tab.files", { count: e.files }) + " · " : ""}{formatBytes(e.size)}</span>
-          </label>
+          {@render entryRow(e, 0)}
         {:else}
           <p class="note">{t("sharing.tab.noEntries")}</p>
         {/each}
@@ -235,6 +240,31 @@
     </div>
   {/if}
 </div>
+
+{#snippet entryRow(e: ShareEntry, depth: number)}
+  {@const state = tick(e, folders)}
+  {@const worlds = e.name === "saves"}
+  {@const world = e.name.startsWith("saves/")}
+  {@const kids = e.children ?? []}
+  <div class="entry" class:worlds={worlds || world} style:padding-left="{10 + depth * 28}px">
+    {#if kids.length}
+      <m3e-icon-button class="twisty" aria-label={e.name} aria-expanded={opened.has(e.name)}
+                       onclick={() => (opened.has(e.name) ? opened.delete(e.name) : opened.add(e.name))}>
+        <m3e-icon variant="rounded" name={opened.has(e.name) ? "expand_more" : "chevron_right"}></m3e-icon>
+      </m3e-icon-button>
+    {:else}<span class="twisty-space"></span>{/if}
+    <m3e-checkbox checked={state === "on"} indeterminate={state === "some"} aria-label={e.name} onchange={() => pick(e.name)}></m3e-checkbox>
+    <button class="pick-name" onclick={() => pick(e.name)}>
+      <m3e-icon variant="rounded" name={worlds || world ? "public" : e.folder ? "folder" : "description"}></m3e-icon>
+      <span class="grow">{worlds ? t("sharing.tab.worlds") : e.folder ? `${leaf(e.name)}/` : leaf(e.name)}
+        {#if worlds}<span class="sub">{t("sharing.tab.worldsHint")}</span>{/if}</span>
+    </button>
+    <span class="size">{e.folder ? t("sharing.tab.files", { count: e.files }) + " · " : ""}{formatBytes(e.size)}</span>
+  </div>
+  {#if kids.length && opened.has(e.name)}
+    {#each kids as k (k.name)}{@render entryRow(k, depth + 1)}{/each}
+  {/if}
+{/snippet}
 
 {#if picking}
   <Modal title={t("sharing.pick.title", { name: instance.name })} onclose={() => (picking = false)} onsubmit={sharePicked} width={480}>
@@ -310,10 +340,14 @@
   .s-update_sent { color: var(--md-sys-color-tertiary); }
   .s-declined { color: var(--md-sys-color-error); }
   .entries, .pick { display: flex; flex-direction: column; gap: 2px; }
-  .entry { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 14px; font-size: 14px; min-height: 40px; cursor: pointer; --m3e-icon-size: 20px; }
+  .entry { display: flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 14px; font-size: 14px; min-height: 44px; --m3e-icon-size: 20px; }
+  .twisty, .twisty-space { flex: none; width: 36px; }
+  .twisty { --m3e-icon-button-small-container-size: 36px; }
+  .pick-name { all: unset; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 0; }
+  .pick-name:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; border-radius: 8px; }
   .entry:hover { background: var(--md-sys-color-surface-container-high); }
   .entry.disabled { opacity: .6; cursor: default; }
-  .entry input { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); flex: none; margin: 0; }
+  .entry m3e-checkbox { flex: none; }
   .entry m3e-icon { color: var(--md-sys-color-on-surface-variant); flex: none; }
   .entry.worlds m3e-icon { color: var(--md-sys-color-tertiary); }
   .sub { display: block; font-size: 12px; color: var(--md-sys-color-on-surface-variant); line-height: 1.4; }

@@ -589,7 +589,8 @@ export interface IncomingShare {
   status: IncomingStatus; instance: string | null; installed: number | null; update: ShareUpdateState; changes: ShareChanges | null; received_at: number;
 }
 export interface SharingOverview { identity: ShareIdentity | null; onboarding: boolean; connected: number; relays: number; friends: Friend[]; incoming: IncomingShare[] }
-export interface ShareEntry { name: string; folder: boolean; files: number; size: number; default_on: boolean }
+/** A file or folder that can go with a shared pack; `name` is its path from the game folder, `children` what a folder holds. */
+export interface ShareEntry { name: string; folder: boolean; files: number; size: number; default_on: boolean; children?: ShareEntry[] }
 export type RecipientStatus = "sent" | "accepted" | "update_sent" | "declined";
 export interface ShareRecipient { pubkey: string; name: string; status: RecipientStatus; offered: number; accepted: number | null; offered_at: number }
 export interface ShareOwner { share_id: string; version: number; pushed_at: number; folders: string[]; changed: boolean; changes: ShareChanges | null; recipients: ShareRecipient[] }

@@ -45,12 +45,21 @@ const outgoing: Record<string, ShareOwner & { lastFolders: string[] }> = {
 let identity: { username: string } | null = null;
 let onboarded = false;
 
+const file = (name: string, size: number) => ({ name, folder: false, files: 1, size, default_on: name.startsWith("config") || name.startsWith("kubejs") });
+const dir = (name: string, children: any[], on = false): any => ({
+  name, folder: true, files: children.reduce((n, c) => n + c.files, 0), size: children.reduce((n, c) => n + c.size, 0), default_on: on, children,
+});
 const entries = (id: string) => [
-  { name: "config", folder: true, files: id === "survival" ? 42 : 12, size: 184_000, default_on: true },
-  { name: "kubejs", folder: true, files: 6, size: 21_000, default_on: true },
-  { name: "options.txt", folder: false, files: 1, size: 5_400, default_on: false },
-  { name: "servers.dat", folder: false, files: 1, size: 700, default_on: false },
-  { name: "saves", folder: true, files: 380, size: 48_000_000, default_on: false },
+  dir("config", [
+    dir("config/sodium", [file("config/sodium/options.json", 2_100), file("config/sodium/mixins.properties", 400)], true),
+    dir("config/xaero", [dir("config/xaero/minimap", [file("config/xaero/minimap/settings.txt", 9_800)], true), file("config/xaero/world-map.txt", 3_100)], true),
+    ...Array.from({ length: id === "survival" ? 6 : 3 }, (_, i) => file(`config/mod${i + 1}.toml`, 1_200 + i * 300)),
+  ], true),
+  dir("kubejs", [dir("kubejs/server_scripts", [file("kubejs/server_scripts/recipes.js", 14_000)], true), file("kubejs/README.txt", 700)], true),
+  file("options.txt", 5_400),
+  file("servers.dat", 700),
+  { ...dir("saves", [dir("saves/Survival World", [file("saves/Survival World/level.dat", 40_000_000)]), dir("saves/Creative", [file("saves/Creative/level.dat", 8_000_000)])]),
+    children: [{ name: "saves/Survival World", folder: true, files: 300, size: 40_000_000, default_on: false }, { name: "saves/Creative", folder: true, files: 80, size: 8_000_000, default_on: false }] },
 ];
 
 export function sharingHandlers(ctx: { instances: any[]; content: Record<string, any[]>; emit: (ev: string, p: unknown) => void }): Record<string, (a: any) => unknown> {
