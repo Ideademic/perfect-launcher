@@ -115,11 +115,6 @@ export function sourceHandlers(ctx: { instances: any[]; content: Record<string, 
 
     install_modpack: async ({ source }) => { await wait(2000); return { instance: ctx.instances[0], manual: [], pending: [], missing_sources: [], source }; },
     import_modpack_file: () => importPack("Server Pack (imported)"),
-    import_modpack_bytes: async (bytes: Uint8Array) => {
-      if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw "The received pack is empty.";
-      if (new TextDecoder().decode(bytes.slice(0, 14)) !== "PK-mock-mrpack") throw "That file isn't a Modrinth (.mrpack) or CurseForge modpack.";
-      return importPack("Received pack");
-    },
 
     export_options: ({ id }) => {
       const prefs = exportPrefs[id];
@@ -147,7 +142,7 @@ export function sourceHandlers(ctx: { instances: any[]; content: Record<string, 
       await wait(900);
       const skipped = (ctx.content[id] ?? []).some((c) => c.source === "curseforge" && selection.items[c.path] !== "skip")
         ? [{ title: "Just Enough Items", reason: "The author only allows downloads from CurseForge's website", url: "https://www.curseforge.com/projects/238222" }] : [];
-      return { path: path ?? `/cache/exports/${id}.mrpack`, size: 6 * 1024 * 1024, skipped };
+      return { path, size: 6 * 1024 * 1024, skipped };
     },
   };
 }

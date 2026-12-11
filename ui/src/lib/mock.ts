@@ -3,6 +3,7 @@ import { mockSkinFor, skinHandlers } from "./mockSkinHandlers";
 import { mockPending, sourceHandlers } from "./mockSources";
 import { toolHandlers } from "./mockSourceTool";
 import { browseHandlers } from "./mockBrowse";
+import { sharingHandlers } from "./mockSharing";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
@@ -11,6 +12,8 @@ let settings = {
   accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
   close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null,
   auto_check_updates: true, language: null as string | null,
+  share_relays: ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://offchain.pub", "wss://relay.nostr.net"],
+  share_servers: ["https://nostr.download", "https://blossom.yakihonne.com", "https://blossom.ditto.pub", "https://files.sovbit.host", "https://blossom.data.haus"],
 };
 const now = Date.now();
 let instances: any[] = [
@@ -249,7 +252,6 @@ const lastCrash: Record<string, unknown> = {};
 const crashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 
 let javaInstalled = false;
-const MOCK_PACK_SIZE = 6 * 1024 * 1024;
 const images: Record<string, string> = {};
 const browse = browseHandlers({ instances: () => instances, content });
 const handlers: Record<string, (a: any) => unknown> = {
@@ -449,12 +451,6 @@ const handlers: Record<string, (a: any) => unknown> = {
   content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
   remove_content: ({ id, source, project }) => { contentUnlocked(id); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   // Fake pack bytes: a recognisable header, then filler, so P2P can be tried between two tabs.
-  export_bytes: () => {
-    const b = new Uint8Array(MOCK_PACK_SIZE);
-    b.set(new TextEncoder().encode("PK-mock-mrpack"));
-    for (let i = 14; i < b.length; i++) b[i] = i % 251;
-    return b.buffer;
-  },
   retarget_plan: async ({ id, minecraft, loader }) => { await new Promise((r) => setTimeout(r, 900)); return retargetPlan(id, minecraft, loader); },
   retarget_apply: async ({ id, minecraft, loader, options }) => {
     const plan = retargetPlan(id, minecraft, loader);
@@ -515,6 +511,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   reveal_shortcut: () => {},
   ...sourceHandlers({ instances, content }),
+  ...sharingHandlers({ instances, content, emit }),
   ...toolHandlers(emit),
   ...skinHandlers(
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",

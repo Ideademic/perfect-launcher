@@ -24,7 +24,13 @@
   let s = $derived(app.settings!);
   let scheme = $state(app.settings!.scheme);
   $effect(() => { if (scheme !== s.scheme) saveSettings({ scheme }); });
-  let advanced = $state(false);
+  // Sharing's settings (friends, keys, relays) load when their tab opens.
+  const loadSharing = () => import("../components/SharingSettings.svelte");
+  const tabs = () => [
+    { value: "general" as const, label: t("settings.tabGeneral") }, { value: "appearance" as const, label: t("settings.tabAppearance") },
+    { value: "game" as const, label: t("settings.tabGame") }, { value: "sources" as const, label: t("settings.tabSources") },
+    { value: "sharing" as const, label: t("settings.tabSharing") }, { value: "advanced" as const, label: t("settings.advanced") },
+  ];
   /** Switch the UI right away (the catalog loads first), then remember the choice. */
   async function chooseLanguage(v: string) {
     const language = v === "system" ? null : v;
@@ -36,104 +42,112 @@
 <div class="page">
   <header data-tauri-drag-region><m3e-heading variant="headline" size="large" emphasized>{t("settings.title")}</m3e-heading></header>
 
+  <div class="tabs"><Choice bind:value={app.settingsTab} label={t("settings.section")} options={tabs()} /></div>
+
   <div class="body">
-    <section>
-      <h3>{t("settings.look")}</h3>
-      <Field label={t("settings.language")} hint={t("settings.languageHint")}>
-        <select value={s.language ?? "system"} onchange={(e) => chooseLanguage((e.target as HTMLSelectElement).value)}>
-          <option value="system">{t("settings.languageSystem", { name: nativeName(systemLocale()) })}</option>
-          {#each LOCALES as l}
-            <option value={l} lang={l}>{nativeName(l)}{l === "en-US" ? "" : ` · ${LANGUAGE_NAMES[l].english}`}</option>
-          {/each}
-        </select>
-      </Field>
-      <Field label={t("settings.accentColor")}>
-        <div class="swatches">
-          {#each swatches as c}
-            <button class="swatch" class:on={s.accent.toLowerCase() === c} style:background={c} aria-label={t("settings.accentSwatch", { color: c })} onclick={() => saveSettings({ accent: c })}>
-              {#if s.accent.toLowerCase() === c}<m3e-icon variant="rounded" name="check"></m3e-icon>{/if}
-            </button>
-          {/each}
-          <label class="swatch custom" style:background={swatches.includes(s.accent.toLowerCase()) ? undefined : s.accent} title={t("settings.customColor")}>
-            <m3e-icon variant="rounded" name="palette"></m3e-icon>
-            <input type="color" value={s.accent} oninput={(e) => saveSettings({ accent: (e.target as HTMLInputElement).value })} />
-          </label>
+    {#if app.settingsTab === "general"}
+      <section>
+        <Field label={t("settings.language")} hint={t("settings.languageHint")}>
+          <select value={s.language ?? "system"} onchange={(e) => chooseLanguage((e.target as HTMLSelectElement).value)}>
+            <option value="system">{t("settings.languageSystem", { name: nativeName(systemLocale()) })}</option>
+            {#each LOCALES as l}
+              <option value={l} lang={l}>{nativeName(l)}{l === "en-US" ? "" : ` · ${LANGUAGE_NAMES[l].english}`}</option>
+            {/each}
+          </select>
+        </Field>
+      </section>
+      <section>
+        <h3>{t("settings.storage")}</h3>
+        <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>{showInFiles()}</m3e-button></div>
+      </section>
+      <section>
+        <h3>{t("settings.updates")}</h3>
+        <div class="row">
+          <span>Perfect Launcher {updater.current}
+            {#if updater.available}<span class="note"> · {t("settings.versionAvailable", { version: updater.available.version })}</span>{/if}</span>
+          {#if updater.mode === "flatpak"}
+            <span class="note">{#each t("settings.updatedByFlatpak", { command: "\u0000" }).split("\u0000") as part, i}{#if i}<code>flatpak update</code>{/if}{part}{/each}</span>
+          {:else if updater.mode === "package"}
+            <span class="note">{t("settings.updatedByPackageManager")}</span>
+          {:else if updater.available}
+            <m3e-button variant="filled" size="small" disabled={updater.phase !== "idle"} onclick={updateAndRestart}>
+              {updater.phase === "downloading" ? t("settings.downloading") : updater.phase === "waiting" ? t("settings.installsAfterGame") : updater.phase === "installing" ? t("settings.installing") : t("settings.updateAndRestart")}
+            </m3e-button>
+          {:else}
+            <m3e-button variant="outlined" size="small" disabled={updater.checking} onclick={() => checkForUpdates()}>{updater.checking ? t("settings.checking") : t("settings.checkForUpdates")}</m3e-button>
+          {/if}
         </div>
-      </Field>
-      <Field label={t("settings.theme")}>
-        <Choice bind:value={scheme} label={t("settings.theme")} options={[{ value: "auto", label: t("settings.themeSystem") }, { value: "light", label: t("settings.themeLight") }, { value: "dark", label: t("settings.themeDark") }]} />
-      </Field>
-    </section>
-
-    <section>
-      <h3>{t("settings.game")}</h3>
-      <MemorySlider label={t("settings.defaultMemory")} value={s.memory_mb} onchange={(v) => saveSettings({ memory_mb: v })}
-                    hint={t("settings.memoryHint")} />
-      <WindowSize value={s.resolution} onchange={(v) => saveSettings({ resolution: v })} defaultLabel={t("settings.minecraftDefault")} />
-      <label class="row"><span>{t("settings.hideWhilePlaying")}</span>
-        <input type="checkbox" class="switch" checked={s.close_on_launch} onchange={(e) => saveSettings({ close_on_launch: (e.target as HTMLInputElement).checked })} /></label>
-      <label class="row"><span>{t("settings.showSnapshots")}</span>
-        <input type="checkbox" class="switch" checked={s.show_snapshots} onchange={(e) => saveSettings({ show_snapshots: (e.target as HTMLInputElement).checked })} /></label>
-    </section>
-
-    <section>
-      <h3>{t("settings.java")}</h3>
-      <p class="note">{t("settings.javaNote", { computer: thisComputer() })}</p>
-      <JavaPicker value={s.java_path} onchange={(v) => saveSettings({ java_path: v })} label={t("settings.javaForAll")}
-                  hint={t("settings.javaForAllHint")} />
-      {#if javas === null}
-        <m3e-loading-indicator></m3e-loading-indicator>
-      {:else if javas.length === 0}
-        <p class="note">{t("settings.noJava")}</p>
-      {:else}
-        <ul class="javas">
-          {#each javas as j}
-            <li>
-              <span class="major">{j.major}</span>
-              <span class="jinfo"><b>{j.vendor ?? "Java"} {j.version}</b> <span class="arch">{archLabel(j.arch)}</span><span class="path">{j.home}</span></span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <label class="row"><span>{t("settings.autoDownloadJava")}</span>
-        <input type="checkbox" class="switch" checked={s.auto_download_java} onchange={(e) => saveSettings({ auto_download_java: (e.target as HTMLInputElement).checked })} /></label>
-    </section>
-
-    <SourcesSettings />
-
-    <section>
-      <h3>{t("settings.storage")}</h3>
-      <div class="row"><span class="path">{dataDir}</span><m3e-button variant="outlined" size="small" onclick={() => openPath(dataDir)}>{showInFiles()}</m3e-button></div>
-    </section>
-
-    <section>
-      <h3>{t("settings.updates")}</h3>
-      <div class="row">
-        <span>Perfect Launcher {updater.current}
-          {#if updater.available}<span class="note"> · {t("settings.versionAvailable", { version: updater.available.version })}</span>{/if}</span>
-        {#if updater.mode === "flatpak"}
-          <span class="note">{#each t("settings.updatedByFlatpak", { command: "\u0000" }).split("\u0000") as part, i}{#if i}<code>flatpak update</code>{/if}{part}{/each}</span>
-        {:else if updater.mode === "package"}
-          <span class="note">{t("settings.updatedByPackageManager")}</span>
-        {:else if updater.available}
-          <m3e-button variant="filled" size="small" disabled={updater.phase !== "idle"} onclick={updateAndRestart}>
-            {updater.phase === "downloading" ? t("settings.downloading") : updater.phase === "waiting" ? t("settings.installsAfterGame") : updater.phase === "installing" ? t("settings.installing") : t("settings.updateAndRestart")}
-          </m3e-button>
-        {:else}
-          <m3e-button variant="outlined" size="small" disabled={updater.checking} onclick={() => checkForUpdates()}>{updater.checking ? t("settings.checking") : t("settings.checkForUpdates")}</m3e-button>
+        {#if updater.mode === "auto"}<label class="row"><span>{t("settings.autoCheckUpdates")}</span>
+          <input type="checkbox" class="switch" checked={s.auto_check_updates} onchange={(e) => saveSettings({ auto_check_updates: (e.target as HTMLInputElement).checked })} /></label>{/if}
+        {#if updater.available?.notes}
+          <div class="notes"><b>{t("settings.whatsNew", { version: updater.available.version })}</b>
+            <div>{#each updater.available.notes.split("\n") as line}{#if /^#+\s/.test(line)}<strong>{line.replace(/^#+\s*/, "")}</strong>{:else}{line.replace(/^\s*[-*]\s+/, "• ")}{/if}{"\n"}{/each}</div></div>
         {/if}
-      </div>
-      {#if updater.mode === "auto"}<label class="row"><span>{t("settings.autoCheckUpdates")}</span>
-        <input type="checkbox" class="switch" checked={s.auto_check_updates} onchange={(e) => saveSettings({ auto_check_updates: (e.target as HTMLInputElement).checked })} /></label>{/if}
-      {#if updater.available?.notes}
-        <div class="notes"><b>{t("settings.whatsNew", { version: updater.available.version })}</b>
-          <div>{#each updater.available.notes.split("\n") as line}{#if /^#+\s/.test(line)}<strong>{line.replace(/^#+\s*/, "")}</strong>{:else}{line.replace(/^\s*[-*]\s+/, "• ")}{/if}{"\n"}{/each}</div></div>
-      {/if}
-    </section>
-
-    <section>
-      <button class="adv" onclick={() => (advanced = !advanced)}><m3e-icon variant="rounded" name={advanced ? "expand_less" : "expand_more"}></m3e-icon>{t("settings.advanced")}</button>
-      {#if advanced}
+      </section>
+    {:else if app.settingsTab === "appearance"}
+      <section>
+        <h3>{t("settings.look")}</h3>
+        <Field label={t("settings.accentColor")}>
+          <div class="swatches">
+            {#each swatches as c}
+              <button class="swatch" class:on={s.accent.toLowerCase() === c} style:background={c} aria-label={t("settings.accentSwatch", { color: c })} onclick={() => saveSettings({ accent: c })}>
+                {#if s.accent.toLowerCase() === c}<m3e-icon variant="rounded" name="check"></m3e-icon>{/if}
+              </button>
+            {/each}
+            <label class="swatch custom" style:background={swatches.includes(s.accent.toLowerCase()) ? undefined : s.accent} title={t("settings.customColor")}>
+              <m3e-icon variant="rounded" name="palette"></m3e-icon>
+              <input type="color" value={s.accent} oninput={(e) => saveSettings({ accent: (e.target as HTMLInputElement).value })} />
+            </label>
+          </div>
+        </Field>
+        <Field label={t("settings.theme")}>
+          <Choice bind:value={scheme} label={t("settings.theme")} options={[{ value: "auto", label: t("settings.themeSystem") }, { value: "light", label: t("settings.themeLight") }, { value: "dark", label: t("settings.themeDark") }]} />
+        </Field>
+      </section>
+    {:else if app.settingsTab === "game"}
+      <section>
+        <h3>{t("settings.game")}</h3>
+        <MemorySlider label={t("settings.defaultMemory")} value={s.memory_mb} onchange={(v) => saveSettings({ memory_mb: v })}
+                      hint={t("settings.memoryHint")} />
+        <WindowSize value={s.resolution} onchange={(v) => saveSettings({ resolution: v })} defaultLabel={t("settings.minecraftDefault")} />
+        <label class="row"><span>{t("settings.hideWhilePlaying")}</span>
+          <input type="checkbox" class="switch" checked={s.close_on_launch} onchange={(e) => saveSettings({ close_on_launch: (e.target as HTMLInputElement).checked })} /></label>
+        <label class="row"><span>{t("settings.showSnapshots")}</span>
+          <input type="checkbox" class="switch" checked={s.show_snapshots} onchange={(e) => saveSettings({ show_snapshots: (e.target as HTMLInputElement).checked })} /></label>
+      </section>
+      <section>
+        <h3>{t("settings.java")}</h3>
+        <p class="note">{t("settings.javaNote", { computer: thisComputer() })}</p>
+        <JavaPicker value={s.java_path} onchange={(v) => saveSettings({ java_path: v })} label={t("settings.javaForAll")}
+                    hint={t("settings.javaForAllHint")} />
+        {#if javas === null}
+          <m3e-loading-indicator></m3e-loading-indicator>
+        {:else if javas.length === 0}
+          <p class="note">{t("settings.noJava")}</p>
+        {:else}
+          <ul class="javas">
+            {#each javas as j}
+              <li>
+                <span class="major">{j.major}</span>
+                <span class="jinfo"><b>{j.vendor ?? "Java"} {j.version}</b> <span class="arch">{archLabel(j.arch)}</span><span class="path">{j.home}</span></span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <label class="row"><span>{t("settings.autoDownloadJava")}</span>
+          <input type="checkbox" class="switch" checked={s.auto_download_java} onchange={(e) => saveSettings({ auto_download_java: (e.target as HTMLInputElement).checked })} /></label>
+      </section>
+    {:else if app.settingsTab === "sources"}
+      <SourcesSettings />
+    {:else if app.settingsTab === "sharing"}
+      {#await loadSharing()}
+        <m3e-loading-indicator></m3e-loading-indicator>
+      {:then { default: SharingSettings }}
+        <SharingSettings />
+      {/await}
+    {:else}
+      <section>
+        <h3>{t("settings.advanced")}</h3>
         <Field label={t("settings.extraJavaArgs")} hint={t("settings.extraJavaArgsHint")}>
           <input value={s.jvm_args.join(" ")} placeholder="-XX:+UseZGC" onchange={(e) => saveSettings({ jvm_args: (e.target as HTMLInputElement).value.split(/\s+/).filter(Boolean) })} />
         </Field>
@@ -147,14 +161,15 @@
           <span class="tool"><span>{t("settings.sourceTool")}</span><span class="note">{t("settings.sourceToolHint")}</span></span>
           <m3e-button variant="outlined" size="small" onclick={() => api.openSourceTool().catch((e) => toast(String(e), true))}>{t("common.open")}</m3e-button>
         </div>
-      {/if}
-    </section>
+      </section>
+    {/if}
   </div>
 </div>
 
 <style>
   .page { height: 100%; overflow: auto; }
   header { padding: 28px 28px 12px; }
+  .tabs { padding: 0 28px 16px; max-width: 680px; }
   .body { padding: 0 28px 40px; display: flex; flex-direction: column; gap: 16px; max-width: 680px; }
   section { display: flex; flex-direction: column; gap: 18px; padding: 20px; border-radius: 28px; background: var(--md-sys-color-surface-container-low); }
   h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--md-sys-color-primary); }
@@ -180,5 +195,4 @@
   .notes { font-size: 14px; padding: 12px 14px; border-radius: 16px; background: var(--md-sys-color-surface-container); max-height: 240px; overflow: auto; }
   .notes div { white-space: pre-wrap; margin-top: 6px; color: var(--md-sys-color-on-surface-variant); user-select: text; }
   .tool { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .adv { display: flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; font-size: 16px; background: none; border: 0; padding: 0; cursor: pointer; color: var(--md-sys-color-primary); }
 </style>

@@ -43,7 +43,23 @@ export const app = $state({
   accountsOpen: false,
   /** A clock that ticks every 20 s, for live durations. */
   now: Date.now(),
+  /** Sharing with friends: identity, friends and the packs they shared (null until loaded). */
+  sharing: null as import("./api").SharingOverview | null,
+  /** A shared pack's update popup; `play`: it came from Play, which continues after. */
+  shareUpdate: null as { id: string; play: boolean; quickPlay: QuickPlay | null } | null,
+  /** The "share with friends" setup dialog is open (first launch, or asked for). */
+  sharingSetup: false,
+  /** Settings' open tab. */
+  settingsTab: "general" as "general" | "appearance" | "game" | "sources" | "sharing" | "advanced",
 });
+
+/** Reload the sharing overview (on start and whenever the backend says it changed). */
+export async function refreshSharing() {
+  try { app.sharing = await api.sharingOverview(); } catch { /* sharing is optional; the rest works without it */ }
+}
+
+/** The pack a friend shared that instance `id` was made from, if any. */
+export const receivedShare = (id: string) => app.sharing?.incoming.find((i) => i.instance === id) ?? null;
 setInterval(() => (app.now = Date.now()), 20000);
 
 /** Open Browse filtering for instance `id` (its Minecraft version and loader); installs go straight into it. */
@@ -103,7 +119,9 @@ export async function saveSettings(patch: Partial<Settings>) {
 const lastQuickPlay: Record<string, QuickPlay | null> = {};
 
 /** Start an instance; with `quickPlay`, straight into a world or server. */
-export async function launch(id: string, quickPlay: QuickPlay | null = null) {
+export async function launch(id: string, quickPlay: QuickPlay | null = null, askShareUpdate = true) {
+  // A friend pushed an update to this shared pack: ask first (the popup plays afterwards).
+  if (askShareUpdate && receivedShare(id)?.update === "ask") { app.shareUpdate = { id, play: true, quickPlay }; return; }
   lastQuickPlay[id] = quickPlay;
   app.progress[id] = { instance: id, stage: "metadata", done: 0, total: 0 };
   app.logs[id] = [];
@@ -153,6 +171,8 @@ export async function init() {
   });
   // Shortcuts start (or reach) the app with `--launch <id>`; play it as if Play was clicked.
   listen("launch-request", () => handleLaunchRequests());
+  listen("sharing-changed", () => refreshSharing());
+  refreshSharing().then(() => { if (app.sharing?.onboarding) app.sharingSetup = true; });
   handleLaunchRequests();
   listen<GameExit>("game-exit", ({ instance, crashed, code, crash }) => {
     app.running = app.running.filter((i) => i !== instance);

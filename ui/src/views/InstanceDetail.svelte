@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, loaderLabel, openPath, type Instance } from "../lib/api";
-  import { app, toast, launch, refreshInstances, stopGame, playtime } from "../lib/state.svelte";
+  import { app, toast, launch, refreshInstances, stopGame, playtime, receivedShare } from "../lib/state.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import IconPicker from "../components/IconPicker.svelte";
   import Choice from "../components/Choice.svelte";
@@ -11,6 +11,8 @@
   import SettingsTab from "./instance/SettingsTab.svelte";
   import WorldsTab from "./instance/WorldsTab.svelte";
   import ScreenshotsTab from "./instance/ScreenshotsTab.svelte";
+  // Sharing (friends, Nostr) is only needed when its tab opens.
+  const loadSharingTab = () => import("./instance/SharingTab.svelte");
   import { addShortcut, destinationLabel, shortcutOptions } from "../lib/shortcuts";
   import { t } from "../lib/i18n/index.svelte";
   import CrashPanel from "./instance/CrashPanel.svelte";
@@ -19,7 +21,7 @@
   import { showInFiles } from "../lib/platform";
 
   let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
-  type Tab = "content" | "worlds" | "screenshots" | "logs" | "settings";
+  type Tab = "content" | "worlds" | "screenshots" | "logs" | "sharing" | "settings";
   // Each instance remembers its tab for the session.
   let tab = $derived((app.instanceTabs[instance.id] as Tab | undefined) ?? "content");
   const setTab = (next: Tab) => (app.instanceTabs[instance.id] = next);
@@ -34,7 +36,8 @@
   });
   let played = $derived(playtime(instance.playtime_secs));
   let pickingIcon = $state(false);
-  let exporting = $state<"mrpack" | "p2p" | null>(null);
+  let exporting = $state(false);
+  let shared = $derived(receivedShare(instance.id));
   let retargeting = $state(false);
   let reload = $state(0); // bumps to remount the tabs after a version change
   const duplicate = () => duplicateInstance(instance);
@@ -46,8 +49,8 @@
     if (!a || a.id !== instance.id) return;
     app.instanceAction = null;
     if (a.action === "retarget") retargeting = true;
-    else if (a.action === "export-mrpack") exporting = "mrpack";
-    else if (a.action === "export-p2p") exporting = "p2p";
+    else if (a.action === "export-mrpack") exporting = true;
+    else if (a.action === "share") setTab("sharing");
     else if (a.action === "delete") deleting = true;
     else if (a.action === "icon") pickingIcon = true;
   });
@@ -83,13 +86,11 @@
       <m3e-button variant="filled" size="medium" disabled={!!app.progress[instance.id]} onclick={() => launch(instance.id)}><m3e-icon variant="rounded" slot="icon" name="play_arrow" filled></m3e-icon>{t("common.play")}</m3e-button>
     {/if}
     <m3e-button variant="outlined" size="medium" onclick={folder} title={showInFiles()}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("instance.folder")}</m3e-button>
-    <m3e-button variant="outlined" size="medium">
-      <m3e-menu-trigger for="export-menu"><m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>{t("library.export")}</m3e-menu-trigger>
-    </m3e-button>
-    <m3e-menu id="export-menu">
-      <m3e-menu-item onclick={() => (exporting = "mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
-      <m3e-menu-item onclick={() => (exporting = "p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.exportP2p")}</m3e-menu-item>
-    </m3e-menu>
+    {#if shared?.update === "ask" && !running}
+      <m3e-button variant="tonal" size="medium" onclick={() => (app.shareUpdate = { id: instance.id, play: false, quickPlay: null })} title={t("sharing.tab.updateFrom", { name: shared.from_name })}>
+        <m3e-icon variant="rounded" slot="icon" name="update"></m3e-icon>{t("sharing.tab.updateAvailable")}
+      </m3e-button>
+    {/if}
     <m3e-icon-button aria-label={t("instance.moreActions")} title={t("common.more")}>
       <m3e-menu-trigger for="instance-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
     </m3e-icon-button>
@@ -117,7 +118,7 @@
     <CrashPanel {instance} crash={app.crashes[instance.id]!} onchange={() => { if (tab === "content") reload++; }} />
   {/if}
 
-  <Choice bind:value={() => tab, setTab} label={t("instance.section")} options={[{ value: "content", label: t("instance.tabContent") }, { value: "worlds", label: t("instance.tabWorlds") }, { value: "screenshots", label: t("instance.tabScreenshots") }, { value: "logs", label: t("instance.tabLog") }, { value: "settings", label: t("instance.tabSettings") }]} />
+  <Choice bind:value={() => tab, setTab} label={t("instance.section")} options={[{ value: "content", label: t("instance.tabContent") }, { value: "worlds", label: t("instance.tabWorlds") }, { value: "screenshots", label: t("instance.tabScreenshots") }, { value: "logs", label: t("instance.tabLog") }, { value: "sharing", label: t("instance.tabSharing") }, { value: "settings", label: t("instance.tabSettings") }]} />
 
   {#key `${instance.id}:${reload}`}
     {#if tab === "content"}
@@ -128,6 +129,12 @@
       <ScreenshotsTab {instance} />
     {:else if tab === "logs"}
       <LogTab {instance} />
+    {:else if tab === "sharing"}
+      {#await loadSharingTab()}
+        <div class="loading"><m3e-loading-indicator></m3e-loading-indicator></div>
+      {:then { default: SharingTab }}
+        <SharingTab {instance} />
+      {/await}
     {:else}
       <SettingsTab {instance} onpickicon={() => (pickingIcon = true)} onchangeversion={() => (retargeting = true)} />
     {/if}
@@ -147,7 +154,7 @@
 {/if}
 {#if exporting}
   {#key instance.id}
-    <ExportDialog {instance} mode={exporting} onclose={() => (exporting = null)} />
+    <ExportDialog {instance} onclose={() => (exporting = false)} />
   {/key}
 {/if}
 
@@ -172,6 +179,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { font-size: 12px; font-weight: 500; white-space: nowrap; padding: 4px 10px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  .loading { display: grid; place-items: center; padding: 32px; }
   :global(.switch:checked) { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); }
   :global(.switch:checked)::after { left: 22px; width: 24px; height: 24px; background: var(--md-sys-color-on-primary); }
 </style>

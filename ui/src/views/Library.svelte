@@ -1,18 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { app, launch, timeAgo, stageLabel, stopGame, runningFor, refreshInstances, toast } from "../lib/state.svelte";
+  import { app, launch, timeAgo, stageLabel, stopGame, runningFor, refreshInstances, toast, receivedShare } from "../lib/state.svelte";
+  import { acceptShare, declineShare, friendName, shareBusy } from "../lib/shareActions.svelte";
   import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
   import { duplicateInstance, openInstanceFolder, packReady, requestAction } from "../lib/instanceActions";
   import { addShortcut, destinationLabel, shortcutOptions } from "../lib/shortcuts";
   import { t } from "../lib/i18n/index.svelte";
-  import ReceiveDialog from "../components/ReceiveDialog.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import NewInstance from "./NewInstance.svelte";
   import InstanceDetail from "./InstanceDetail.svelte";
   import { reviewImport } from "../lib/sources.svelte";
 
   let creating = $state(false);
-  let receiving = $state(false);
   let importing = $state(false);
 
   async function importFile() {
@@ -58,6 +57,8 @@
   let query = $state("");
   let filtered = $derived(app.instances.filter((i) => i.name.toLowerCase().includes(query.trim().toLowerCase())).sort(compare));
   let selected = $derived(app.instances.find((i) => i.id === app.selected) ?? null);
+  /** Packs friends shared that wait for Accept or Decline. */
+  let offers = $derived((app.sharing?.incoming ?? []).filter((i) => i.status === "pending"));
 
   function subtitle(i: Instance) {
     const loader = i.loader.kind === "vanilla" ? t("common.vanilla") : `${loaderLabel[i.loader.kind]} ${i.loader.version ?? ""}`;
@@ -119,12 +120,30 @@
       </m3e-button>
       <m3e-menu id="import-menu">
         <m3e-menu-item onclick={importFile}><m3e-icon variant="rounded" slot="icon" name="folder_zip"></m3e-icon>{t("library.importMrpack")}</m3e-menu-item>
-        <m3e-menu-item onclick={() => (receiving = true)}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.importP2p")}</m3e-menu-item>
       </m3e-menu>
       <m3e-button variant="filled" size="medium" onclick={() => (creating = true)}>
         <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>{t("library.newInstance")}
       </m3e-button>
     </header>
+
+    {#if offers.length}
+      <div class="offers" aria-label={t("sharing.library.offers")}>
+        {#each offers as o (o.share_id + o.from)}
+          {@const busy = shareBusy[o.share_id]}
+          <div class="row offer">
+            <span class="ghost"><m3e-icon variant="rounded" name="deployed_code"></m3e-icon></span>
+            <div class="text">
+              <div class="name"><span class="nm">{o.name}</span><span class="badge new">{t("sharing.library.new")}</span></div>
+              <div class="sub">{t("sharing.library.from", { name: friendName(o.from_name) })} · {o.minecraft} · {o.loader}</div>
+            </div>
+            <m3e-button variant="text" size="small" disabled={!!busy} onclick={() => declineShare(o)}>{t("sharing.library.decline")}</m3e-button>
+            <m3e-button variant="tonal" size="small" disabled={!!busy} onclick={() => acceptShare(o)}>
+              {#if busy === "accept"}{t("sharing.library.accepting")}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{t("sharing.library.accept")}{/if}
+            </m3e-button>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     {#if app.instances.length === 0}
       <div class="empty">
@@ -145,6 +164,7 @@
           {@const progress = app.progress[inst.id]}
           {@const running = app.running.includes(inst.id)}
           {@const ups = app.updateCounts[inst.id] ?? 0}
+          {@const shareUp = receivedShare(inst.id)?.update === "ask"}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="row" class:active={app.selected === inst.id} class:drop-target={app.dropTarget === inst.id} data-instance={inst.id} oncontextmenu={(e) => openContext(e, inst)}>
             <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={t("library.openInstance", { name: inst.name })}></button>
@@ -154,6 +174,7 @@
                 <span class="nm">{inst.name}</span>
                 {#if inst.pinned}<m3e-icon variant="rounded" name="keep" filled class="pin" title={t("library.pinned")}></m3e-icon>{/if}
                 {#if ups && !progress && !running}<span class="badge" title={t("library.updatesAvailable")}>{t("library.updates", { count: ups })}</span>{/if}
+                {#if shareUp && !progress && !running}<span class="badge share" title={t("sharing.library.updateHint")}>{t("sharing.tab.updateAvailable")}</span>{/if}
               </div>
               <div class="sub">
                 {#if progress}
@@ -208,10 +229,8 @@
         <m3e-menu-trigger for="row-shortcut-menu">{t("library.addShortcut")}</m3e-menu-trigger>
       </m3e-menu-item>
     {/if}
-    <m3e-menu-item>
-      <m3e-icon variant="rounded" slot="icon" name="ios_share"></m3e-icon>
-      <m3e-menu-trigger for="row-export-menu">{t("library.export")}</m3e-menu-trigger>
-    </m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "share")}><m3e-icon variant="rounded" slot="icon" name="group"></m3e-icon>{t("sharing.library.shareMenu")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
     <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
   {/if}
 </m3e-menu>
@@ -222,16 +241,9 @@
     </m3e-menu-item>
   {/each}
 </m3e-menu>
-<m3e-menu id="row-export-menu">
-  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
-  <m3e-menu-item onclick={() => ctx && requestAction(ctx, "export-p2p")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("library.exportP2p")}</m3e-menu-item>
-</m3e-menu>
 
 {#if creating}
   <NewInstance onclose={() => (creating = false)} />
-{/if}
-{#if receiving}
-  <ReceiveDialog onclose={() => (receiving = false)} />
 {/if}
 
 <style>
@@ -263,6 +275,14 @@
   .name { font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pin { --m3e-icon-size: 16px; color: var(--md-sys-color-primary); flex: none; }
+  .offers { display: flex; flex-direction: column; gap: 4px; padding: 4px 16px 0; }
+  .row.offer { background: var(--md-sys-color-surface-container-low); border: 1px dashed var(--md-sys-color-outline-variant); }
+  .row.offer > * { pointer-events: auto; }
+  .row.offer .text { opacity: .62; }
+  .ghost { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; flex: none; opacity: .55;
+    background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
+  .badge.new { opacity: 1; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+  .badge.share { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
   .badge { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .sub { font-size: 14px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 6px; }
   .live { width: 8px; height: 8px; border-radius: 50%; background: var(--md-sys-color-primary); animation: pulse 1.4s infinite; }
