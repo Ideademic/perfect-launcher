@@ -3,13 +3,19 @@
   import { api, buildLabel, type HorizonBuildList, type HorizonStatus, type Instance } from "../../lib/api";
   import { app, refreshInstances, toast } from "../../lib/state.svelte";
   import Field from "../../components/Field.svelte";
-  import { formatGb, t } from "../../lib/i18n/index.svelte";
+  import { formatBytes, formatDuration, t } from "../../lib/i18n/index.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let status = $state<HorizonStatus | null>(null);
   let list = $state<HorizonBuildList | null>(null);
   let saving = $state(false);
   const busy = $derived(app.running.includes(instance.id) || !!app.progress[instance.id]);
+
+  const dur = (secs: number) => (secs < 90 ? t("horizon.seconds", { n: String(Math.max(1, Math.round(secs))) }) : formatDuration(secs));
+  const open = (rebuild: boolean) => { app.nativeRebuild = rebuild; app.nativeBuild = instance.id; };
+  // The dialog changes what's built: read the status again once it closes.
+  let wasOpen = false;
+  $effect(() => { const o = app.nativeBuild === instance.id; if (wasOpen && !o) load(); wasOpen = o; });
 
   async function load() {
     try { [status, list] = await Promise.all([api.horizonStatus(instance.id), api.horizonBuilds()]); }
@@ -55,13 +61,20 @@
       <div class="vlabel">{t("horizon.nativeMods")}</div>
       <ul>{#each n.mods as m (m.path)}<li>{m.title}</li>{/each}</ul>
       <p class="hint">
-        {n.refusal ?? (n.built ? t("horizon.nativeBuilt") : t("horizon.nativeNotBuilt"))}
-        {#if n.disk}{" "}{t("horizon.nativeDisk", { size: formatGb(n.disk / 1024 / 1024, 1) })}{/if}
+        {n.built ? (n.last_secs ? t("horizon.nativeBuiltTook", { time: dur(n.last_secs) }) : t("horizon.nativeBuilt")) : t("horizon.nativeNotBuilt")}
+        {#if n.disk}{" "}{t("horizon.nativeDisk", { size: formatBytes(n.disk) })}{/if}
       </p>
-      {#if !n.built && !n.refusal}
-        <m3e-button variant="tonal" size="small" disabled={busy} onclick={() => (app.nativeBuild = instance.id)}>
-          <m3e-icon variant="rounded" slot="icon" name="build"></m3e-icon>{t("horizon.buildNow")}</m3e-button>
-      {/if}
+      {#if n.built && n.left_out.length}<p class="hint warn">{t("horizon.nativeLeftOut", { mods: n.left_out.join(", ") })}</p>{/if}
+      {#if !n.prerequisites.ok}<p class="hint">{n.prerequisites.advice}</p>{/if}
+      <div class="buttons">
+        {#if !n.built}
+          <m3e-button variant="tonal" size="small" disabled={busy && !n.building} onclick={() => open(false)}>
+            <m3e-icon variant="rounded" slot="icon" name="build"></m3e-icon>{n.building ? t("horizon.building") : t("horizon.buildNow")}</m3e-button>
+        {:else}
+          <m3e-button variant="text" size="small" disabled={busy} onclick={() => open(true)}>
+            <m3e-icon variant="rounded" slot="icon" name="refresh"></m3e-icon>{t("horizon.rebuild")}</m3e-button>
+        {/if}
+      </div>
     </div>
   {/if}
 </div>
@@ -73,4 +86,6 @@
   .native { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
   ul { margin: 0; padding-left: 20px; font-size: 14px; }
   .hint { margin: 0; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+  .warn { color: var(--md-sys-color-error); }
+  .buttons { display: flex; gap: 8px; }
 </style>

@@ -100,16 +100,19 @@ pub fn add_file(paths: &Paths, inst: &Instance, src: &Path, kind: Kind) -> Resul
     let horizon = inst.loader.kind == crate::instance::LoaderKind::Horizon;
     if horizon_file && !horizon { return Err(Error::Other(format!("{name} is for Horizon, not Minecraft: Java Edition. Add it to a Horizon instance."))); }
     if horizon && kind == Kind::Mod && !horizon_file { return Err(Error::Other(format!("{name} is a Java mod: Horizon can't load it."))); }
-    let rel = format!("{}/{name}", kind.folder_in(inst));
+    // A native mod goes where Horizon builds it from (`horizon-native-mods/`).
+    let native = horizon && kind == Kind::Mod && crate::horizon::hmod::read_manifest(src).is_ok_and(|m| m.is_native());
+    let folder = kind.folder_for_file(inst, native);
+    let rel = format!("{folder}/{name}");
     check_content_path(&rel)?;
     let game = inst.game_dir(paths);
     let dest = game.join(&rel);
     let taken = |p: &str| game.join(p).exists();
     if taken(&rel) || taken(&format!("{rel}.disabled")) {
-        return Err(Error::Other(format!("{name} is already in {}.", kind.folder_in(inst))));
+        return Err(Error::Other(format!("{name} is already in {folder}.")));
     }
     if Manifest::load(paths, inst).items.iter().any(|i| i.path == rel) {
-        return Err(Error::Other(format!("{name} is already in {}.", kind.folder_in(inst))));
+        return Err(Error::Other(format!("{name} is already in {folder}.")));
     }
     crate::paths::ensure_parent(&dest).at(&dest)?;
     if src.is_dir() { copy_dir(src, &dest)?; } else { std::fs::copy(src, &dest).at(&dest)?; }

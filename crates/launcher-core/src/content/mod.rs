@@ -102,10 +102,15 @@ impl Kind {
     }
     /// The folder for this kind in `inst`.
     pub fn folder_in(&self, inst: &Instance) -> &'static str { self.folder_for(Platform::of(inst.loader.kind)) }
+    /// The folder a file of this kind goes in, in `inst`: Horizon's native mods in
+    /// `horizon-native-mods/` (Horizon builds them into a game of their own).
+    pub fn folder_for_file(&self, inst: &Instance, native: bool) -> &'static str {
+        if native && *self == Kind::Mod && Platform::of(inst.loader.kind) == Platform::Horizon { crate::horizon::hmod::NATIVE_DIR } else { self.folder_in(inst) }
+    }
     /// The kind of a file by its game-dir relative path (a mod when unsure).
     pub fn of_path(path: &str) -> Kind {
         match path.split('/').next() {
-            Some("horizon-mods") => Kind::Mod,
+            Some("horizon-mods") | Some("horizon-native-mods") => Kind::Mod,
             Some("resourcepacks") => Kind::ResourcePack,
             Some("shaderpacks") => Kind::Shader,
             Some("datapacks") => Kind::DataPack,
@@ -473,8 +478,9 @@ impl Manifest {
         let known: HashSet<&str> = self.items.iter().map(|i| i.path.as_str()).collect();
         let mut out = vec![];
         let horizon = Platform::of(inst.loader.kind) == Platform::Horizon;
-        for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
-            let folder = kind.folder_in(inst);
+        let mut folders: Vec<(Kind, &str)> = [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack].into_iter().map(|k| (k, k.folder_in(inst))).collect();
+        if horizon { folders.insert(1, (Kind::Mod, crate::horizon::hmod::NATIVE_DIR)); }
+        for (kind, folder) in folders {
             let Ok(rd) = std::fs::read_dir(game.join(folder)) else { continue };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -556,6 +562,7 @@ pub(crate) fn qualified(source: &Source, r: &str) -> String {
 /// (Horizon only loads mods turned on there). Best effort: the launch does it again.
 pub(crate) fn sync_horizon(paths: &Paths, inst: &Instance) {
     if inst.loader.kind != LoaderKind::Horizon { return; }
+    crate::horizon::native::migrate(paths, inst);
     let game = inst.game_dir(paths);
     let _ = crate::horizon::hmod::sync_enabled(&game, &[]);
     let _ = crate::horizon::hmod::sync_shader(&game);
@@ -577,7 +584,7 @@ impl Manifest {
 /// Only a direct child of a content folder may be renamed or deleted.
 fn check_content_path(path: &str) -> Result<()> {
     let ok = path.split_once('/').is_some_and(|(folder, name)| {
-        ["mods", "horizon-mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder)
+        ["mods", "horizon-mods", "horizon-native-mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder)
             && !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
     });
     if ok { Ok(()) } else { Err(Error::Other(format!("{path} isn't in a content folder."))) }
@@ -1027,7 +1034,7 @@ impl Content {
             };
             // The new version keeps the old one's lock, icon and whether it was disabled.
             let disabled = old.as_ref().is_some_and(|o| is_disabled(&o.path));
-            let rel = format!("{}/{}{}", kind_here.folder_in(inst), f.filename, if disabled { ".disabled" } else { "" });
+            let rel = format!("{}/{}{}", kind_here.folder_for_file(inst, f.native), f.filename, if disabled { ".disabled" } else { "" });
             let staged = match &f.url {
                 Some(url) if *source == Source::Horizon => {
                     // Horizon's registry: downloaded and checked now (content.md, "Before installing a

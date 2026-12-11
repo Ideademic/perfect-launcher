@@ -313,8 +313,19 @@ export interface HorizonBuild { id: string; title: string; date: string; downloa
 export interface HorizonBuildList { minecraft: string; builds: HorizonBuild[]; platform_supported: boolean; notices: string[] }
 export interface NativeMod { id: string; title: string; path: string; horizon: string; mixins: string; sha256: string }
 export interface Prerequisites { ok: boolean; missing: string[]; advice: string; action: "xcode-select" | null; sandboxed: boolean }
-/** An instance's enabled native mods: `built` when a build with exactly them exists; `refusal` says why they can't build together. */
-export interface NativeStatus { mods: NativeMod[]; built: boolean; refusal: string | null; prerequisites: Prerequisites; consented: boolean; disk: number }
+/** An instance's enabled native mods: `built` when a build with exactly them on its Horizon build exists (`left_out`: mods
+ *  that build left out, made for another Horizon); `consented` when the person agreed to build and run them as they are now. */
+export interface NativeStatus {
+  mods: NativeMod[]; built: boolean; left_out: string[]; prerequisites: Prerequisites; consented: boolean; disk: number;
+  /** About how long a build takes here, and how long the ready one took (seconds). */
+  estimate_secs: number; last_secs: number | null;
+  /** Horizon's build tools / their Rust are downloaded already; a build of this instance is running. */
+  tools: boolean; rust: boolean; building: boolean;
+}
+/** A finished native build. */
+export interface NativeBuilt { key: string; base: string; tag: string; mods: string[]; left_out: string[]; secs: number; tool: string; built: string }
+/** A native build's progress (`native-progress`): Horizon's own words for the step, and how far the whole build is (0–1). */
+export interface NativeProgress { instance: string; step: "rust" | "tools" | "compile" | "install" | "done" | "other"; label: string; fraction: number | null }
 export interface HorizonStatus { build: string; title: string; downloaded: boolean; newer: HorizonBuild | null; native: NativeStatus }
 /** "nightly-2026-11-22-f1bb66f" → "Nightly 2026-11-22 · f1bb66f". */
 export function buildLabel(id: string | null): string {
@@ -621,12 +632,15 @@ export const api = {
   /** A Horizon instance's build, a newer one when there is, and its native mods. */
   horizonStatus: (id: string) => invoke<HorizonStatus>("horizon_status", { id }),
   horizonSetBuild: (id: string, build: string) => invoke<Instance>("horizon_set_build", { id, build }),
-  /** Remember (or forget) that downloading a Rust toolchain for native mods is fine. */
-  nativeConsent: (yes: boolean) => invoke<void>("native_consent", { yes }),
+  /** The person agrees (or no longer agrees) to build and run the instance's native mods as they are now. */
+  nativeConsent: (id: string, yes: boolean) => invoke<void>("native_consent", { id, yes }),
   /** macOS: start Apple's Command Line Tools installer. */
   installBuildTools: () => invoke<void>("install_build_tools"),
-  /** Build an instance's native mods; progress as launch-progress stage "native". Rejects with NEEDS_NATIVE_CONSENT or a sentence. */
-  nativeBuild: (id: string) => invoke<void>("native_build", { id }),
+  /** Build an instance's native mods with Horizon's build tools (`force`: again, even when built); progress as launch-progress
+   *  stage "native" (per mille) and `native-progress`. Rejects with NEEDS_NATIVE_CONSENT, NEEDS_JAVA:… or a sentence. */
+  nativeBuild: (id: string, force = false) => invoke<NativeBuilt>("native_build", { id, force }),
+  /** Stop an instance's native build. */
+  nativeStop: (id: string) => invoke<void>("native_stop", { id }),
 };
 
 // ---------- sharing types (mirror src-tauri/src/sharing_cmds.rs and launcher_core::share) ----------

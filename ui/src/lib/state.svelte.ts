@@ -38,6 +38,8 @@ export const app = $state({
   },
   /** The native mod build dialog, for an instance (opened when Play needs a build first). */
   nativeBuild: null as string | null,
+  /** The native build dialog builds again although a build is ready (instance settings' Rebuild). */
+  nativeRebuild: false,
   /** The Library row files are being dragged over. */
   dropTarget: null as string | null,
   /** Updates available per instance, for the Library's badges. */
@@ -145,7 +147,7 @@ export async function launch(id: string, quickPlay: QuickPlay | null = null, ask
     app.progress[id] = undefined;
     const need = parseNeedsJava(id, e);
     if (need) app.needsJava = need;
-    else if (parseNeedsNativeBuild(e)) app.nativeBuild = id;
+    else if (parseNeedsNativeBuild(e)) { app.nativeRebuild = false; app.nativeBuild = id; }
     else toast(String(e), true);
   }
 }
@@ -177,7 +179,8 @@ export async function init() {
       app.now = Date.now();
       if (!app.running.includes(p.instance)) app.running = [...app.running, p.instance];
       refreshInstances();
-    } else app.progress[p.instance] = p;
+    } else if (p.stage === "native-done") app.progress[p.instance] = undefined;
+    else app.progress[p.instance] = p;
   });
   listen<{ instance: string; line: string }>("game-log", ({ instance, line }) => {
     const l = (app.logs[instance] ??= []);

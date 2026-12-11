@@ -173,7 +173,7 @@
   {#if app.nativeBuild}
     {@const nb = app.nativeBuild}
     {#await loadNativeBuild() then { default: NativeBuildDialog }}
-      {#key nb}<NativeBuildDialog id={nb} />{/key}
+      {#key nb}<NativeBuildDialog id={nb} rebuild={app.nativeRebuild} />{/key}
     {/await}
   {/if}
   {#if dropping}

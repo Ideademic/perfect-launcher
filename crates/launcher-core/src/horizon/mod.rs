@@ -12,7 +12,9 @@
 //! horizon/builds/<id>/           an unpacked game build + build.json (kept while any instance uses it)
 //! horizon/prepared/<id>/         horizon-prepare's resources for that build
 //! horizon/server-jars/<mc>.jar   the vanilla server jar the first prepare reads
-//! horizon/native/                native mod builds (see `native`)
+//! horizon/native/builds/<key>/   finished native mod builds (see `native`)
+//! horizon/launcher/<version>/     Horizon's launcher, only ever run headless for `native-build` (see `tool`)
+//! horizon/hl-data/, hl-home/      that tool's data and game folders
 //! cache/horizon/                 the registry index
 //! ```
 
@@ -22,6 +24,7 @@ pub mod hmod;
 pub mod native;
 pub mod prepare;
 pub mod registry;
+pub mod tool;
 
 use crate::paths::Paths;
 use std::path::PathBuf;

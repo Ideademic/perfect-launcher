@@ -12,6 +12,9 @@ use std::path::Path;
 
 /// Where Horizon mods go in the game folder.
 pub const MODS_DIR: &str = "horizon-mods";
+/// Where native mods go: Horizon builds them into a game of their own (`native`), the game never
+/// loads them from [`MODS_DIR`].
+pub const NATIVE_DIR: &str = "horizon-native-mods";
 pub const MODS_FILE: &str = "horizon-mods.txt";
 pub const GRAPHICS_FILE: &str = "horizon-graphics.txt";
 /// The most a `horizon-mod.toml` is read.
@@ -140,13 +143,15 @@ pub fn set_mod_enabled(game_dir: &Path, id: &str, on: bool) -> Result<bool> {
     set_value(&game_dir.join(MODS_FILE), &format!("mod.{id}"), if on { "true" } else { "false" })
 }
 
-/// Make `horizon-mods.txt` match the files in `horizon-mods/`: each `.hmod` (or mod folder) on,
+/// Make `horizon-mods.txt` match the files in `horizon-mods/` and `horizon-native-mods/`: each `.hmod` (or mod folder) on,
 /// each `.hmod.disabled` off, and every id in `off` (revoked files) off whatever its name.
 /// Returns the ids that are on.
 pub fn sync_enabled(game_dir: &Path, off: &[String]) -> Result<Vec<String>> {
     let mut on = vec![];
-    let Ok(rd) = std::fs::read_dir(game_dir.join(MODS_DIR)) else { return Ok(on) };
-    for e in rd.flatten() {
+    // Native mods (`horizon-native-mods/`) are switched the same way: the build only takes the ones on.
+    let entries: Vec<std::fs::DirEntry> = [MODS_DIR, NATIVE_DIR].iter()
+        .flat_map(|d| std::fs::read_dir(game_dir.join(d)).into_iter().flatten().flatten()).collect();
+    for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') { continue; }
         let path = e.path();

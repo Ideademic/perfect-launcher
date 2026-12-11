@@ -4,6 +4,7 @@
 import type { HorizonBuild, HorizonStatus } from "./api";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const label_has_mb = (label: string) => / MB$/.test(label);
 const BUILDS: HorizonBuild[] = [
   { id: "nightly-2026-12-09-4c1e2aa", title: "Nightly 2026-12-09 · 4c1e2aa", date: "2026-12-09", downloaded: false, online: true },
   { id: "nightly-2026-11-22-f1bb66f", title: "Nightly 2026-11-22 · f1bb66f", date: "2026-11-22", downloaded: true, online: true },
@@ -18,7 +19,7 @@ export const horizonInstance = (now: number) => ({
 /** Its content: a content mod, a native mod, a Horizon shader, a Horizon resource pack and a Java one. */
 export const horizonContent = [
   { source: "horizon", project_id: "day_counter", version_id: "day_counter-1.0.0", version_name: "1.0.0", title: "Day Counter", kind: "mod", path: "horizon-mods/day_counter.hmod", dependency: false, locked: false, requires: [] },
-  { source: "horizon", project_id: "minimap", version_id: "minimap-0.4.0", version_name: "0.4.0", title: "Minimap (native)", kind: "mod", path: "horizon-mods/minimap.hmod", dependency: false, locked: false, requires: [] },
+  { source: "horizon", project_id: "minimap", version_id: "minimap-0.4.0", version_name: "0.4.0", title: "Minimap (native)", kind: "mod", path: "horizon-native-mods/minimap.hmod", dependency: false, locked: false, requires: [] },
   { source: "horizon", project_id: "alvorada", version_id: "alvorada-1.6.3", version_name: "1.6.3", title: "Alvorada", kind: "shader", path: "shaderpacks/alvorada-1.6.3.hshader", dependency: false, locked: false, requires: [] },
   { source: "horizon", project_id: "gleaming_ores", version_id: "gleaming_ores-1.0.0", version_name: "1.0.0", title: "Gleaming Ores", kind: "resourcepack", path: "resourcepacks/gleaming_ores-1.0.0.zip", dependency: false, locked: false, requires: [] },
   { source: "modrinth", project_id: "faithful", version_id: "v2", version_name: "1.0+26.3", title: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x.zip", dependency: false, locked: false, requires: [] },
@@ -26,7 +27,10 @@ export const horizonContent = [
 
 export function horizonHandlers(ctx: { instances: () => any[]; content: Record<string, any[]>; emit: (e: string, p: unknown) => void }): Record<string, (a: any) => unknown> {
   let consented = false;
-  const built = new Set<string>();
+  let tools = false;
+  const built = new Map<string, number>();
+  const building = new Set<string>();
+  const stopped = new Set<string>();
   const nativeOn = (id: string) => (ctx.content[id] ?? []).filter((c) => c.project_id === "minimap" && !c.path.endsWith(".disabled"));
   const status = (id: string): HorizonStatus => {
     const inst = ctx.instances().find((i) => i.id === id);
@@ -37,12 +41,21 @@ export function horizonHandlers(ctx: { instances: () => any[]; content: Record<s
       build, title: BUILDS.find((b) => b.id === build)?.title ?? build, downloaded: true,
       newer: BUILDS[0].id !== build ? BUILDS[0] : null,
       native: {
-        mods, built: mods.length > 0 && built.has(build), refusal: null, consented,
+        mods, built: mods.length > 0 && built.has(build), left_out: [], consented,
         prerequisites: { ok: true, missing: [], advice: "", action: null, sandboxed: false },
-        disk: built.size ? 1.7e9 : 0,
+        disk: tools ? 1.24e9 + built.size * 2.4e8 : 0, estimate_secs: tools ? 30 : 120, last_secs: built.get(build) ?? null,
+        tools, rust: tools, building: building.has(id),
       },
     };
   };
+  // The steps of a real first build (macro_keys on Nightly 2026-11-22), as Horizon's build tools say them.
+  const steps: [string, string, number][] = [
+    ["tools", "Getting Horizon's build tools", 0.02], ["tools", "Checking 1 mod", 0.04],
+    ["tools", "Getting the mod tools for the Nov 22 update: 0 of 66 MB", 0.45], ["tools", "Getting the mod tools for the Nov 22 update: 33 of 66 MB", 0.55],
+    ["tools", "Getting the mod tools for the Nov 22 update: 65 of 66 MB", 0.65], ["rust", "Downloading Rust 1.99.1 (once): 0%", 0.05],
+    ["rust", "Downloading Rust 1.99.1 (once): 100%", 0.45], ["compile", "Compiling minimap (1 of 1)", 0.65], ["install", "Installing the build", 0.96],
+    ["done", "Your mods are built (took 24 s).", 1],
+  ];
   return {
     horizon_builds: async () => { await wait(400); return { minecraft: "26.3", builds: structuredClone(BUILDS), platform_supported: true, notices: [] }; },
     horizon_status: async ({ id }) => { await wait(200); return status(id); },
@@ -53,12 +66,26 @@ export function horizonHandlers(ctx: { instances: () => any[]; content: Record<s
     },
     native_consent: ({ yes }) => { consented = yes; },
     install_build_tools: () => {},
-    native_build: async ({ id }) => {
-      if (!consented) throw "NEEDS_NATIVE_CONSENT";
+    native_build: async ({ id, force }) => {
       const build = ctx.instances().find((i) => i.id === id).loader.version;
-      for (let i = 0; i <= 20; i++) { ctx.emit("launch-progress", { instance: id, stage: "native", done: i, total: 20 }); await wait(150); }
-      built.add(build);
+      if (built.has(build) && !force) return { key: "k", base: build, tag: "native-f1bb66f-b7f1a99a4755", mods: ["minimap"], left_out: [], secs: built.get(build), tool: "0.2.109", built: new Date().toISOString() };
+      if (!consented) throw "NEEDS_NATIVE_CONSENT";
+      building.add(id);
+      stopped.delete(id);
+      try {
+        for (const [step, label, fraction] of tools ? steps.filter(([s, l]) => s !== "rust" && !label_has_mb(l)) : steps) {
+          if (stopped.has(id)) throw "The build was stopped.";
+          ctx.emit("native-progress", { instance: id, step, label, fraction });
+          ctx.emit("launch-progress", { instance: id, stage: "native", done: Math.round(fraction * 1000), total: 1000 });
+          ctx.emit("game-log", { instance: id, line: `[Native build] ${label}` });
+          await wait(tools ? 300 : 700);
+        }
+      } finally { building.delete(id); ctx.emit("launch-progress", { instance: id, stage: "native-done", done: 0, total: 0 }); }
+      tools = true;
+      built.set(build, 24);
+      return { key: "k", base: build, tag: "native-f1bb66f-b7f1a99a4755", mods: ["minimap"], left_out: [], secs: 24, tool: "0.2.109", built: new Date().toISOString() };
     },
+    native_stop: ({ id }) => { stopped.add(id); },
     /** For launch_instance: a Horizon instance with native mods turned on needs its build first. */
     __needs_build: ({ id }) => {
       const inst = ctx.instances().find((i) => i.id === id);

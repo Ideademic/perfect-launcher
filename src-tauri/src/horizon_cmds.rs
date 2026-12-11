@@ -37,29 +37,46 @@ pub struct HorizonStatus {
 #[derive(Serialize, Default)]
 pub struct NativeStatus {
     pub mods: Vec<native::NativeMod>,
-    /// Ready to play (a build with these mods exists).
+    /// Ready to play (a build with exactly these mods on this build exists).
     pub built: bool,
-    /// Why they can't be built together, as a sentence.
-    pub refusal: Option<String>,
+    /// Mods the ready build left out (made for another Horizon build), by id.
+    pub left_out: Vec<String>,
     pub prerequisites: native::Prerequisites,
+    /// The person agreed to build and run these mods as they are now.
     pub consented: bool,
-    /// Bytes used by native builds and the toolchain.
+    /// Bytes used by native builds, Horizon's build tools and their Rust.
     pub disk: u64,
+    /// About how long a build takes here, in seconds.
+    pub estimate_secs: u64,
+    /// How long the ready build took, in seconds.
+    pub last_secs: Option<u64>,
+    /// Horizon's build tools are downloaded already (so is Rust, when `rust`).
+    pub tools: bool,
+    pub rust: bool,
+    /// A build of this instance is under way.
+    pub building: bool,
 }
 
+/// Native builds under way: instance id → the build tools' process id.
+static BUILDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> = std::sync::LazyLock::new(Default::default);
+/// Instances whose build the person stopped.
+static STOPPED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 fn native_status(s: &AppState, inst: &Instance) -> NativeStatus {
+    native::migrate(&s.paths, inst);
     let build = inst.loader.version.as_deref().and_then(|v| builds::read_record(&s.paths, v));
     let mods = native::enabled_mods(&s.paths, inst);
-    let mut out = NativeStatus { consented: native::consented(&s.paths), disk: native::disk_use(&s.paths), ..Default::default() };
+    let mut out = NativeStatus {
+        disk: native::disk_use(&s.paths), estimate_secs: native::estimate_secs(&s.paths),
+        tools: horizon::tool::installed(&s.paths).is_some(), rust: horizon::tool::data_home(&s.paths).join("rust").is_dir(),
+        building: BUILDING.lock().unwrap().contains_key(&inst.id), ..Default::default()
+    };
     if mods.is_empty() { return out; }
     out.prerequisites = native::prerequisites();
-    match &build {
-        Some(b) => match native::plan(&s.paths, inst, b) {
-            Ok(Some(p)) => out.built = p.cached,
-            Ok(None) => {}
-            Err(r) => out.refusal = Some(r.to_string()),
-        },
-        None => out.refusal = None,
+    let plan = build.as_ref().map(|b| native::plan(&s.paths, inst, b)).unwrap_or_else(|| native::plan_mods(mods.clone(), inst.loader.version.as_deref().unwrap_or_default(), |_| false));
+    if let Some(p) = &plan {
+        out.consented = native::consented(&s.paths, p);
+        if let Some(b) = native::built(&s.paths, &p.key) { out.built = true; out.left_out = b.left_out; out.last_secs = Some(b.secs); }
     }
     out.mods = mods;
     out
@@ -88,9 +105,13 @@ pub fn horizon_set_build(s: State<'_, Arc<AppState>>, id: String, build: String)
     Ok(inst)
 }
 
-/// The person agreed (or no longer agrees) to download a Rust toolchain for native mods.
+/// The person agreed (or no longer agrees) to build and run the instance's native mods as they are now.
 #[tauri::command]
-pub fn native_consent(s: State<'_, Arc<AppState>>, yes: bool) -> Res<()> { native::set_consent(&s.paths, yes).map_err(e) }
+pub fn native_consent(s: State<'_, Arc<AppState>>, id: String, yes: bool) -> Res<()> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let shas: Vec<String> = native::enabled_mods(&s.paths, &inst).into_iter().map(|m| m.sha256).collect();
+    native::set_consent(&s.paths, &shas, yes).map_err(e)
+}
 
 /// Start Apple's installer for the Command Line Tools (macOS asks the person itself).
 #[tauri::command]
@@ -101,23 +122,101 @@ pub fn install_build_tools() -> Res<()> {
     { Err("Install the tools with your system's own installer.".into()) }
 }
 
-/// Build an instance's native mods (asked for before playing). Progress: `launch-progress` with stage "native".
+/// A native build's progress for the dialog: Horizon's words and how far it is.
+#[derive(Clone, Serialize)]
+struct NativeProgress { instance: String, step: String, label: String, fraction: Option<f64> }
+
+/// Build an instance's native mods with Horizon's build tools (asked for before playing;
+/// `force` builds again even when a build is ready). Progress: `launch-progress` stage "native"
+/// (per mille) and `native-progress`; output lines go to the instance's log.
 #[tauri::command]
-pub async fn native_build(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String) -> Res<()> {
+pub async fn native_build(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, force: Option<bool>) -> Res<native::Built> {
     let state = s.inner().clone();
     s.not_busy(&id, "building its native mods")?;
+    if BUILDING.lock().unwrap().contains_key(&id) { return Err("This instance's native mods are being built already.".into()); }
     let inst = Instance::load(&state.paths, &id).map_err(e)?;
+    native::migrate(&state.paths, &inst);
     let build_id = inst.loader.version.clone().ok_or("This Horizon instance has no build chosen.")?;
-    let log = |line: String| { let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Native build] {line}") }); };
-    let emit = |done: u64, total: u64| { let _ = app.emit("launch-progress", LaunchProgress { instance: id.clone(), stage: "native".into(), done, total }); };
-    emit(0, 0);
-    let build = builds::ensure(&state.http, &state.paths, &build_id, None).await.map_err(e)?;
-    let plan = native::plan(&state.paths, &inst, &build).map_err(|r| r.to_string())?.ok_or("This instance has no native mods turned on.")?;
-    if plan.cached { return Ok(()); }
-    let pre = native::prerequisites();
-    if !pre.ok { return Err(pre.advice); }
-    if !native::consented(&state.paths) { return Err("NEEDS_NATIVE_CONSENT".into()); }
-    native::build(&state.http, &state.paths, &build, &plan, &log, &emit).await.map_err(e)
+    let log = { let app = app.clone(); let id = id.clone(); move |line: String| { let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Native build] {line}") }); } };
+    let emit = { let app = app.clone(); let id = id.clone(); move |stage: &str, done: u64, total: u64| { let _ = app.emit("launch-progress", LaunchProgress { instance: id.clone(), stage: stage.into(), done, total }); } };
+    emit("native", 0, 0);
+    BUILDING.lock().unwrap().insert(id.clone(), 0);
+    STOPPED.lock().unwrap().remove(&id);
+    let r = async {
+        let build = builds::ensure(&state.http, &state.paths, &build_id, None).await.map_err(e)?;
+        let plan = native::plan(&state.paths, &inst, &build).ok_or("This instance has no native mods turned on.")?;
+        if plan.cached && !force.unwrap_or(false) { return native::built(&state.paths, &plan.key).ok_or_else(|| "The build went missing.".to_string()); }
+        let pre = native::prerequisites();
+        if !pre.ok { return Err(pre.advice); }
+        if !native::consented(&state.paths, &plan) { return Err("NEEDS_NATIVE_CONSENT".into()); }
+        // Horizon builds only on a prepared build: the same preparation as Play.
+        let settings = state.settings.lock().unwrap().clone();
+        ensure_prepared(&state, &settings, &inst, &build, &emit, &log).await?;
+        emit("native", 0, 1000);
+        let progress = |p: native::Progress| {
+            if let Some(f) = p.fraction { emit("native", (f * 1000.0) as u64, 1000); }
+            let _ = app.emit("native-progress", NativeProgress { instance: id.clone(), step: p.step, label: p.label, fraction: p.fraction });
+        };
+        let started = |pid: u32| { BUILDING.lock().unwrap().insert(id.clone(), pid); };
+        let reporter = native::Reporter { log: &log, progress: &progress, started: &started };
+        let built = native::build(&state.http, &state.paths, &build, &inst.game_dir(&state.paths), &plan, &reporter).await.map_err(|err| {
+            if STOPPED.lock().unwrap().contains(&id) { native::CANCELLED.to_string() } else { err.to_string() }
+        })?;
+        // Builds no instance plays any more go (they're hundreds of MB each).
+        let keep: Vec<String> = launcher_core::instance::Instance::list(&state.paths).iter()
+            .filter(|i| i.loader.kind == launcher_core::instance::LoaderKind::Horizon)
+            .filter_map(|i| { let b = builds::read_record(&state.paths, i.loader.version.as_deref()?)?; native::plan(&state.paths, i, &b).map(|p| p.key) }).collect();
+        native::prune(&state.paths, &keep);
+        Ok(built)
+    }.await;
+    BUILDING.lock().unwrap().remove(&id);
+    STOPPED.lock().unwrap().remove(&id);
+    let _ = app.emit("launch-progress", LaunchProgress { instance: id.clone(), stage: "native-done".into(), done: 0, total: 0 });
+    r
+}
+
+/// Stop an instance's native build (the build tools and every compiler they started).
+#[tauri::command]
+pub fn native_stop(id: String) -> Res<()> {
+    let pid = BUILDING.lock().unwrap().get(&id).copied();
+    match pid {
+        Some(pid) if pid != 0 => { STOPPED.lock().unwrap().insert(id); native::stop(pid); Ok(()) }
+        Some(_) => Err("The build is still getting ready; stop it in a moment.".into()),
+        None => Ok(()),
+    }
+}
+
+/// Make sure `build`'s resources are prepared from vanilla's files (Java from the usual pick, or `NEEDS_JAVA`).
+async fn ensure_prepared(state: &Arc<AppState>, settings: &crate::store::Settings, inst: &Instance, build: &builds::BuildRecord,
+                         emit: &(impl Fn(&str, u64, u64) + Clone + Send + Sync + 'static), log: &(impl Fn(String) + Clone + Send + Sync + 'static)) -> Res<()> {
+    emit("prepare", 0, 0);
+    if prepare::check(&state.paths, build).await.map_err(e)? { return Ok(()); }
+    let stage: install::StageFn = { let em = emit.clone(); Arc::new(move |_, p| match p { Some(p) => em("assets", p.done_bytes, p.total_bytes), None => em("assets", 0, 0) }) };
+    let resolved = install::install_version(&state.http, &state.paths, &build.minecraft, settings.concurrency, Some(stage)).await.map_err(e)?;
+    let server = prepare::ensure_server_jar(&state.http, &state.paths, &resolved.version).await.map_err(e)?;
+    let component = resolved.version.java_version.as_ref().map(|j| j.component.clone()).unwrap_or_else(|| java::default_component().into());
+    let java_override = inst.java_path.clone().or(settings.java_path.clone()).filter(|p| !p.trim().is_empty());
+    let java_bin = match java_override {
+        Some(p) => std::path::PathBuf::from(p),
+        None => match java::pick_java(&java::detect_system_javas(Some(&state.paths.runtimes())), build.java_major, false, inst.loader.kind) {
+            Some(j) => j.path,
+            None => match java::installed_runtime(&state.paths, &component, false) {
+                Some(rt) => rt.java,
+                None if settings.auto_download_java => {
+                    let em = emit.clone();
+                    let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("java", p.done_bytes, p.total_bytes));
+                    java::ensure_runtime(&state.http, &state.paths, &component, false, Some(cb)).await.map_err(e)?.java
+                }
+                None => return Err(format!("NEEDS_JAVA:{}:{component}:false:{}", build.java_major, build.minecraft)),
+            },
+        },
+    };
+    let mut inputs = prepare::Inputs::of(&state.paths, &build.minecraft, prepare::java_home(&java_bin));
+    inputs.server_jar = server;
+    prepare::pin_vanilla(&state.http, &state.paths, build, &mut inputs).await.map_err(e)?;
+    log(format!("Preparing Horizon's resources from Minecraft {} (the first time takes a few minutes)", build.minecraft));
+    let em = emit.clone();
+    prepare::prepare(&state.paths, build, &inputs, move |f| em("prepare", (f * 1000.0) as u64, 1000), log.clone()).await.map_err(e)
 }
 
 /// The Horizon side of `launch_instance`.
@@ -142,44 +241,16 @@ pub(crate) async fn launch(app: tauri::AppHandle, state: Arc<AppState>, mut inst
     let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("horizon", p.done_bytes, p.total_bytes));
     let build = builds::ensure(&state.http, &state.paths, &build_id, Some(cb)).await.map_err(e)?;
 
-    // Native mods: a build with exactly these mods must exist (the UI builds it first).
-    let program = match native::plan(&state.paths, &inst, &build).map_err(|r| r.to_string())? {
-        Some(p) if p.cached => native::build_cache(&state.paths, &p.key).join(builds::exe("horizon-client")),
+    // Resources: checked before every start, prepared when the check asks.
+    ensure_prepared(&state, &settings, &inst, &build, &emit, &log).await?;
+
+    // Native mods: a build with exactly these mods on this build must exist (the UI builds it first).
+    native::migrate(&state.paths, &inst);
+    let program = match native::plan(&state.paths, &inst, &build) {
+        Some(p) if p.cached => native::program(&state.paths, &p.key),
         Some(_) => return Err(format!("NEEDS_NATIVE_BUILD:{id}")),
         None => build.client(&state.paths),
     };
-
-    // Resources: checked before every start, prepared when the check asks.
-    emit("prepare", 0, 0);
-    if !prepare::check(&state.paths, &build).await.map_err(e)? {
-        let stage: install::StageFn = { let em = emit.clone(); Arc::new(move |_, p| match p { Some(p) => em("assets", p.done_bytes, p.total_bytes), None => em("assets", 0, 0) }) };
-        let resolved = install::install_version(&state.http, &state.paths, &build.minecraft, settings.concurrency, Some(stage)).await.map_err(e)?;
-        let server = prepare::ensure_server_jar(&state.http, &state.paths, &resolved.version).await.map_err(e)?;
-        let component = resolved.version.java_version.as_ref().map(|j| j.component.clone()).unwrap_or_else(|| java::default_component().into());
-        let java_override = inst.java_path.clone().or(settings.java_path.clone()).filter(|p| !p.trim().is_empty());
-        let java_bin = match java_override {
-            Some(p) => std::path::PathBuf::from(p),
-            None => match java::pick_java(&java::detect_system_javas(Some(&state.paths.runtimes())), build.java_major, false, inst.loader.kind) {
-                Some(j) => j.path,
-                None => match java::installed_runtime(&state.paths, &component, false) {
-                    Some(rt) => rt.java,
-                    None if settings.auto_download_java => {
-                        let em = emit.clone();
-                        let cb: launcher_core::download::ProgressFn = Arc::new(move |p| em("java", p.done_bytes, p.total_bytes));
-                        java::ensure_runtime(&state.http, &state.paths, &component, false, Some(cb)).await.map_err(e)?.java
-                    }
-                    None => return Err(format!("NEEDS_JAVA:{}:{component}:false:{}", build.java_major, build.minecraft)),
-                },
-            },
-        };
-        let mut inputs = prepare::Inputs::of(&state.paths, &build.minecraft, prepare::java_home(&java_bin));
-        inputs.server_jar = server;
-        prepare::pin_vanilla(&state.http, &state.paths, &build, &mut inputs).await.map_err(e)?;
-        log(format!("Preparing Horizon's resources from Minecraft {} (the first time takes a few minutes)", build.minecraft));
-        let em = emit.clone();
-        let lg = log.clone();
-        prepare::prepare(&state.paths, &build, &inputs, move |f| em("prepare", (f * 1000.0) as u64, 1000), lg).await.map_err(e)?;
-    }
 
     // Content switches follow the files; revoked files are turned off, with a notice.
     let game = inst.game_dir(&state.paths);

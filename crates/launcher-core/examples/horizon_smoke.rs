@@ -3,12 +3,16 @@
 //! vanilla's files, prepare the resources, check them, and install a few
 //! things from Horizon's registry into a throwaway instance.
 //!
-//!   cargo run -p launcher-core --example horizon_smoke -- [build id] [--no-prepare]
+//!   cargo run -p launcher-core --example horizon_smoke -- [build id] [--no-prepare] [--native <mod id>]
+//!
+//! `--native <mod id>` also installs that native mod from Horizon's registry and builds it
+//! end to end through Perfect Launcher's path (Horizon's build tools, headless), then checks
+//! the built game answers `--launch-api`. No game window, no account.
 //!
 //! Everything goes into ./smoke-data/horizon.
 
 use launcher_core::content::{Content, Kind, Manifest, Platform, SearchQuery, Source};
-use launcher_core::horizon::{builds, hmod, prepare};
+use launcher_core::horizon::{builds, hmod, native, prepare, tool};
 use launcher_core::http::Http;
 use launcher_core::instance::{Instance, Loader, LoaderKind};
 use launcher_core::paths::Paths;
@@ -19,7 +23,8 @@ use std::time::Instant;
 async fn main() -> launcher_core::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let no_prepare = args.iter().any(|a| a == "--no-prepare");
-    let wanted = args.iter().find(|a| !a.starts_with("--")).cloned();
+    let native_mod = args.iter().position(|a| a == "--native").and_then(|i| args.get(i + 1)).cloned();
+    let wanted = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--native")).map(|(_, a)| a.clone());
     let paths = Paths::new(std::env::current_dir().unwrap().join("smoke-data/horizon"));
     let http = Http::new();
 
@@ -91,5 +96,32 @@ async fn main() -> launcher_core::Result<()> {
     }
     for i in Manifest::load(&paths, &inst).items { println!("  {} {} -> {}", i.title, i.version_name, i.path); }
     println!("horizon-mods.txt: {:?}", std::fs::read_to_string(inst.game_dir(&paths).join(hmod::MODS_FILE)).ok());
+
+    if let Some(id) = native_mod {
+        let t = Instant::now();
+        c.install(&paths, &inst, &Source::Horizon, &id, &id, Kind::Mod).await?;
+        println!("installed native mod {id} in {:?}", t.elapsed());
+        let plan = native::plan(&paths, &inst, &rec).expect("the instance has a native mod on");
+        println!("plan {}: {:?} (cached: {})", plan.key, plan.mods.iter().map(|m| (&m.id, &m.path, &m.horizon[..7])).collect::<Vec<_>>(), plan.cached);
+        println!("prerequisites: {:?}", native::prerequisites());
+        native::set_consent(&paths, &plan.mods.iter().map(|m| m.sha256.clone()).collect::<Vec<_>>(), true)?;
+        assert!(native::consented(&paths, &plan));
+        let t = Instant::now();
+        let log = |l: String| eprintln!("  | {l}");
+        let progress = |p: native::Progress| eprintln!("  > {:>5} {:<8} {}", p.fraction.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_default(), p.step, p.label);
+        let started = |pid: u32| eprintln!("  build tools running as pid {pid}");
+        let built = native::build(&http, &paths, &rec, &inst.game_dir(&paths), &plan, &native::Reporter { log: &log, progress: &progress, started: &started }).await?;
+        println!("built {} ({}) in {:?} (its own count: {} s), mods {:?}, left out {:?}", built.tag, built.key, t.elapsed(), built.secs, built.mods, built.left_out);
+        println!("tool: {:?}", tool::installed(&paths).map(|t| (t.version, t.origin)));
+        let program = native::program(&paths, &built.key);
+        println!("game: {} ({} bytes)", program.display(), std::fs::metadata(&program).map(|m| m.len()).unwrap_or(0));
+        let api = builds::probe(&program).await?;
+        println!("--launch-api: launch_api {} minecraft {} native_mod {} options {:?}", api["launch_api"], api["minecraft"], api["content"]["native_mod"],
+            builds::BuildRecord::options(&api));
+        assert!(native::plan(&paths, &inst, &rec).unwrap().cached, "the plan finds the build now");
+        let du = |p: &std::path::Path| std::process::Command::new("du").arg("-sh").arg(p).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        println!("disk (native::disk_use): {:.1} MB", native::disk_use(&paths) as f64 / 1e6);
+        for p in [native::root(&paths), tool::dir(&paths), tool::data_home(&paths), tool::data_home(&paths).join("rust"), tool::data_home(&paths).join("native")] { println!("  {}", du(&p)); }
+    }
     Ok(())
 }
