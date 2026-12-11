@@ -313,6 +313,9 @@ fn remove(p: &Path) {
 /// Clone (or copy) one file: an APFS clone on macOS, a reflink on Linux, else a hard link, else
 /// a copy. Returns the method used.
 fn clone_file(from: &Path, to: &Path) -> std::io::Result<&'static str> {
+    // Always the file a link points at: on Linux a hard link to a symbolic link is another
+    // symbolic link, and Horizon refuses links in its folders.
+    let from = &std::fs::canonicalize(from)?;
     #[cfg(target_os = "macos")]
     if std::process::Command::new("/bin/cp").arg("-c").arg(from).arg(to).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) { return Ok("clone"); }
     #[cfg(target_os = "linux")]
