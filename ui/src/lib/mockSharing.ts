@@ -167,7 +167,7 @@ export function sharingHandlers(ctx: { instances: any[]; content: Record<string,
       ctx.content[inst.id] = [];
       Object.assign(i, { status: "accepted", instance: inst.id, installed: i.version, update: "none" });
       changed();
-      return { instance: inst, manual: [], pending: [], missing_sources: [] };
+      return { instance: inst, manual: [], pending: [], missing_sources: [], notes: [] };
     },
     share_decline: ({ shareId, from }) => {
       const i = incoming.find((x) => x.share_id === shareId && x.from === from);

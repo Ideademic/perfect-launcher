@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 /// worlds, logs, the content folders (handled item by item) and caches.
 const NEVER: &[&str] = &[
     "saves", "logs", "crash-reports", "screenshots", "mods", "resourcepacks", "shaderpacks", "datapacks", "versions", "libraries", "assets",
+    "horizon-mods", "horizon-native-mods",
     "natives", "debug", "downloads", ".perfectlauncher", "usercache.json", "usernamecache.json", "realms_persistence.json",
     "command_history.txt", "launcher_profiles.json",
 ];
@@ -183,7 +184,7 @@ fn override_candidates(game: &Path) -> Vec<(String, u64)> {
 fn section_choices(key: &str) -> (Vec<Choice>, Choice) {
     match key {
         LOCAL => (vec![Choice::File, Choice::Skip], Choice::File),
-        k if k.starts_with("custom:") => (vec![Choice::Reference, Choice::File, Choice::Skip], Choice::Reference),
+        k if k.starts_with("custom:") || k == "horizon" => (vec![Choice::Reference, Choice::File, Choice::Skip], Choice::Reference),
         _ => (vec![Choice::Reference, Choice::Skip], Choice::Reference),
     }
 }
@@ -360,6 +361,8 @@ pub(crate) struct Plan {
     pub skipped: Vec<Skipped>,
     /// Custom sources that links point into, for [`META_FILE`].
     pub sources: Vec<PackSource>,
+    /// Horizon registry files, for [`META_FILE`].
+    pub horizon: Vec<HorizonFile>,
 }
 
 /// Decide each content item's place in the pack from `choices` (path →
@@ -368,7 +371,7 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance, choices: &HashMap<Str
     let game = inst.game_dir(paths);
     let manifest = Manifest::load(paths, inst);
     struct Item { path: String, title: String, kind: Kind, source: Source, version_id: String, sha1: String, sha512: String, size: u64 }
-    let mut out = Plan { files: vec![], overrides: vec![], skipped: vec![], sources: vec![] };
+    let mut out = Plan { files: vec![], overrides: vec![], skipped: vec![], sources: vec![], horizon: vec![] };
     let mut items = vec![];
     for i in &manifest.items {
         if !safe_rel(&i.path) { continue; }
@@ -383,6 +386,27 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance, choices: &HashMap<Str
     // The person's own files.
     for l in manifest.local_files(paths, inst) {
         if choices.get(&l.path) == Some(&Choice::File) { out.overrides.push(l.path); }
+    }
+
+    // Horizon registry items: the registry's own link when it still lists this exact file
+    // (the receiver downloads and checks it like a registry install), else the file itself.
+    let (horizon, rest): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| i.source == Source::Horizon);
+    let items = rest;
+    if !horizon.is_empty() {
+        let reg = c.horizon_registry().await.ok();
+        for i in horizon {
+            let m = manifest.items.iter().find(|m| m.path == i.path);
+            let sha256 = crate::horizon::dist::sha256_file(&game.join(&i.path)).ok();
+            let listed = m.zip(reg.as_ref()).and_then(|(m, r)| r.index.version(&m.project_id, &m.version_id).ok())
+                .filter(|f| f.sha256.is_some() && f.sha256 == sha256 && f.url.is_some());
+            match (listed, m) {
+                (Some(f), Some(m)) => out.horizon.push(HorizonFile {
+                    path: i.path.trim_end_matches(".disabled").to_string(), project: m.project_id.clone(), version: m.version_id.clone(), title: i.title,
+                    url: f.url.unwrap_or_default(), sha256: f.sha256.unwrap_or_default(), sha1: i.sha1, size: i.size, enabled: !super::is_disabled(&i.path),
+                }),
+                _ => out.overrides.push(i.path),
+            }
+        }
     }
 
     // Modrinth and CurseForge items: a Modrinth link when Modrinth has the file.
@@ -437,8 +461,8 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance, choices: &HashMap<Str
             }
             // Not on Modrinth under this hash (e.g. an unidentified modpack file): ship the file itself.
             Source::Modrinth => out.overrides.push(i.path),
-            // Horizon content is never in a Java pack (Horizon instances aren't exported as .mrpack).
-            Source::Horizon => out.skipped.push(Skipped { title: i.title, reason: "Horizon content can't go in a Modrinth pack".into(), url: None }),
+            // Handled above.
+            Source::Horizon => out.overrides.push(i.path),
             Source::CurseForge => {
                 let page = format!("https://www.curseforge.com/projects/{}", manifest.items.iter().find(|m| m.path == i.path).map(|m| m.project_id.as_str()).unwrap_or(""));
                 match cf_urls.get(&i.version_id) {
@@ -493,17 +517,51 @@ pub struct PackMeta {
     /// Custom sources that files in the pack come from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<PackSource>,
+    /// A Horizon instance: its build and its Horizon registry content, which a Modrinth
+    /// pack can't say (other launchers see a vanilla pack with the overrides).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon: Option<HorizonPack>,
+}
+
+/// What [`META_FILE`] says about a Horizon instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct HorizonPack {
+    /// The Horizon build it plays ("nightly-2026-11-22-f1bb66f").
+    pub build: String,
+    pub minecraft: String,
+    /// Files from Horizon's registry, downloaded (and checked like a registry install) on import.
+    #[serde(default)]
+    pub content: Vec<HorizonFile>,
+}
+
+/// One registry file of a shared Horizon instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HorizonFile {
+    /// Game-dir relative, without ".disabled".
+    pub path: String,
+    pub project: String,
+    pub version: String,
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
+    pub sha256: String,
+    /// For pack updates (they compare SHA-1s).
+    pub sha1: String,
+    pub size: u64,
+    /// Turned on (else it arrives as "*.disabled").
+    pub enabled: bool,
 }
 
 /// The root files that carry an instance's icon: [`META_FILE`], the picture
 /// as [`META_PICTURE`], and `icon.png` for other launchers (the picture, or
 /// `symbol_png` — the symbol icon rendered by the UI — when a symbol is shown).
 pub fn icon_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
-    root_files(paths, inst, symbol_png, vec![])
+    root_files(paths, inst, symbol_png, vec![], None)
 }
 
-/// [`icon_files`], with the custom sources the pack uses in [`META_FILE`].
-pub fn root_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>, sources: Vec<PackSource>) -> Vec<(String, Vec<u8>)> {
+/// [`icon_files`], with the custom sources the pack uses (and a Horizon instance's build and
+/// registry content) in [`META_FILE`].
+pub fn root_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>, sources: Vec<PackSource>, horizon: Option<HorizonPack>) -> Vec<(String, Vec<u8>)> {
     use crate::instance::{icon_picture_file, is_symbol_icon};
     let mut i = inst.clone();
     i.remember_icon();
@@ -516,7 +574,7 @@ pub fn root_files(paths: &Paths, inst: &Instance, symbol_png: Option<&[u8]>, sou
         Some(x) if icon_picture_file(x).is_some() && picture.is_some() => "picture",
         _ => "default",
     };
-    let meta = PackMeta { version: 1, icon: shown.into(), symbol, picture: picture.as_ref().map(|_| META_PICTURE.to_string()), sources };
+    let meta = PackMeta { version: 1, icon: shown.into(), symbol, picture: picture.as_ref().map(|_| META_PICTURE.to_string()), sources, horizon };
     let mut out = vec![(META_FILE.to_string(), serde_json::to_vec_pretty(&meta).unwrap())];
     if let Some(p) = &picture { out.push((META_PICTURE.to_string(), p.clone())); }
     match shown {
@@ -577,7 +635,8 @@ fn dependencies(inst: &Instance) -> Result<HashMap<String, String>> {
         LoaderKind::Quilt => Some("quilt-loader"),
         LoaderKind::Forge => Some("forge"),
         LoaderKind::NeoForge => Some("neoforge"),
-        LoaderKind::Horizon => return Err(Error::Other("A Horizon instance can't be exported as a Modrinth pack.".into())),
+        // Horizon's build goes in perfectlauncher.json; other launchers see Minecraft alone.
+        LoaderKind::Horizon => None,
     };
     if let Some(key) = key {
         let v = inst.loader.version.clone().filter(|v| !v.is_empty())
@@ -694,7 +753,10 @@ async fn build(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelectio
     let name = if sel.name.trim().is_empty() { inst.name.clone() } else { sel.name.trim().to_string() };
     let version = if sel.version.trim().is_empty() { "1.0.0".to_string() } else { sel.version.trim().to_string() };
     let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files: plan.files, dependencies: deps };
-    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides, &root_files(paths, inst, symbol_png, plan.sources))?;
+    let horizon = (inst.loader.kind == LoaderKind::Horizon).then(|| HorizonPack {
+        build: inst.loader.version.clone().unwrap_or_default(), minecraft: inst.minecraft.clone(), content: plan.horizon,
+    });
+    let size = write_mrpack(dest, &index, &inst.game_dir(paths), &overrides, &root_files(paths, inst, symbol_png, plan.sources, horizon))?;
     Ok(Exported { path: dest.display().to_string(), size, skipped: plan.skipped })
 }
 

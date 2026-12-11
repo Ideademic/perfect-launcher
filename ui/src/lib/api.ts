@@ -179,7 +179,10 @@ export interface UpdateCheck { updates: Update[]; notices: string[] }
 export interface ManualDownload { name: string; url: string }
 export interface UpdateResult { updated: Update[]; notices: string[]; manual: ManualDownload[] }
 /** `pending`: files that couldn't be downloaded (the instance was made anyway); `missing_sources`: custom sources the pack uses that aren't added. */
-export interface ImportResult { instance: Instance; manual: ManualDownload[]; pending: Pending[]; missing_sources: PackSource[] }
+/** `notes`: what changed on the way in, as sentences (e.g. a Horizon build this computer can't get, so another one). */
+export interface ImportResult { instance: Instance; manual: ManualDownload[]; pending: Pending[]; missing_sources: PackSource[]; notes: string[] }
+/** What a Horizon modpack (.hpack) export asks for. */
+export interface HpackOptions { name: string; version: string; description: string }
 /** A config or other file in the game folder that can go into an exported pack. */
 export interface ExportFile { path: string; size: number; selected: boolean }
 /** What happens to a content item in an exported pack: a download link, the file itself in overrides/, or left out. */
@@ -363,10 +366,11 @@ export function assetUrl(path: string): string {
 }
 
 /** Ask where to save a pack. Null if cancelled. */
-export async function pickSavePath(defaultName: string): Promise<string | null> {
+export async function pickSavePath(defaultName: string, kind: "mrpack" | "hpack" = "mrpack"): Promise<string | null> {
   if (!inTauri) return `~/Downloads/${defaultName}`;
   const { save } = await import("@tauri-apps/plugin-dialog");
-  return save({ defaultPath: defaultName, filters: [{ name: t("fileDialog.modrinthPack"), extensions: ["mrpack"] }] });
+  const filter = kind === "hpack" ? { name: t("fileDialog.horizonPack"), extensions: ["hpack"] } : { name: t("fileDialog.modrinthPack"), extensions: ["mrpack"] };
+  return save({ defaultPath: defaultName, filters: [filter] });
 }
 /** Ask for a skin PNG. Null if cancelled. */
 export async function pickSkinFile(): Promise<string | null> {
@@ -393,7 +397,7 @@ export async function pickVersionFiles(): Promise<string[]> {
 export async function pickPackFile(): Promise<string | null> {
   if (!inTauri) return "~/Downloads/Some Pack.mrpack";
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: false, directory: false, filters: [{ name: t("fileDialog.modpack"), extensions: ["mrpack", "zip"] }] });
+  const r = await open({ multiple: false, directory: false, filters: [{ name: t("fileDialog.modpack"), extensions: ["mrpack", "zip", "hpack"] }] });
   return typeof r === "string" ? r : null;
 }
 
@@ -468,6 +472,9 @@ export const api = {
    *  The pack also carries perfectlauncher.json (+ the picture) so importing restores the icon exactly. */
   exportMrpack: (id: string, selection: ExportSelection, path: string, symbolPng: string | null = null) =>
     invoke<Exported>("export_mrpack", { id, selection, path, symbolPng }),
+  /** Build a Horizon modpack (.hpack) of Horizon instance `id` at `path`: registry mods by id, version and SHA-256, settings and
+   *  resource packs as overrides; `skipped` says what Horizon's format can't hold. */
+  exportHpack: (id: string, options: HpackOptions, path: string) => invoke<Exported>("export_hpack", { id, options, path }),
   /** What changing instance `id` to another Minecraft version/loader would do to its content. */
   retargetPlan: (id: string, minecraft: string, loader: Loader) => invoke<RetargetPlan>("retarget_plan", { id, minecraft, loader }),
   /** Do it; progress comes as "retarget-progress" events. */

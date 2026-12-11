@@ -5,6 +5,7 @@
   import IconPicker from "../components/IconPicker.svelte";
   import Choice from "../components/Choice.svelte";
   import ExportDialog from "../components/ExportDialog.svelte";
+  import HpackExportDialog from "../components/HpackExportDialog.svelte";
   import RetargetDialog from "../components/RetargetDialog.svelte";
   import ContentTab from "./instance/ContentTab.svelte";
   import LogTab from "./instance/LogTab.svelte";
@@ -37,6 +38,7 @@
   let played = $derived(playtime(instance.playtime_secs));
   let pickingIcon = $state(false);
   let exporting = $state(false);
+  let exportingHpack = $state(false);
   let shared = $derived(receivedShare(instance.id));
   let retargeting = $state(false);
   let reload = $state(0); // bumps to remount the tabs after a version change
@@ -48,9 +50,9 @@
     const a = app.instanceAction;
     if (!a || a.id !== instance.id) return;
     app.instanceAction = null;
-    // Horizon: the build is picked in Settings; export says why it can't yet.
+    // Horizon: the build is picked in Settings; its export is Horizon's own .hpack.
     if (a.action === "retarget") { if (horizon) setTab("settings"); else retargeting = true; }
-    else if (a.action === "export-mrpack") { if (horizon) toast(t("horizon.noExport"), true); else exporting = true; }
+    else if (a.action === "export-mrpack" || a.action === "export-hpack") { if (horizon) exportingHpack = true; else exporting = true; }
     else if (a.action === "share") setTab("sharing");
     else if (a.action === "delete") deleting = true;
     else if (a.action === "icon") pickingIcon = true;
@@ -131,8 +133,6 @@
       <ScreenshotsTab {instance} />
     {:else if tab === "logs"}
       <LogTab {instance} />
-    {:else if tab === "sharing" && horizon}
-      <p class="notice"><m3e-icon variant="rounded" name="info"></m3e-icon>{t("horizon.noSharing")}</p>
     {:else if tab === "sharing"}
       {#await loadSharingTab()}
         <div class="loading"><m3e-loading-indicator></m3e-loading-indicator></div>
@@ -161,6 +161,11 @@
     <ExportDialog {instance} onclose={() => (exporting = false)} />
   {/key}
 {/if}
+{#if exportingHpack}
+  {#key instance.id}
+    <HpackExportDialog {instance} onclose={() => (exportingHpack = false)} />
+  {/key}
+{/if}
 
 <style>
   .detail {
@@ -184,7 +189,6 @@
   .chip { font-size: 12px; font-weight: 500; white-space: nowrap; padding: 4px 10px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
   .loading { display: grid; place-items: center; padding: 32px; }
-  .notice { display: flex; gap: 10px; align-items: center; margin: 0; padding: 14px 18px; border-radius: 20px; font-size: 14px; background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); }
   :global(.switch:checked) { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); }
   :global(.switch:checked)::after { left: 22px; width: 24px; height: 24px; background: var(--md-sys-color-on-primary); }
 </style>

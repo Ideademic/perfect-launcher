@@ -29,6 +29,9 @@ pub struct Imported {
     pub pending: Vec<Pending>,
     /// Custom sources the pack's files come from that aren't in Settings → Sources.
     pub missing_sources: Vec<PackSource>,
+    /// What changed on the way in, as sentences (a Horizon build this computer can't get).
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// A pack file that couldn't be downloaded during an import, kept so it can
@@ -49,6 +52,11 @@ pub struct Pending {
     pub source: Option<PackSource>,
     /// Why the download failed, as a sentence.
     pub error: String,
+    /// A Horizon registry file (project, version): checked against the registry once downloaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// `instances/<id>/.perfectlauncher/pending.json`.
@@ -258,6 +266,8 @@ pub fn parse_source(s: &str) -> Option<(Source, String, Option<String>)> {
 
 struct PackFile {
     path: String, url: Option<String>, urls: Vec<String>, sha1: Option<String>, sha512: Option<String>, size: Option<u64>, page: String, item: Installed,
+    /// Horizon's registry pins files by SHA-256.
+    sha256: Option<String>,
     /// The custom source the pack says it's from (perfectlauncher.json).
     from: Option<PackSource>,
 }
@@ -271,6 +281,8 @@ struct Parsed {
     overrides: Vec<Override>,
     /// Custom sources the pack names (perfectlauncher.json).
     sources: Vec<PackSource>,
+    /// Pack files that arrive turned off (a shared Horizon instance's).
+    disabled: Vec<String>,
 }
 
 impl Parsed {
@@ -352,8 +364,14 @@ async fn parse_mrpack(c: &Content, z: &mut Zip, file: &Path) -> Result<Parsed> {
         else if let Some(v) = d.get("fabric-loader") { Loader { kind: LoaderKind::Fabric, version: Some(v.clone()) } }
         else { Loader { kind: LoaderKind::Vanilla, version: None } };
 
-    // Perfect Launcher's metadata says which files come from custom sources.
-    let sources = read_entry(z, META_FILE, file).ok().and_then(|b| serde_json::from_slice::<PackMeta>(&b).ok()).map(|m| m.sources).unwrap_or_default();
+    // Perfect Launcher's metadata says which files come from custom sources (and makes a Horizon pack a Horizon instance).
+    let meta = read_entry(z, META_FILE, file).ok().and_then(|b| serde_json::from_slice::<PackMeta>(&b).ok());
+    let sources = meta.as_ref().map(|m| m.sources.clone()).unwrap_or_default();
+    let horizon = meta.and_then(|m| m.horizon);
+    let (loader, minecraft) = match &horizon {
+        Some(h) => (Loader { kind: LoaderKind::Horizon, version: Some(h.build.clone()) }, if h.minecraft.is_empty() { minecraft } else { h.minecraft.clone() }),
+        None => (loader, minecraft),
+    };
     let from_of = |path: &str| sources.iter().find(|s| s.files.iter().any(|f| f == path)).cloned();
     let mut files = vec![];
     for f in &index.files {
@@ -363,12 +381,26 @@ async fn parse_mrpack(c: &Content, z: &mut Zip, file: &Path) -> Result<Parsed> {
         files.push(PackFile {
             path: f.path.clone(), url: Some(url.clone()), urls: f.downloads.clone(), sha1: f.hashes.get("sha1").map(|h| h.to_lowercase()),
             sha512: f.hashes.get("sha512").map(|h| h.to_lowercase()), size: f.file_size,
-            page: String::new(), item: blank_item(Source::Modrinth, &f.path), from: from_of(&f.path),
+            page: String::new(), item: blank_item(Source::Modrinth, &f.path), from: from_of(&f.path), sha256: None,
         });
     }
     identify_pack_files(c, &mut files).await;
+    // A Horizon instance's registry files: downloaded from the link, checked like a registry install.
+    let mut disabled = vec![];
+    for h in horizon.iter().flat_map(|h| &h.content) {
+        let base = h.path.trim_end_matches(".disabled");
+        let folder_ok = ["horizon-mods/", "horizon-native-mods/", "resourcepacks/", "shaderpacks/", "datapacks/"].iter()
+            .any(|d| base.strip_prefix(d).is_some_and(|n| !n.is_empty() && !n.contains('/')));
+        if !safe_rel(base) || !folder_ok || !(h.url.starts_with("https://") || (cfg!(test) && h.url.starts_with("http://127.0.0.1"))) || !crate::horizon::hmod::valid_id(&h.project) { continue; }
+        let path = base.to_string();
+        if !h.enabled { disabled.push(path.clone()); }
+        let item = Installed { source: Source::Horizon, project_id: h.project.clone(), version_id: h.version.clone(), version_name: h.version.clone(),
+            title: if h.title.is_empty() { h.project.clone() } else { h.title.clone() }, ..blank_item(Source::Horizon, &path) };
+        files.push(PackFile { path, url: Some(h.url.clone()), urls: vec![h.url.clone()], sha1: Some(h.sha1.to_lowercase()), sha512: None, size: Some(h.size),
+            page: format!("{}/{}", crate::horizon::registry::SITE, h.project), item, from: None, sha256: Some(h.sha256.to_lowercase()) });
+    }
     let overrides = list_overrides(z, &["overrides", "client-overrides"], file)?;
-    Ok(Parsed { name: index.name, minecraft, loader, files_source: Source::Modrinth, files, overrides, sources })
+    Ok(Parsed { name: index.name, minecraft, loader, files_source: Source::Modrinth, files, overrides, sources, disabled })
 }
 
 /// Tie a pack's files to their projects (best effort), so they can be
@@ -451,11 +483,11 @@ async fn parse_curseforge(c: &Content, z: &mut Zip, file: &Path) -> Result<Parse
             item: Installed { source: Source::CurseForge, project_id: f.project_id.clone(), version_id: f.version_id.clone(),
                 version_name: f.version_name.clone(), title: f.version_name.clone(), kind, path: path.clone(), dependency: false,
                 locked: false, icon: None, requires: f.required_deps.clone(), over_pack: false },
-            urls: f.url.iter().cloned().collect(), path, url: f.url, sha1: f.sha1.map(|h| h.to_lowercase()), sha512: None, size: f.size, page: f.page, from: None,
+            urls: f.url.iter().cloned().collect(), path, url: f.url, sha1: f.sha1.map(|h| h.to_lowercase()), sha512: None, size: f.size, page: f.page, from: None, sha256: None,
         }
     }).collect();
     let overrides = list_overrides(z, &[m.overrides.as_deref().unwrap_or("overrides")], file)?;
-    Ok(Parsed { name: m.name, minecraft: m.minecraft.version, loader, files_source: Source::CurseForge, files, overrides, sources: vec![] })
+    Ok(Parsed { name: m.name, minecraft: m.minecraft.version, loader, files_source: Source::CurseForge, files, overrides, sources: vec![], disabled: vec![] })
 }
 
 async fn class_lookup(client: &curseforge::Client<'_>, ids: &[u64]) -> Result<HashMap<String, u32>> {
@@ -480,6 +512,10 @@ async fn parse(c: &Content, file: &Path) -> Result<(Parsed, Zip)> {
 /// A download of a pack file: a custom source's key goes to its own host
 /// (the source the pack names first), and CurseForge's CDN wants its key too.
 async fn pack_job(c: &Content, f: &PackFile, url: &str, dest: PathBuf) -> Result<Job> {
+    // Horizon's registry files: the plain link, never anyone's key.
+    if f.item.source == Source::Horizon {
+        return Ok(Job::new(url, dest).sha1(f.sha1.clone()).sha256(f.sha256.clone()).size(f.size));
+    }
     let hint = f.from.as_ref().and_then(|p| c.source_for(p)).unwrap_or_else(|| f.item.source.clone());
     let (url, headers) = c.authorize(url, Some(&hint)).await?;
     let mut j = Job::new(url.clone(), dest).sha1(f.sha1.clone()).sha512(f.sha512.clone()).size(f.size);
@@ -492,7 +528,41 @@ async fn pack_job(c: &Content, f: &PackFile, url: &str, dest: PathBuf) -> Result
 fn file_name(path: &str) -> String { path.rsplit('/').next().unwrap_or(path).to_string() }
 
 fn pending_of(f: &PackFile, e: &Error) -> Pending {
-    Pending { path: f.path.clone(), urls: f.urls.clone(), sha1: f.sha1.clone(), sha512: f.sha512.clone(), size: f.size, source: f.from.clone(), error: download_problem(e, f.from.as_ref()) }
+    Pending { path: f.path.clone(), urls: f.urls.clone(), sha1: f.sha1.clone(), sha512: f.sha512.clone(), size: f.size, source: f.from.clone(), error: download_problem(e, f.from.as_ref()),
+        horizon: (f.item.source == Source::Horizon).then(|| (f.item.project_id.clone(), f.item.version_id.clone())), sha256: f.sha256.clone() }
+}
+
+/// Check downloaded Horizon registry files the way a registry install does (size, SHA-256,
+/// author signature, not revoked, the file's own manifest): `(index, project, version, path)`.
+/// Files that fail are removed; returns (index, why) for each.
+async fn check_horizon(c: &Content, files: &[(usize, String, String, PathBuf)]) -> Vec<(usize, Error)> {
+    if files.is_empty() { return vec![]; }
+    let reg = match c.horizon_registry().await {
+        Ok(r) => r,
+        Err(e) => {
+            for (_, _, _, p) in files { let _ = std::fs::remove_file(p); }
+            return files.iter().map(|(n, ..)| (*n, Error::Other(format!("Horizon's registry couldn't be read to check this file ({e})")))).collect();
+        }
+    };
+    let mut bad = vec![];
+    for (n, project, version, path) in files {
+        if let Err(e) = reg.index.check_file(project, version, path) { let _ = std::fs::remove_file(path); bad.push((*n, e)); }
+    }
+    bad
+}
+
+/// The Horizon build an imported or updated pack plays: the one it names when this computer
+/// can have it (downloaded, or offered for it), else the newest one offered (with a note).
+async fn horizon_build(c: &Content, paths: &Paths, wanted: &str, keep: Option<&str>) -> (String, Option<String>) {
+    use crate::horizon::{build_label, builds};
+    if builds::read_record(paths, wanted).is_some() { return (wanted.to_string(), None); }
+    let list = builds::list(&c.http, paths).await;
+    if list.builds.iter().any(|b| b.id == wanted) { return (wanted.to_string(), None); }
+    if let Some(k) = keep { return (k.to_string(), Some(format!("{} isn't available for {}, so this instance stays on {}.", build_label(wanted), builds::platform_name(), build_label(k)))); }
+    match builds::newest(&list) {
+        Some(b) => (b.id.clone(), Some(format!("{} isn't available for {}, so this instance plays {} instead.", build_label(wanted), builds::platform_name(), build_label(&b.id)))),
+        None => (wanted.to_string(), Some(format!("Horizon doesn't offer {} for {}: pick another build in the instance's settings.", build_label(wanted), builds::platform_name()))),
+    }
 }
 
 // ---------- import ----------
@@ -501,7 +571,13 @@ fn pending_of(f: &PackFile, e: &Error) -> Pending {
 /// download undoes the import. From a file (or P2P), the instance is made
 /// anyway: files that didn't download wait in `pending.json`, so the person
 /// can add the source or an API key and try again.
-async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: &Path, origin: Option<&Origin>) -> Result<Imported> {
+async fn import_parsed(c: &Content, paths: &Paths, mut p: Parsed, mut z: Zip, file: &Path, origin: Option<&Origin>) -> Result<Imported> {
+    let mut notes = vec![];
+    if p.loader.kind == LoaderKind::Horizon {
+        let (build, note) = horizon_build(c, paths, p.loader.version.as_deref().unwrap_or_default(), None).await;
+        p.loader.version = Some(build);
+        notes.extend(note);
+    }
     let mut inst = Instance::new(paths, &p.name, &p.minecraft, p.loader.clone());
     inst.source = origin.map(Origin::tag);
     // Saving first claims the id; a failure below removes the half-made instance again.
@@ -525,13 +601,29 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
                 None => manual.push((file_name(&f.path), f.page.clone())),
             }
         }
-        if lenient {
-            for (n, e) in download_each(&c.http, &jobs, 12).await { pending.push(pending_of(job_files[n], &e)); }
+        let failed: HashSet<usize> = if lenient {
+            let failed = download_each(&c.http, &jobs, 12).await;
+            let n: HashSet<usize> = failed.iter().map(|(n, _)| *n).collect();
+            for (n, e) in failed { pending.push(pending_of(job_files[n], &e)); }
+            n
         } else {
             download_all(&c.http, jobs, 12, None).await?;
+            HashSet::new()
+        };
+        let horizon: Vec<(usize, String, String, PathBuf)> = job_files.iter().enumerate()
+            .filter(|(n, f)| f.item.source == Source::Horizon && !failed.contains(n))
+            .map(|(n, f)| (n, f.item.project_id.clone(), f.item.version_id.clone(), game.join(&f.path))).collect();
+        for (n, e) in check_horizon(c, &horizon).await {
+            if !lenient { return Err(e); }
+            pending.push(pending_of(job_files[n], &e));
         }
         let waiting: HashSet<&str> = pending.iter().map(|p: &Pending| p.path.as_str()).collect();
-        let manifest = Manifest { items: p.files.iter().filter(|f| !waiting.contains(f.path.as_str())).map(|f| f.item.clone()).collect() };
+        let mut manifest = Manifest { items: p.files.iter().filter(|f| !waiting.contains(f.path.as_str())).map(|f| f.item.clone()).collect() };
+        // Files the pack has turned off arrive turned off.
+        for i in manifest.items.iter_mut().filter(|i| p.disabled.contains(&i.path)) {
+            let off = format!("{}.disabled", i.path);
+            if std::fs::rename(game.join(&i.path), game.join(&off)).is_ok() { i.path = off; }
+        }
         for o in &p.overrides { write_override(&mut z, o, &game, file)?; }
         manifest.save(paths, &inst)?;
         p.record(origin).save(paths, &inst)?;
@@ -543,8 +635,9 @@ async fn import_parsed(c: &Content, paths: &Paths, p: Parsed, mut z: Zip, file: 
             // Files in overrides (a custom source's mods embedded in the pack) are recognised
             // by their hashes, like the person's own files. Best effort.
             if lenient { let _ = c.identify_local(paths, &inst, false).await; }
+            super::sync_horizon(paths, &inst);
             let missing_sources = p.sources.iter().filter(|s| c.source_for(s).is_none()).cloned().collect();
-            Ok(Imported { instance: inst, manual, pending, missing_sources })
+            Ok(Imported { instance: inst, manual, pending, missing_sources, notes })
         }
         Err(err) => {
             let _ = std::fs::remove_dir_all(paths.instance_dir(&inst.id));
@@ -565,15 +658,21 @@ pub async fn retry_pending(c: &Content, paths: &Paths, inst: &Instance, only: Op
     let mut tried = vec![];
     for (n, p) in list.items.iter_mut().enumerate() {
         if only.is_some_and(|o| !o.contains(&p.path)) || !safe_rel(&p.path) { continue; }
+        let mut item = blank_item(if p.horizon.is_some() { Source::Horizon } else { Source::Modrinth }, &p.path);
+        if let Some((project, version)) = &p.horizon { (item.project_id, item.version_id, item.version_name) = (project.clone(), version.clone(), version.clone()); }
         let f = PackFile { path: p.path.clone(), url: p.urls.first().cloned(), urls: p.urls.clone(), sha1: p.sha1.clone(), sha512: p.sha512.clone(),
-            size: p.size, page: String::new(), item: blank_item(Source::Modrinth, &p.path), from: p.source.clone() };
+            size: p.size, page: String::new(), item, from: p.source.clone(), sha256: p.sha256.clone() };
         let Some(url) = f.url.clone() else { continue };
         match pack_job(c, &f, &url, staging.join(format!("{n}-{}", file_name(&p.path)))).await {
             Ok(j) => { jobs.push(j); tried.push(n); }
             Err(e) => p.error = download_problem(&e, p.source.as_ref()),
         }
     }
-    let failed: HashMap<usize, Error> = download_each(&c.http, &jobs, 8).await.into_iter().collect();
+    let mut failed: HashMap<usize, Error> = download_each(&c.http, &jobs, 8).await.into_iter().collect();
+    let horizon: Vec<(usize, String, String, PathBuf)> = tried.iter().enumerate().filter(|(j, _)| !failed.contains_key(j))
+        .filter_map(|(j, n)| list.items[*n].horizon.clone().map(|(p, v)| (j, p, v, jobs[j].dest.clone()))).collect();
+    failed.extend(check_horizon(c, &horizon).await);
+    let mut horizon_done = vec![];
     let mut done = HashSet::new();
     for (j, n) in tried.iter().enumerate() {
         let p = &mut list.items[*n];
@@ -582,7 +681,14 @@ pub async fn retry_pending(c: &Content, paths: &Paths, inst: &Instance, only: Op
         if ensure_parent(&dest).is_err() { continue; }
         if dest.is_file() { let _ = std::fs::remove_file(&dest); }
         match std::fs::rename(&jobs[j].dest, &dest) {
-            Ok(()) => { done.insert(p.path.clone()); }
+            Ok(()) => {
+                done.insert(p.path.clone());
+                if let Some((project, version)) = &p.horizon {
+                    let mut item = blank_item(Source::Horizon, &p.path);
+                    (item.project_id, item.version_id, item.version_name, item.title) = (project.clone(), version.clone(), version.clone(), project.clone());
+                    horizon_done.push(item);
+                }
+            }
             Err(e) => p.error = format!("Couldn't put the file in place: {e}"),
         }
     }
@@ -590,6 +696,13 @@ pub async fn retry_pending(c: &Content, paths: &Paths, inst: &Instance, only: Op
     if let Some(parent) = staging.parent() { let _ = std::fs::remove_dir(parent); }
     list.items.retain(|p| !done.contains(&p.path));
     list.save(paths, inst)?;
+    // Horizon registry files are tracked as such (identify can't tell them by hash).
+    if !horizon_done.is_empty() {
+        let mut m = Manifest::load(paths, inst);
+        for item in horizon_done { m.items.retain(|i| i.path != item.path); m.items.push(item); }
+        m.save(paths, inst)?;
+        super::sync_horizon(paths, inst);
+    }
     // What came in is tracked like any file the person added: identified by hash.
     if !done.is_empty() { let _ = c.identify_local(paths, inst, true).await; }
     Ok(list.items)
@@ -666,6 +779,8 @@ pub async fn install_version_from(c: &Content, paths: &Paths, source: &Source, p
 
 /// Import a pack file the user picked, detecting the format.
 pub async fn import_file(c: &Content, paths: &Paths, file: &Path) -> Result<Imported> {
+    // Horizon's own modpacks (.hpack) list registry mods only.
+    if super::hpack::is_hpack(file) { return super::hpack::import(c, paths, file).await; }
     let (p, z) = parse(c, file).await?;
     import_parsed(c, paths, p, z, file, None).await
 }
@@ -987,22 +1102,32 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     let mut jobs = vec![];
     let mut swaps = vec![];
     let mut manual = vec![];
+    let mut horizon = vec![];
     for (n, dest) in &plan.download {
         let f = &p.files[*n];
         match &f.url {
             Some(url) => {
-                if std::fs::symlink_metadata(game.join(dest)).is_ok() {
+                let to = if std::fs::symlink_metadata(game.join(dest)).is_ok() {
                     let tmp = staging.join(format!("{}-{}", swaps.len(), file_name(dest)));
-                    jobs.push(pack_job(c, f, url, tmp.clone()).await?);
-                    swaps.push((tmp, dest.clone()));
+                    swaps.push((tmp.clone(), dest.clone()));
+                    tmp
                 } else {
-                    jobs.push(pack_job(c, f, url, game.join(dest)).await?);
-                }
+                    game.join(dest)
+                };
+                if f.item.source == Source::Horizon { horizon.push((*n, f.item.project_id.clone(), f.item.version_id.clone(), to.clone())); }
+                jobs.push(pack_job(c, f, url, to).await?);
             }
             None => manual.push((file_name(&f.path), f.page.clone())),
         }
     }
-    if let Err(err) = download_all(&c.http, jobs, 12, None).await {
+    let fresh: Vec<PathBuf> = jobs.iter().map(|j| j.dest.clone()).collect();
+    let checked = match download_all(&c.http, jobs, 12, None).await {
+        // Horizon's registry files are checked like registry installs before anything is replaced.
+        Ok(()) => match check_horizon(c, &horizon).await.into_iter().next() { Some((_, e)) => Err(e), None => Ok(()) },
+        Err(e) => Err(e),
+    };
+    if let Err(err) = checked {
+        for f in &fresh { if !f.starts_with(&staging) { let _ = std::fs::remove_file(f); } }
         let _ = std::fs::remove_dir_all(&staging);
         return Err(err);
     }
@@ -1050,8 +1175,17 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     let origin = site.as_ref().map(|s| Origin { source: s.source.clone(), project: s.project.to_string(), version_id: s.target.version_id.clone(), version_name: s.target.version_name.clone() });
     if let Some(o) = &origin { updated.source = Some(o.tag()); }
     updated.minecraft = p.minecraft.clone();
-    updated.loader = p.loader.clone();
+    // A Horizon pack moves the instance to the pack's build when this computer can have it.
+    let mut loader = p.loader.clone();
+    if loader.kind == LoaderKind::Horizon {
+        let keep = inst.loader.version.clone().filter(|_| inst.loader.kind == LoaderKind::Horizon);
+        let (build, note) = horizon_build(c, paths, loader.version.as_deref().unwrap_or_default(), keep.as_deref()).await;
+        loader.version = Some(build);
+        notes.extend(note);
+    }
+    updated.loader = loader;
     updated.save(paths)?;
+    super::sync_horizon(paths, &updated);
     p.record(origin.as_ref()).save(paths, &updated)?;
 
     Ok(PackUpdated {

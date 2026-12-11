@@ -69,6 +69,8 @@ pub fn classify(path: &Path) -> Dropped {
     // A Horizon mod (its kind; only a Horizon instance takes it, see `add_file`).
     if lower.ends_with(".hmod") || path.join("horizon-mod.toml").is_file() { d.kind = Some(Kind::Mod); return d; }
     if lower.ends_with(".hshader") { d.kind = Some(Kind::Shader); return d; }
+    // Horizon's modpacks become a new Horizon instance.
+    if lower.ends_with(".hpack") || (lower.ends_with(".zip") && crate::horizon::hmod::zip_has(path, super::hpack::MANIFEST)) { d.kind = Some(Kind::Modpack); return d; }
     if !(path.is_dir() || lower.ends_with(".jar") || lower.ends_with(".zip") || lower.ends_with(".mrpack")) { return d; }
     let names = names_in(path);
     let has = |n: &str| names.iter().any(|x| x == n);

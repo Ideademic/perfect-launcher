@@ -165,6 +165,7 @@ const messages: Catalog = {
     chooseJava: "Escolha o programa java (na pasta bin de uma pasta do Java)",
     modpack: "Modpack",
     versionFiles: "Arquivos de mods (jar, zip, mrpack)",
+    horizonPack: "Modpack do Horizon",
   },
   settings: {
     title: "Configurações",
@@ -249,6 +250,7 @@ const messages: Catalog = {
     addShortcut: "Adicionar atalho",
     deleteMenu: "Excluir…",
     exportMrpack: "Exportar para .mrpack",
+    exportHpack: "Exportar para .hpack",
   },
   newInstance: {
     loaderVersion: "Versão do {loader}",
@@ -1374,6 +1376,7 @@ const messages: Catalog = {
       addFriends: "Adicionar amigos",
       exportTitle: "Exportar",
       exportText: "Salve a instância como arquivo .mrpack, para outros launchers ou como backup.",
+      exportHpackText: "Salve a instância como um modpack do Horizon (.hpack), para o launcher do próprio Horizon ou como backup. Para mandar a um amigo com o Perfect Launcher, compartilhe acima.",
       unsent: "Não foi possível falar com {names} agora. Tente de novo mais tarde.",
       sent: "Versão {version} enviada.",
       skipped: "{title} ficou de fora: {reason}",
@@ -1465,8 +1468,6 @@ const messages: Catalog = {
     newerBuild: "Há uma versão mais nova: {build}",
     changeBuild: "Mudar versão…",
     javaHint: "O Horizon não usa Java. Ele só é necessário para preparar os recursos do Horizon a partir do Minecraft na primeira vez.",
-    noExport: "Instâncias do Horizon ainda não podem ser exportadas: um pacote do Modrinth não consegue guardar o jogo do Horizon nem os mods dele.",
-    noSharing: "Instâncias do Horizon ainda não podem ser compartilhadas com amigos.",
     target: "Horizon (Minecraft {minecraft})",
     installNative: "Este é um mod nativo: antes de você jogar com ele, as ferramentas de compilação do Horizon o compilam neste computador (alguns minutos na primeira vez, segundos depois).",
     registrySub: "Integrada · o registro de mods do Horizon",
@@ -1498,6 +1499,10 @@ const messages: Catalog = {
     stop: "Parar",
     stopping: "Parando a compilação…",
     seconds: "{n} s",
+    hpackTitle: "Exportar para .hpack",
+    hpackIntro: "Um modpack do Horizon cita os mods do registro do Horizon por versão e checksum, e leva suas configurações, pacotes de recursos e as configurações salvas dos mods. Quem abrir recebe os mods do registro.",
+    hpackDescription: "Descrição",
+    hpackSkipped: {"one": "Uma coisa não coube no pacote:", "other": "{count} coisas não couberam no pacote:"},
   },
 };
 

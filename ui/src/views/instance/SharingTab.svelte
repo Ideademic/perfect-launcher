@@ -234,9 +234,13 @@
     <div class="card export">
       <div class="grow">
         <h4>{t("sharing.tab.exportTitle")}</h4>
-        <p class="note">{t("sharing.tab.exportText")}</p>
+        <p class="note">{instance.loader.kind === "horizon" ? t("sharing.tab.exportHpackText") : t("sharing.tab.exportText")}</p>
       </div>
-      <m3e-button variant="outlined" onclick={() => requestAction(instance, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-button>
+      {#if instance.loader.kind === "horizon"}
+        <m3e-button variant="outlined" onclick={() => requestAction(instance, "export-hpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportHpack")}</m3e-button>
+      {:else}
+        <m3e-button variant="outlined" onclick={() => requestAction(instance, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-button>
+      {/if}
     </div>
   {/if}
 </div>

@@ -1,6 +1,7 @@
 // Content sources (Settings → Sources): names, colors and priority order for badges,
 // grouping and "install from" choices everywhere. Loaded once at start and after changes.
 import { api, type ImportResult, type PackSource, type Pending, type Platform, type Source, type SourceInfo } from "./api";
+import { toast } from "./state.svelte";
 
 export const sources = $state({
   list: [] as SourceInfo[],
@@ -10,6 +11,7 @@ export const sources = $state({
 
 /** After importing a pack: ask about custom sources it uses that aren't added, and failed downloads. */
 export function reviewImport(r: ImportResult) {
+  for (const n of r.notes ?? []) toast(n);
   if (r.pending.length || r.missing_sources.length) {
     sources.review = { instance: r.instance.id, name: r.instance.name, pending: r.pending, missing: r.missing_sources };
   }

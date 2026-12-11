@@ -169,6 +169,7 @@ export default {
     chooseJava: "Choose the java program (in a Java folder's bin folder)",
     modpack: "Modpack",
     versionFiles: "Mod files (jar, zip, mrpack)",
+    horizonPack: "Horizon modpack",
   },
   settings: {
     title: "Settings",
@@ -253,6 +254,7 @@ export default {
     addShortcut: "Add shortcut",
     deleteMenu: "Delete…",
     exportMrpack: "Export to .mrpack",
+    exportHpack: "Export to .hpack",
   },
   newInstance: {
     loaderVersion: "{loader} version",
@@ -1378,6 +1380,7 @@ export default {
       addFriends: "Add friends",
       exportTitle: "Export",
       exportText: "Save the instance as a .mrpack file, for other launchers or as a backup.",
+      exportHpackText: "Save the instance as a Horizon modpack (.hpack), for Horizon's own launcher or as a backup. To send it to a friend with Perfect Launcher, share it above.",
       unsent: "Couldn't reach {names} right now. Try again later.",
       sent: "Version {version} sent.",
       skipped: "{title} was left out: {reason}",
@@ -1469,8 +1472,6 @@ export default {
     newerBuild: "A newer build is available: {build}",
     changeBuild: "Change build…",
     javaHint: "Horizon itself doesn't use Java. It's only needed to prepare Horizon's resources from Minecraft the first time.",
-    noExport: "Horizon instances can't be exported yet: a Modrinth pack can't hold Horizon's game or its mods.",
-    noSharing: "Horizon instances can't be shared with friends yet.",
     target: "Horizon (Minecraft {minecraft})",
     installNative: "This is a native mod: before you play with it, Horizon's build tools compile it on this computer (a couple of minutes the first time, seconds after that).",
     registrySub: "Built in · Horizon's mod registry",
@@ -1502,5 +1503,9 @@ export default {
     stop: "Stop",
     stopping: "Stopping the build…",
     seconds: "{n} s",
+    hpackTitle: "Export to .hpack",
+    hpackIntro: "A Horizon modpack names its mods from Horizon's registry by version and checksum, and carries your settings, resource packs and the mods' saved settings. Whoever opens it gets the mods from the registry.",
+    hpackDescription: "Description",
+    hpackSkipped: {"one": "One thing couldn't go in the pack:", "other": "{count} things couldn't go in the pack:"},
   },
 } as const;

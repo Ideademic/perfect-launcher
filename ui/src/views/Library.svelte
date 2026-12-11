@@ -232,8 +232,8 @@
         <m3e-menu-trigger for="row-shortcut-menu">{t("library.addShortcut")}</m3e-menu-trigger>
       </m3e-menu-item>
     {/if}
-    <m3e-menu-item disabled={hz} title={hz ? t("horizon.noSharing") : undefined} onclick={() => requestAction(c, "share")}><m3e-icon variant="rounded" slot="icon" name="group"></m3e-icon>{t("sharing.library.shareMenu")}</m3e-menu-item>
-    <m3e-menu-item disabled={hz} title={hz ? t("horizon.noExport") : undefined} onclick={() => requestAction(c, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, "share")}><m3e-icon variant="rounded" slot="icon" name="group"></m3e-icon>{t("sharing.library.shareMenu")}</m3e-menu-item>
+    <m3e-menu-item onclick={() => requestAction(c, hz ? "export-hpack" : "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{hz ? t("library.exportHpack") : t("library.exportMrpack")}</m3e-menu-item>
     <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
   {/if}
 </m3e-menu>

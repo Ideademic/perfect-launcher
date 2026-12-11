@@ -6,6 +6,7 @@ pub mod curseforge;
 pub mod custom;
 pub mod dropped;
 pub mod export;
+pub mod hpack;
 pub mod icons;
 pub mod identify;
 pub mod modpack;
@@ -1296,6 +1297,9 @@ pub(crate) fn loader_slug(k: LoaderKind) -> Option<&'static str> {
         LoaderKind::Horizon => Some("horizon"),
     }
 }
+
+#[cfg(test)]
+mod horizon_tests;
 
 #[cfg(test)]
 mod tests {

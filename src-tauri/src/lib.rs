@@ -429,15 +429,20 @@ struct ImportResult {
     pending: Vec<content::modpack::Pending>,
     /// Custom sources the pack uses that aren't in Settings → Sources.
     missing_sources: Vec<content::export::PackSource>,
+    /// What changed on the way in, as sentences (a Horizon build this computer can't get).
+    notes: Vec<String>,
 }
 
 fn import_result(r: content::modpack::Imported) -> ImportResult {
-    ImportResult { instance: r.instance, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(), pending: r.pending, missing_sources: r.missing_sources }
+    ImportResult { instance: r.instance, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(), pending: r.pending, missing_sources: r.missing_sources, notes: r.notes }
 }
 
 #[tauri::command]
 async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String, version: Option<String>) -> Res<ImportResult> {
-    if source == Source::Horizon { return Err("Horizon modpacks can't be installed by Perfect Launcher yet. Make a Horizon instance and add the mods it lists instead.".into()); }
+    // Horizon's modpacks are .hpack files: their mods come from its registry.
+    if source == Source::Horizon {
+        return content::hpack::install_from_registry(&content_api(&s), &s.paths, &project, version.as_deref()).await.map(import_result).map_err(e);
+    }
     content::modpack::install_version_from(&content_api(&s), &s.paths, &source, &project, version.as_deref()).await.map(import_result).map_err(e)
 }
 
@@ -448,8 +453,8 @@ async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<I
 
 // ---------- export ----------
 
-/// Modrinth packs can't hold Horizon instances (and Horizon's own .hpack only lists registry mods).
-const HORIZON_NO_EXPORT: &str = "Horizon instances can't be exported yet: a Modrinth pack can't hold Horizon's game or its mods.";
+/// Horizon instances are exported as Horizon's own modpacks (`export_hpack`).
+const HORIZON_NO_EXPORT: &str = "Horizon instances are exported as Horizon modpacks: use Export to .hpack instead.";
 
 use content::export::{ExportOptions, ExportSelection, Exported};
 
@@ -468,6 +473,14 @@ async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: Expor
     let dest = if path.to_lowercase().ends_with(".mrpack") { std::path::PathBuf::from(path) } else { std::path::PathBuf::from(format!("{path}.mrpack")) };
     let png = symbol_png.and_then(|b| B64.decode(b.trim()).ok());
     content::export::export_mrpack(&content_api(&s), &s.paths, &inst, &selection, &dest, png.as_deref()).await.map_err(e)
+}
+
+/// Build a Horizon modpack (.hpack) of a Horizon instance at `path`.
+#[tauri::command]
+async fn export_hpack(s: State<'_, Arc<AppState>>, id: String, options: content::hpack::HpackOptions, path: String) -> Res<Exported> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let dest = if path.to_lowercase().ends_with(".hpack") { std::path::PathBuf::from(path) } else { std::path::PathBuf::from(format!("{path}.hpack")) };
+    content::hpack::export(&content_api(&s), &s.paths, &inst, &options, &dest).await.map_err(e)
 }
 
 // ---------- launch ----------
@@ -731,7 +744,7 @@ pub fn run() {
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, check_java, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
-            export_options, export_mrpack,
+            export_options, export_mrpack, export_hpack,
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,
             skins::skin_profile, skins::skin_library, skins::read_skin_file, skins::add_library_skin, skins::apply_skin_file,
             skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape, skins::default_skins, skins::apply_default_skin,

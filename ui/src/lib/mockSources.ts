@@ -47,7 +47,7 @@ export function sourceHandlers(ctx: { instances: any[]; content: Record<string, 
     ctx.content[inst.id] = structuredClone(ctx.content.survival ?? []).filter((c) => c.source !== "custom:friends-mods");
     const pending = structuredClone(mockPending.survival);
     mockPending[inst.id] = pending;
-    return { instance: inst, manual: [], pending, missing_sources: added(cousin) ? [] : [cousin] };
+    return { instance: inst, manual: [], pending, missing_sources: added(cousin) ? [] : [cousin], notes: [] };
   }
 
   return {
@@ -114,7 +114,7 @@ export function sourceHandlers(ctx: { instances: any[]; content: Record<string, 
     },
     remove_pending: ({ id, path }) => { mockPending[id] = (mockPending[id] ?? []).filter((p) => p.path !== path); return structuredClone(mockPending[id]); },
 
-    install_modpack: async ({ source }) => { await wait(2000); return { instance: ctx.instances[0], manual: [], pending: [], missing_sources: [], source }; },
+    install_modpack: async ({ source }) => { await wait(2000); return { instance: ctx.instances[0], manual: [], pending: [], missing_sources: [], notes: [], source }; },
     import_modpack_file: () => importPack("Server Pack (imported)"),
 
     export_options: ({ id }) => {
@@ -137,6 +137,13 @@ export function sourceHandlers(ctx: { instances: any[]; content: Record<string, 
         sections,
         items: items.map((i) => ({ ...i, choice: prefs?.items[i.path] ?? sections.find((s) => s.key === i.section)!.choice })),
       };
+    },
+    export_hpack: async ({ path }) => {
+      await wait(900);
+      return { path, size: 48 * 1024, skipped: [
+        { title: "Alvorada", reason: "Horizon modpacks can't hold shader packs", url: null },
+        { title: "my-tweaks.hmod", reason: "Horizon modpacks only list mods from Horizon's registry", url: null },
+      ] };
     },
     export_mrpack: async ({ id, selection, path }) => {
       exportPrefs[id] = { version: selection.version, files: selection.files, sections: selection.sections, items: selection.items };
