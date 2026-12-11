@@ -169,7 +169,8 @@
               <span class="sub">{formatBytes(i.info?.size ?? 0)}{i.info?.requirement ? ` · ${t("sourceTool.version.needs", { requirement: i.info.requirement })}` : ""}
                 · {i.asset ? t("sourceTool.version.uploaded") : t("sourceTool.version.uploadsAs", { name: uploadName(i, n) })}</span>
               {#if collides(i)}
-                <label class="st-check small"><input type="checkbox" bind:checked={i.replace} />{t("sourceTool.version.replace")}</label>
+                <!-- svelte-ignore a11y_label_has_associated_control -->
+                <label class="st-check small"><m3e-checkbox checked={i.replace} onchange={(e: Event) => (i.replace = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.version.replace")}</label>
               {/if}
               <span class="sub st-mono">SHA-1 {i.info?.sha1}</span>
             {/if}

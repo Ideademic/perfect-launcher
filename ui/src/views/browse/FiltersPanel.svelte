@@ -59,8 +59,9 @@
     <section>
       <h4>{t("browse.sources")}</h4>
       {#each searchable as s (s.key)}
+        <!-- svelte-ignore a11y_label_has_associated_control -->
         <label class="check">
-          <input type="checkbox" checked={on(s.key)} onchange={() => toggleSource(s.key)} />
+          <m3e-checkbox checked={on(s.key)} onchange={() => toggleSource(s.key)}></m3e-checkbox>
           <span class="dot" style:background={sourceColor(s.key)}></span>{s.name}
         </label>
       {/each}
@@ -94,7 +95,8 @@
       {#each shownVersions as v (v.id)}<option value={v.id}>{v.id}{versionNote(v)}</option>{/each}
     </select>
     {#if !locked}
-      <label class="check small"><input type="checkbox" bind:checked={snapshots} />{t("newInstance.snapshots")}</label>
+      <!-- svelte-ignore a11y_label_has_associated_control -->
+      <label class="check small"><m3e-checkbox checked={snapshots} onchange={(e: Event) => (snapshots = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("newInstance.snapshots")}</label>
     {/if}
   </section>
   {/if}
@@ -132,9 +134,8 @@
   h4 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--md-sys-color-on-surface-variant); }
   .hint { margin: -2px 0 0; font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
   .check { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; min-height: 32px; }
-  .check input { accent-color: var(--md-sys-color-primary); width: 18px; height: 18px; margin: 0; flex: none; }
+  .check m3e-checkbox { flex: none; }
   .check.small { font-size: 12px; color: var(--md-sys-color-on-surface-variant); min-height: 24px; }
-  .check.small input { width: 16px; height: 16px; }
   .dot { width: 10px; height: 10px; border-radius: 5px; flex: none; }
   select {
     font: inherit; height: 40px; padding: 0 12px; border-radius: 12px; border: 0; width: 100%;

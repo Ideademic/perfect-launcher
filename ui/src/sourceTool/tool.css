@@ -15,7 +15,7 @@ button.st-chip { cursor: pointer; }
 .st-chip.off { background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
 .st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .st-check { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
-.st-check input { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); margin: 0; flex: none; }
+.st-check m3e-checkbox { flex: none; }
 .st-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .st-badge { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); white-space: nowrap; }
 .st-mono { font: 12px ui-monospace, Menlo, monospace; user-select: text; overflow-wrap: anywhere; }

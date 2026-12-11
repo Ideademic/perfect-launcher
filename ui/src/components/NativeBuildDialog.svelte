@@ -99,7 +99,8 @@
         </div>
       </div>
     {:else}
-      <label class="row"><input type="checkbox" bind:checked={consent} disabled={building} /> {t("horizon.consent")}</label>
+      <!-- svelte-ignore a11y_label_has_associated_control -->
+      <label class="row"><m3e-checkbox checked={consent} disabled={building} onchange={(e: Event) => (consent = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox> {t("horizon.consent")}</label>
     {/if}
     {#if building}
       <div class="progress">

@@ -548,7 +548,7 @@
     {@const packRow = inPack(r.path)}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="item" class:off class:sel={selected.has(r.path)} onclick={(e) => rowClick(r.path, e)}>
-      <input type="checkbox" class="pick" checked={selected.has(r.path)} aria-label={t("content.selectItem", { name: r.title })} onclick={(e) => { e.stopPropagation(); select(r.path, e); }} />
+      <m3e-checkbox class="pick" checked={selected.has(r.path)} aria-label={t("content.selectItem", { name: r.title })} onclick={(e: MouseEvent) => { e.stopPropagation(); select(r.path, e); }}></m3e-checkbox>
       {#if icons[r.path]}<img class="cicon" src={icons[r.path]} alt="" loading="lazy" />
       {:else}<span class="cicon sym"><m3e-icon variant="rounded" name={kindIcon(r.kind)}></m3e-icon></span>{/if}
       {#if r.item}
@@ -823,7 +823,7 @@
   .item { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 10px; border-radius: 16px; user-select: none; }
   .item:hover { background: var(--md-sys-color-surface-container); }
   .item.sel { background: var(--md-sys-color-secondary-container); }
-  .pick { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--md-sys-color-primary); opacity: 0; transition: opacity 120ms; cursor: pointer; }
+  .pick { flex: none; opacity: 0; transition: opacity 120ms; cursor: pointer; }
   .item:hover .pick, .item.sel .pick, .selecting .pick, .pick:focus-visible { opacity: 1; }
   .itext { flex: 1; min-width: 0; font-size: 15px; }
   .iver { font-size: 12px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

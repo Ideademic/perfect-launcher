@@ -11,7 +11,6 @@
   import { parseIcon } from "../../lib/icons";
   import { leaf, tick, toggle } from "../../lib/shareTree";
   import type { ShareEntry } from "../../lib/api";
-  import "@m3e/web/checkbox";
   import { formatAgo, formatBytes, formatList, t } from "../../lib/i18n/index.svelte";
   import ShareChangesList from "../../components/ShareChangesList.svelte";
   import Modal from "../../components/Modal.svelte";
@@ -280,8 +279,9 @@
       <p class="note">{t("sharing.pick.text")}</p>
       <div class="pick">
         {#each available as f (f.pubkey)}
+          <!-- svelte-ignore a11y_label_has_associated_control -->
           <label class="entry" class:disabled={!f.mutual}>
-            <input type="checkbox" disabled={!f.mutual} checked={picked.has(f.pubkey)} onchange={() => (picked.has(f.pubkey) ? picked.delete(f.pubkey) : picked.add(f.pubkey))} />
+            <m3e-checkbox disabled={!f.mutual} checked={picked.has(f.pubkey)} onchange={() => (picked.has(f.pubkey) ? picked.delete(f.pubkey) : picked.add(f.pubkey))}></m3e-checkbox>
             <span class="avatar small">{friendName(f.username).slice(0, 1).toUpperCase()}</span>
             <span class="grow">{f.username ?? `${f.npub.slice(0, 16)}…`}{#if !f.mutual}<span class="sub">{t("sharing.settings.waiting")}</span>{/if}</span>
           </label>

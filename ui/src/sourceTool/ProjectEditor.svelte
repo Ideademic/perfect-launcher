@@ -172,7 +172,7 @@
           <select bind:value={p.project_type}>{#each types as k}<option value={k}>{typeLabel(k)}</option>{/each}</select>
         </Field>
         <Field label={t("sourceTool.project.game")} hint={t("sourceTool.project.gameHint")}>
-          <select value={p.platform === "horizon" ? "horizon" : "java"} onchange={(e) => (p.platform = (e.target as HTMLSelectElement).value === "horizon" ? "horizon" : null)}>
+          <select value={p.platform === "horizon" ? "horizon" : "java"} onchange={(e: Event) => (p.platform = (e.target as HTMLSelectElement).value === "horizon" ? "horizon" : null)}>
             <option value="java">{t("sourceTool.project.gameJava")}</option>
             <option value="horizon">{t("sourceTool.project.gameHorizon")}</option>
           </select>
@@ -205,12 +205,12 @@
       </div>
       <div class="st-two">
         <Field label={t("sourceTool.project.clientSide")}>
-          <select value={p.client_side ?? ""} onchange={(e) => (p.client_side = (e.target as HTMLSelectElement).value || null)}>
+          <select value={p.client_side ?? ""} onchange={(e: Event) => (p.client_side = (e.target as HTMLSelectElement).value || null)}>
             <option value="">{t("sourceTool.project.sideUnknown")}</option>{#each sides as x}<option value={x}>{t(`sourceTool.project.side.${x}`)}</option>{/each}
           </select>
         </Field>
         <Field label={t("sourceTool.project.serverSide")}>
-          <select value={p.server_side ?? ""} onchange={(e) => (p.server_side = (e.target as HTMLSelectElement).value || null)}>
+          <select value={p.server_side ?? ""} onchange={(e: Event) => (p.server_side = (e.target as HTMLSelectElement).value || null)}>
             <option value="">{t("sourceTool.project.sideUnknown")}</option>{#each sides as x}<option value={x}>{t(`sourceTool.project.side.${x}`)}</option>{/each}
           </select>
         </Field>
@@ -265,7 +265,8 @@
          onclose={() => (deleting = null)} onsubmit={confirmDelete} busy={tool.saving}>
     <p class="st-note">{deleting.kind === "project" ? t("sourceTool.project.deleteText") : t("sourceTool.version.deleteText")}</p>
     {#if urls.length}
-      <label class="st-check"><input type="checkbox" bind:checked={alsoAssets} />{t("sourceTool.project.alsoAssets", { count: urls.length })}</label>
+      <!-- svelte-ignore a11y_label_has_associated_control -->
+      <label class="st-check"><m3e-checkbox checked={alsoAssets} onchange={(e: Event) => (alsoAssets = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.project.alsoAssets", { count: urls.length })}</label>
     {/if}
     {#snippet actions()}
       <m3e-button variant="text" onclick={() => (deleting = null)}>{t("common.cancel")}</m3e-button>

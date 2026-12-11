@@ -101,8 +101,9 @@
       {#each groups as [top, list] (top)}
         {#if top === ""}
           {#each list as f (f.path)}
+            <!-- svelte-ignore a11y_label_has_associated_control -->
             <label class="row">
-              <input type="checkbox" checked={files.has(f.path)} onchange={() => toggle(files, f.path)} />
+              <m3e-checkbox checked={files.has(f.path)} onchange={() => toggle(files, f.path)}></m3e-checkbox>
               <m3e-icon variant="rounded" name="description"></m3e-icon>
               <span class="grow">{f.path}</span><span class="size">{size(f.size)}</span>
             </label>
@@ -110,7 +111,7 @@
         {:else}
           {@const st = groupState(list)}
           <div class="row">
-            <input type="checkbox" checked={st === "all"} indeterminate={st === "some"} onchange={() => toggleGroup(list)} aria-label={t("export.include", { name: top })} />
+            <m3e-checkbox checked={st === "all"} indeterminate={st === "some"} onchange={() => toggleGroup(list)} aria-label={t("export.include", { name: top })}></m3e-checkbox>
             <button class="expander" onclick={() => toggle(open, top)} aria-expanded={open.has(top)}>
               <m3e-icon variant="rounded" name="folder" filled={open.has(top)}></m3e-icon>
               <span class="grow">{top}/</span>
@@ -120,8 +121,9 @@
           </div>
           {#if open.has(top)}
             {#each list as f (f.path)}
+              <!-- svelte-ignore a11y_label_has_associated_control -->
               <label class="row child">
-                <input type="checkbox" checked={files.has(f.path)} onchange={() => toggle(files, f.path)} />
+                <m3e-checkbox checked={files.has(f.path)} onchange={() => toggle(files, f.path)}></m3e-checkbox>
                 <span class="grow path">{f.path.slice(top.length + 1)}</span><span class="size">{size(f.size)}</span>
               </label>
             {/each}
@@ -220,7 +222,7 @@
   .row { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-radius: 14px; font-size: 14px; min-height: 40px; cursor: pointer; }
   .row:hover { background: var(--md-sys-color-surface-container-highest); }
   .row.child { padding-left: 44px; min-height: 32px; font-size: 13px; }
-  .row input[type="checkbox"]:not(.switch) { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); flex: none; margin: 0; }
+  .row m3e-checkbox { flex: none; }
   .expander { flex: 1; display: flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; text-align: left; min-height: 32px; }
   .pick-choice { font: inherit; font-size: 13px; height: 34px; padding: 0 10px; border-radius: 10px; border: 0; max-width: 46%;
     background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }

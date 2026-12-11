@@ -28,7 +28,8 @@
     {t("java.preferOwn", { major: String(need.major) })}
     <button class="link" onclick={openSettings}>{t("nav.settings")}</button>{t("java.preferOwnEnd")}
   </p>
-  <label class="row"><input type="checkbox" bind:checked={always} /> {t("java.alwaysDownload")}</label>
+  <!-- svelte-ignore a11y_label_has_associated_control -->
+  <label class="row"><m3e-checkbox checked={always} onchange={(e: Event) => (always = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox> {t("java.alwaysDownload")}</label>
   <div class="actions">
     <m3e-button variant="text" onclick={close}>{t("common.cancel")}</m3e-button>
     <m3e-button variant="filled" onclick={download}>{t("java.download", { major: String(need.major) })}</m3e-button>

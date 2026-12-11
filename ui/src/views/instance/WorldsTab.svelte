@@ -345,8 +345,9 @@
           <p class="text muted">{t("worlds.packsEmpty")}</p>
         {/if}
         {#each instancePacks as p (p.name)}
+          <!-- svelte-ignore a11y_label_has_associated_control -->
           <label class="prow">
-            <input type="checkbox" checked={p.in_world} disabled={running || packBusy !== null} onchange={(e) => setPack(w, p, e.currentTarget.checked)} />
+            <m3e-checkbox checked={p.in_world} disabled={running || packBusy !== null} onchange={(e: Event) => setPack(w, p, (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>
             <m3e-icon variant="rounded" name={p.name.toLowerCase().endsWith(".zip") ? "folder_zip" : "folder"}></m3e-icon>
             <span class="grow">{p.name}</span>
             {#if packBusy === p.name}<m3e-icon variant="rounded" name="progress_activity" class="spin"></m3e-icon>{/if}
@@ -415,7 +416,7 @@
   .brow, .prow { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; min-height: 48px; }
   .brow:hover, .prow:hover { background: var(--md-sys-color-surface-container-highest); }
   label.prow { cursor: pointer; }
-  .prow input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--md-sys-color-primary); flex: none; margin: 0; }
+  .prow m3e-checkbox { flex: none; }
   .brow .itext { flex: 1 0 auto; white-space: nowrap; }
   .brow > m3e-icon, .prow > m3e-icon { flex: none; }
   .ask { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--md-sys-color-on-surface-variant); text-align: right; max-width: 170px; }
