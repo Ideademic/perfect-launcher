@@ -847,14 +847,26 @@ pub async fn update_pack(c: &Content, paths: &Paths, inst: &Instance, version: O
         .unwrap_or_else(|| "an unknown version".into());
 
     let zip = download_pack(c, paths, &target).await?;
-    let r = apply_update(c, paths, inst, &zip, record, &source, &project, current_id.as_deref(), &target, from).await;
+    let site = Site { source: &source, project: &project, current_id: current_id.as_deref(), target: &target };
+    let r = apply_update(c, paths, inst, &zip, record, Some(site), from).await;
     let _ = std::fs::remove_file(&zip);
     r
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, record: Option<PackRecord>, source: &Source, project: &str,
-                      current_id: Option<&str>, target: &FileRef, from: String) -> Result<PackUpdated> {
+/// Update an instance made from a pack file (a pack a friend shared) to the
+/// pack in `zip`, the same way as a site update: the person's own content,
+/// worlds and edited configs stay. `from` and `to` name the versions.
+pub async fn update_from_file(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, from: &str, to: &str) -> Result<PackUpdated> {
+    let record = PackRecord::load(paths, inst);
+    let mut r = apply_update(c, paths, inst, zip, record, None, from.to_string()).await?;
+    r.to = to.to_string();
+    Ok(r)
+}
+
+/// The site version an update goes to.
+struct Site<'a> { source: &'a Source, project: &'a str, current_id: Option<&'a str>, target: &'a FileRef }
+
+async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, record: Option<PackRecord>, site: Option<Site<'_>>, from: String) -> Result<PackUpdated> {
     let (p, mut z) = parse(c, zip).await?;
     let mut notes = vec![];
     let manifest = Manifest::load(paths, inst);
@@ -865,7 +877,10 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     let (old_files, old_overrides) = match record {
         Some(r) => (r.files, Some(r.overrides)),
         None => {
-            let rebuilt = match current_id { Some(v) => rebuild_record(c, paths, source, project, v).await.ok(), None => None };
+            let rebuilt = match &site {
+                Some(Site { source, project, current_id: Some(v), .. }) => rebuild_record(c, paths, source, project, v).await.ok(),
+                _ => None,
+            };
             match rebuilt {
                 Some((files, overrides)) => {
                     notes.push("This instance was installed before Perfect Launcher kept a list of pack files, so the list was rebuilt from the version it was installed from.".into());
@@ -956,15 +971,15 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
     if updated.minecraft != p.minecraft {
         notes.push(format!("Minecraft changes from {} to {}. Worlds opened in a newer version can't go back, so back them up before playing.", updated.minecraft, p.minecraft));
     }
-    let origin = Origin { source: source.clone(), project: project.to_string(), version_id: target.version_id.clone(), version_name: target.version_name.clone() };
-    updated.source = Some(origin.tag());
+    let origin = site.as_ref().map(|s| Origin { source: s.source.clone(), project: s.project.to_string(), version_id: s.target.version_id.clone(), version_name: s.target.version_name.clone() });
+    if let Some(o) = &origin { updated.source = Some(o.tag()); }
     updated.minecraft = p.minecraft.clone();
     updated.loader = p.loader.clone();
     updated.save(paths)?;
-    p.record(Some(&origin)).save(paths, &updated)?;
+    p.record(origin.as_ref()).save(paths, &updated)?;
 
     Ok(PackUpdated {
-        instance: updated, from, to: target.version_name.clone(), changed: plan.download.len(),
+        instance: updated, from, to: origin.map(|o| o.version_name).unwrap_or_default(), changed: plan.download.len(),
         removed: plan.delete.iter().map(|r| file_name(r)).collect(), kept_changes: oplan.kept, locked: plan.locked, notes, manual,
     })
 }
@@ -1140,7 +1155,7 @@ mod tests {
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
             published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
-        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), &Source::Modrinth, "proj", Some("v1"), &target, "1.0".into())
+        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Some(Site { source: &Source::Modrinth, project: "proj", current_id: Some("v1"), target: &target }), "1.0".into())
             .await.unwrap();
 
         let read = |p: &str| std::fs::read(game.join(p)).ok();
@@ -1195,7 +1210,7 @@ mod tests {
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
             published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
-        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), &Source::Modrinth, "proj", None, &target, "1.0".into()).await;
+        let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Some(Site { source: &Source::Modrinth, project: "proj", current_id: None, target: &target }), "1.0".into()).await;
         assert!(r.is_err());
         assert_eq!(std::fs::read(inst.game_dir(&paths).join("mods/b.jar")).unwrap(), b"b one");
     }

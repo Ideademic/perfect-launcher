@@ -103,8 +103,9 @@ fn free_id(paths: &Paths, name: &str) -> String {
 }
 
 /// Files a copy of an instance must not take along (relative to the instance
-/// folder): shortcuts belong to the original, so deleting the copy can't remove them.
-const NOT_COPIED: [&str; 2] = [".perfectlauncher/shortcuts.json", ".perfectlauncher/shortcut.ico"];
+/// folder): shortcuts belong to the original, so deleting the copy can't remove them;
+/// the sharing link too, so a copy isn't the shared instance (or a second receiver of it).
+const NOT_COPIED: [&str; 3] = [".perfectlauncher/shortcuts.json", ".perfectlauncher/shortcut.ico", crate::share::LINK_FILE];
 
 /// Copy a folder's contents into `to` (created), except `skip` (paths relative
 /// to the first `from`, '/'-separated). Symlinks stay links on Unix.

@@ -19,6 +19,7 @@ pub mod platform;
 pub mod recycle;
 pub mod rules;
 pub mod runner;
+pub mod share;
 pub mod skins;
 pub mod worlds;
 pub mod install;

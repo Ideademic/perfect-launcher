@@ -584,15 +584,78 @@ fn dependencies(inst: &Instance) -> Result<HashMap<String, String>> {
 /// Remember the selection, then build the pack at `dest`. `symbol_png` is the
 /// instance's symbol icon rendered as a PNG (for other launchers' `icon.png`).
 pub async fn export_mrpack(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection, dest: &Path, symbol_png: Option<&[u8]>) -> Result<Exported> {
+    remember(c, paths, inst, sel)?;
+    build(c, paths, inst, sel, dest, symbol_png, &[]).await
+}
+
+/// A top-level entry of the game folder that can be sent with a shared pack.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareEntry {
+    /// "config", "options.txt", "saves".
+    pub name: String,
+    pub folder: bool,
+    pub files: usize,
+    pub size: u64,
+    /// Ticked unless the person chose otherwise (the usual modpack configuration).
+    pub default_on: bool,
+}
+
+/// Worlds can go with a shared pack only when picked on purpose.
+pub const SAVES: &str = "saves";
+
+/// What [`export_shared`] can send besides the content: the folders and files
+/// the export dialog offers, by top-level name, plus `saves` when there are worlds.
+pub fn share_entries(paths: &Paths, inst: &Instance) -> Vec<ShareEntry> {
+    let game = inst.game_dir(paths);
+    let mut out: Vec<ShareEntry> = vec![];
+    for (path, size) in override_candidates(&game) {
+        let name = top(&path).to_string();
+        let folder = path.contains('/');
+        match out.iter_mut().find(|e| e.name == name) {
+            Some(e) => { e.files += 1; e.size += size; }
+            None => out.push(ShareEntry { default_on: default_on(&path), name, folder, files: 1, size }),
+        }
+    }
+    let saves = game.join(SAVES);
+    if saves.is_dir() {
+        let mut files = vec![];
+        walk(&game, &saves, &mut files);
+        if !files.is_empty() {
+            out.push(ShareEntry { name: SAVES.into(), folder: true, files: files.len(), size: files.iter().map(|f| f.1).sum(), default_on: false });
+        }
+    }
+    out
+}
+
+/// A pack of `inst` to share with friends: content the way the export dialog
+/// last chose it (links where possible, the person's own files embedded), plus
+/// every file under the top-level `entries` (see [`share_entries`]). Doesn't
+/// change the export dialog's remembered choices.
+pub async fn export_shared(c: &Content, paths: &Paths, inst: &Instance, version: &str, entries: &[String], dest: &Path, symbol_png: Option<&[u8]>) -> Result<Exported> {
+    let opts = options(c, paths, inst);
+    let wanted: HashSet<&str> = entries.iter().map(String::as_str).collect();
+    let sel = ExportSelection {
+        name: inst.name.clone(), version: version.to_string(),
+        files: opts.files.iter().filter(|f| wanted.contains(top(&f.path))).map(|f| f.path.clone()).collect(),
+        sections: opts.sections.iter().map(|s| (s.key.clone(), s.choice)).collect(),
+        items: opts.items.iter().map(|i| (i.path.clone(), i.choice)).collect(),
+        local: vec![],
+    };
+    let extra: Vec<String> = if wanted.contains(SAVES) && inst.game_dir(paths).join(SAVES).is_dir() { vec![SAVES.to_string()] } else { vec![] };
+    build(c, paths, inst, &sel, dest, symbol_png, &extra).await
+}
+
+/// Build the pack at `dest`. `extra` are game-dir folders added as overrides as they are (worlds).
+async fn build(c: &Content, paths: &Paths, inst: &Instance, sel: &ExportSelection, dest: &Path, symbol_png: Option<&[u8]>, extra: &[String]) -> Result<Exported> {
     let opts = options(c, paths, inst);
     let choices = item_choices(&opts, sel);
-    remember(c, paths, inst, sel)?;
     let deps = dependencies(inst)?;
     let plan = plan(c, paths, inst, &choices).await?;
     // Only paths that are still offered, so a crafted selection can't pull in saves or the launcher's files.
     let allowed: HashSet<&str> = opts.files.iter().map(|f| f.path.as_str()).chain(opts.items.iter().map(|i| i.path.as_str())).collect();
     let mut overrides: Vec<String> = plan.overrides.into_iter().filter(|p| allowed.contains(p.as_str())).collect();
     overrides.extend(sel.files.iter().filter(|p| allowed.contains(p.as_str())).cloned());
+    overrides.extend(extra.iter().filter(|p| p.as_str() == SAVES).cloned());
     let name = if sel.name.trim().is_empty() { inst.name.clone() } else { sel.name.trim().to_string() };
     let version = if sel.version.trim().is_empty() { "1.0.0".to_string() } else { sel.version.trim().to_string() };
     let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: version, name, files: plan.files, dependencies: deps };
