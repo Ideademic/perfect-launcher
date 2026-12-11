@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inkFor, loaderIcon, LOADER_ICONS, parseIcon, randomIcon, SHAPES, SWATCHES, symbolIcon } from "../icons";
+import { fallbackIcon, inkFor, parseIcon, randomIcon, SHAPES, SWATCHES, symbolIcon } from "../icons";
 
 describe("parseIcon", () => {
   it("reads symbol icons", () => {
@@ -8,7 +8,7 @@ describe("parseIcon", () => {
   it("reads pictures", () => {
     expect(parseIcon("image:icon-123.png")).toEqual({ type: "image", file: "icon-123.png" });
   });
-  it("falls back to the loader icon for nothing or garbage", () => {
+  it("reads nothing or garbage as no icon", () => {
     for (const s of [null, undefined, "", "symbol:", "symbol:circle:red:x", "symbol:circle:#12345:x", "emoji:🙂"]) {
       expect(parseIcon(s)).toEqual({ type: "default" });
     }
@@ -23,20 +23,18 @@ describe("parseIcon", () => {
   });
 });
 
-describe("loader icons", () => {
-  it("are valid symbol icons on known shapes, one per loader", () => {
-    for (const kind of ["vanilla", "fabric", "neoforge", "quilt", "forge"]) {
-      const p = parseIcon(LOADER_ICONS[kind]);
+describe("fallbackIcon", () => {
+  it("is a valid preset symbol icon, the same every time for one id", () => {
+    for (const id of ["survival", "create-above-and-beyond", "a", "x-2", "imported-pack-1"]) {
+      const p = parseIcon(fallbackIcon(id));
       expect(p.type).toBe("symbol");
-      if (p.type === "symbol") expect(SHAPES[p.shape]).toBeDefined();
+      if (p.type === "symbol") { expect(SHAPES[p.shape]).toBeDefined(); expect(SWATCHES).toContain(p.color); }
+      expect(fallbackIcon(id)).toBe(fallbackIcon(id));
     }
   });
-  it("use the agreed shapes and symbols", () => {
-    expect(loaderIcon("neoforge")).toBe("symbol:diamond:#e0802b:local_fire_department");
-    expect(loaderIcon("quilt")).toBe("symbol:clover8:#8e4585:view_quilt");
-  });
-  it("fall back to vanilla for an unknown loader", () => {
-    expect(loaderIcon("rift")).toBe(LOADER_ICONS.vanilla);
+  it("differs between instances", () => {
+    const icons = new Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(fallbackIcon));
+    expect(icons.size).toBeGreaterThan(4);
   });
 });
 

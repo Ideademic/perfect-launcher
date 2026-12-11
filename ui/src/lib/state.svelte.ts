@@ -1,3 +1,4 @@
+import { fallbackIcon } from "./icons";
 import { formatDuration, setLanguage, t } from "./i18n/index.svelte";
 import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
@@ -106,7 +107,14 @@ export function toast(text: string, error = false, action?: ToastAction, action2
   setTimeout(() => { if (app.toast?.text === text) app.toast = null; }, action ? 15000 : error ? 8000 : 4000);
 }
 
-export async function refreshInstances() { app.instances = await api.listInstances(); }
+export async function refreshInstances() {
+  const list = await api.listInstances();
+  // Every instance has a symbol or picture: one without (imported, received, or older) keeps the one it shows.
+  const missing = list.filter((i) => !i.icon);
+  for (const i of missing) i.icon = fallbackIcon(i.id);
+  app.instances = list;
+  for (const i of missing) api.updateInstance(i).catch(() => {});
+}
 export async function refreshAccounts() { app.accounts = await api.listAccounts(); }
 
 export async function saveSettings(patch: Partial<Settings>) {

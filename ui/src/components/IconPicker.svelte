@@ -3,7 +3,7 @@
   import { onMount, untrack } from "svelte";
   import { api, type Instance } from "../lib/api";
   import { refreshInstances, toast } from "../lib/state.svelte";
-  import { parseIcon, loaderIcon, symbolIcon, SHAPES, SWATCHES, SUGGESTED, allSymbols, inkFor } from "../lib/icons";
+  import { parseIcon, fallbackIcon, symbolIcon, SHAPES, SWATCHES, SUGGESTED, allSymbols, inkFor } from "../lib/icons";
   import InstanceIcon, { rememberPicture } from "./InstanceIcon.svelte";
   import Choice from "./Choice.svelte";
   import { t } from "../lib/i18n/index.svelte";
@@ -16,13 +16,12 @@
 
   // The dialog edits a copy of the icon as it was when opened.
   const start = untrack(() => parseIcon(instance.icon));
-  const startLoader = untrack(() => instance.loader.kind);
   // The symbol tab starts from the current symbol, else the last one used; the picture tab from the last picture.
   const lastSymbol = untrack(() => (start.type === "symbol" ? start : parseIcon(instance.symbol_icon)));
   const lastPicture = untrack(() => (start.type === "image" ? instance.icon : parseIcon(instance.picture_icon).type === "image" ? instance.picture_icon : null));
-  let mode = $state<"symbol" | "picture" | "default">(start.type === "image" ? "picture" : start.type === "symbol" ? "symbol" : "default");
-  // With no symbol of its own yet, start from the loader's symbol.
-  const base = untrack(() => parseIcon(loaderIcon(startLoader)));
+  let mode = $state<"symbol" | "picture">(start.type === "image" ? "picture" : "symbol");
+  // With no symbol of its own yet, start from the one it shows.
+  const base = untrack(() => parseIcon(fallbackIcon(instance.id)));
   const from = lastSymbol.type === "symbol" ? lastSymbol : base.type === "symbol" ? base : null;
   let shape = $state(from?.shape ?? "cookie9");
   let color = $state(from?.color ?? "#3d7a4f");
@@ -44,8 +43,7 @@
 
   let previewIcon = $derived(
     mode === "symbol" ? symbolIcon(shape, color, symbol)
-    : mode === "picture" ? (picture ? "image:new" : lastPicture)
-    : null,
+    : picture ? "image:new" : lastPicture,
   );
 
   async function choose(e: Event) {
@@ -78,8 +76,7 @@
           await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon: lastPicture });
         } else if (!lastPicture) { toast(t("iconPicker.choosePictureFirst"), true); busy = false; return; }
       } else {
-        const icon = mode === "symbol" ? symbolIcon(shape, color, symbol) : null;
-        await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon });
+        await api.updateInstance({ ...($state.snapshot(instance) as Instance), icon: symbolIcon(shape, color, symbol) });
       }
       await refreshInstances();
       onclose();
@@ -99,7 +96,7 @@
     </div>
   </div>
 
-  <Choice bind:value={mode} label={t("iconPicker.type")} options={[{ value: "symbol", label: t("iconPicker.symbol") }, { value: "picture", label: t("iconPicker.picture") }, { value: "default", label: t("iconPicker.loader") }]} />
+  <Choice bind:value={mode} label={t("iconPicker.type")} options={[{ value: "symbol", label: t("iconPicker.symbol") }, { value: "picture", label: t("iconPicker.picture") }]} />
 
   {#if mode === "symbol"}
     <div class="body">

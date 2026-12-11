@@ -1,7 +1,7 @@
 // Render an instance icon to a square PNG (for shortcut icons), the way
 // InstanceIcon.svelte draws it: a symbol on a shape (the loader's symbol when it has no icon), or a picture.
 import { api, type Instance } from "./api";
-import { parseIcon, SHAPES, inkFor, loaderIcon } from "./icons";
+import { parseIcon, SHAPES, inkFor, fallbackIcon } from "./icons";
 import symbolsFont from "material-symbols/material-symbols-rounded.woff2?url";
 
 let filled: Promise<string> | null = null;
@@ -47,7 +47,7 @@ export async function renderInstanceIcon(instance: Instance, size: number): Prom
     const art = size >= 512 ? size * 0.82 : size * 0.94;
     const o = (size - art) / 2;
     const own = parseIcon(instance.icon);
-    const spec = own.type === "default" ? parseIcon(loaderIcon(instance.loader.kind)) : own;
+    const spec = own.type === "default" ? parseIcon(fallbackIcon(instance.id)) : own;
     if (spec.type === "symbol") {
       ctx.save();
       ctx.translate(o, o); ctx.scale(art / 100, art / 100);

@@ -1,5 +1,5 @@
 // Instance icons. `Instance.icon` is one of:
-//   null                                  the loader badge
+//   null                                  none chosen yet: shows fallbackIcon(id), saved on next refresh
 //   "symbol:<shape>:<#rrggbb>:<symbol>"   a Material Symbol on a colored M3 shape
 //   "image:<file>"                        a picture stored in the instance folder
 
@@ -19,15 +19,6 @@ export function parseIcon(icon: string | null | undefined): IconSpec {
 
 export const symbolIcon = (shape: string, color: string, symbol: string) => `symbol:${shape}:${color}:${symbol}`;
 
-/** The icon an instance shows when it has none of its own: a symbol per loader, drawn like any other symbol icon. */
-export const LOADER_ICONS: Record<string, string> = {
-  vanilla: symbolIcon("clover4", "#a3c95b", "grass"),
-  fabric: symbolIcon("pentagon", "#0b7fab", "history_edu"),
-  neoforge: symbolIcon("diamond", "#e0802b", "local_fire_department"),
-  quilt: symbolIcon("clover8", "#8e4585", "view_quilt"),
-  forge: symbolIcon("gem", "#546e7a", "handyman"),
-};
-export const loaderIcon = (kind: string) => LOADER_ICONS[kind] ?? LOADER_ICONS.vanilla;
 
 /** Dark or light ink, whichever reads better on `hex`. */
 export function inkFor(hex: string): string {
@@ -56,6 +47,16 @@ const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)]
 /** A random symbol on a random shape and color, for new instances. */
 export function randomIcon(): string {
   return symbolIcon(pick(Object.keys(SHAPES)), pick(SWATCHES), pick(SUGGESTED));
+}
+
+/** The icon of an instance that has none (imported, received, or from before icons were required):
+ *  a symbol picked from its id, so it's the same everywhere until it's saved. */
+export function fallbackIcon(id: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
+  const shapes = Object.keys(SHAPES);
+  const at = <T,>(a: readonly T[], salt: number): T => a[(Math.imul(h ^ salt, 2654435761) >>> 0) % a.length];
+  return symbolIcon(at(shapes, 1) as string, at(SWATCHES, 2), at(SUGGESTED, 3));
 }
 
 let names: Promise<string[]> | null = null;

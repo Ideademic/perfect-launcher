@@ -338,7 +338,6 @@ const messages: Catalog = {
     type: "Tipo de ícono",
     symbol: "Símbolo",
     picture: "Imagen",
-    loader: "Cargador",
     shape: "Forma",
     color: "Color",
     colorValue: "Color {color}",

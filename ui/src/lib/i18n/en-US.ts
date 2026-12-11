@@ -342,7 +342,6 @@ export default {
     type: "Icon type",
     symbol: "Symbol",
     picture: "Picture",
-    loader: "Loader",
     shape: "Shape",
     color: "Color",
     colorValue: "Color {color}",

@@ -14,13 +14,13 @@
 
 <script lang="ts">
   import type { Instance } from "../lib/api";
-  import { parseIcon, SHAPES, inkFor, loaderIcon } from "../lib/icons";
+  import { parseIcon, SHAPES, inkFor, fallbackIcon } from "../lib/icons";
 
   // `icon` overrides instance.icon (used for the picker's live preview); `picture` likewise.
   let { instance, size = 56, icon, picture }: { instance: Instance; size?: number; icon?: string | null; picture?: string | null } = $props();
   let raw = $derived(icon === undefined ? instance.icon : icon);
-  // No icon of its own: the loader's symbol, drawn (and tilting) like any symbol icon.
-  let spec = $derived.by(() => { const s = parseIcon(raw); return s.type === "default" ? parseIcon(loaderIcon(instance.loader.kind)) : s; });
+  // No icon of its own yet: the symbol picked from its id (refreshInstances saves it).
+  let spec = $derived.by(() => { const s = parseIcon(raw); return s.type === "default" ? parseIcon(fallbackIcon(instance.id)) : s; });
   $effect(() => { if (spec.type === "image" && picture === undefined && raw) loadPicture(instance.id, raw); });
   let src = $derived(picture ?? (raw ? pictures[`${instance.id}|${raw}`] : null));
 </script>
