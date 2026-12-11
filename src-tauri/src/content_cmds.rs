@@ -75,10 +75,16 @@ pub async fn update_pack(s: State<'_, Arc<AppState>>, id: String, version: Optio
     s.not_busy(&id, "updating its modpack")?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let r = modpack::update_pack(&content_api(&s), &s.paths, &inst, version.as_deref()).await.map_err(e)?;
-    Ok(PackUpdateResult {
-        instance: r.instance, from: r.from, to: r.to, changed: r.changed, removed: r.removed, kept_changes: r.kept_changes,
-        locked: r.locked, notes: r.notes, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(),
-    })
+    Ok(r.into())
+}
+
+impl From<modpack::PackUpdated> for PackUpdateResult {
+    fn from(r: modpack::PackUpdated) -> Self {
+        PackUpdateResult {
+            instance: r.instance, from: r.from, to: r.to, changed: r.changed, removed: r.removed, kept_changes: r.kept_changes,
+            locked: r.locked, notes: r.notes, manual: r.manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect(),
+        }
+    }
 }
 
 // ---------- local files: identify, drop ----------

@@ -48,6 +48,9 @@ pub const DEFAULT_SERVERS: &[&str] = &["https://nostr.download", "https://blosso
 /// "ask <name> to share it again"; the engine's text stays English.
 pub const GONE: &str = "SHARE_GONE";
 
+/// A new share id.
+pub fn new_share_id() -> String { uuid::Uuid::new_v4().to_string() }
+
 pub fn default_relays() -> Vec<String> { DEFAULT_RELAYS.iter().map(|s| s.to_string()).collect() }
 pub fn default_servers() -> Vec<String> { DEFAULT_SERVERS.iter().map(|s| s.to_string()).collect() }
 

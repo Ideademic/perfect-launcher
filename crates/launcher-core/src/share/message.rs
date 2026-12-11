@@ -81,6 +81,7 @@ pub struct Offer {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
+#[allow(clippy::large_enum_variant)] // Short-lived messages; boxing buys nothing.
 pub enum Body {
     /// "I added you as a friend; this is my name." `ack` marks the answer to
     /// a hello, which isn't answered again.

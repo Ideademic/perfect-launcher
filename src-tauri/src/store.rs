@@ -32,6 +32,10 @@ pub struct Settings {
     /// UI language ("en-US", "es-419", "es-ES", "pt-BR"); None follows the system.
     /// Rust doesn't translate anything yet; see LOCALIZATION.md.
     pub language: Option<String>,
+    /// Sharing: Nostr relays for messages to and from friends.
+    pub share_relays: Vec<String>,
+    /// Sharing: Blossom servers packs are uploaded to (all of them at once).
+    pub share_servers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -52,6 +56,8 @@ impl Default for Settings {
             sources: launcher_core::content::custom::builtins(),
             auto_check_updates: true,
             language: None,
+            share_relays: launcher_core::share::default_relays(),
+            share_servers: launcher_core::share::default_servers(),
         }
     }
 }
@@ -144,6 +150,20 @@ pub fn load_secret(uuid: &str) -> Result<Account, String> {
     let entry = keyring::Entry::new(KEYCHAIN_SERVICE, uuid).map_err(|e| e.to_string())?;
     let s = entry.get_password().map_err(|_| "This account needs to sign in again.".to_string())?;
     serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+/// The sharing identity's secret key (nsec): only ever in the keychain.
+fn share_key_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, "sharing:nostr-key").map_err(|e| e.to_string())
+}
+
+/// The sharing identity's secret key (bech32 nsec), if there is one.
+pub fn load_share_key() -> Option<String> {
+    share_key_entry().ok()?.get_password().ok().filter(|k| !k.is_empty())
+}
+
+pub fn save_share_key(nsec: &str) -> Result<(), String> {
+    share_key_entry()?.set_password(nsec).map_err(|e| format!("Couldn't save your sharing key to the keychain: {e}"))
 }
 
 /// The keychain entry of a source's API key ("modrinth", "curseforge" or a custom id).

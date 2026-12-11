@@ -37,6 +37,9 @@ pub fn parse_pubkey(s: &str) -> Option<PublicKey> {
 
 pub fn npub(pk: &PublicKey) -> String { pk.to_bech32().unwrap_or_else(|_| pk.to_hex()) }
 
+/// The secret key as an nsec, for the keychain and a backup the person asked for.
+pub fn nsec(keys: &Keys) -> String { keys.secret_key().to_bech32().unwrap_or_else(|_| keys.secret_key().to_secret_hex()) }
+
 /// "wss://host" relay URLs only (ws:// for localhost tests).
 pub fn normalize_relay(s: &str) -> Option<String> {
     let u = RelayUrl::parse(s.trim()).ok()?;

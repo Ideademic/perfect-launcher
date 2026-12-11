@@ -5,6 +5,7 @@ mod crash_cmds;
 mod content_cmds;
 mod browse_cmds;
 mod sources_cmds;
+mod sharing_cmds;
 mod source_tool;
 mod store;
 mod window;
@@ -66,15 +67,18 @@ impl Drop for Starting {
 fn get_settings(s: State<'_, Arc<AppState>>) -> Settings { s.settings.lock().unwrap().clone() }
 
 #[tauri::command]
-fn set_settings(s: State<'_, Arc<AppState>>, mut settings: Settings) -> Res<()> {
+fn set_settings(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, mut settings: Settings) -> Res<()> {
     // Sources and keys change only through their own commands (a stale copy from the UI mustn't undo them).
-    {
+    let relays_changed = {
         let cur = s.settings.lock().unwrap();
         settings.sources = cur.sources.clone();
         settings.curseforge_key = cur.curseforge_key.clone();
-    }
+        cur.share_relays != settings.share_relays
+    };
     settings.save(&s.paths)?;
     *s.settings.lock().unwrap() = settings;
+    // Sharing reconnects to the new relays.
+    if relays_changed { tauri::async_runtime::spawn(async move { sharing_cmds::restart(&app).await }); }
     Ok(())
 }
 
@@ -440,50 +444,20 @@ async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<I
 
 use content::export::{ExportOptions, ExportSelection, Exported};
 
-/// Where a pack built for sending over P2P waits until the UI reads it.
-fn p2p_export_file(paths: &Paths, id: &str) -> std::path::PathBuf { paths.cache().join("exports").join(format!("{id}.mrpack")) }
-
 #[tauri::command]
 fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     Ok(content::export::options(&content_api(&s), &s.paths, &inst))
 }
 
-/// Build a .mrpack at `path`, or (no path) in the cache for `export_bytes` to hand to the UI.
-/// `symbol_png` (base64) is the instance's symbol icon rendered by the UI, for the pack's icon.png.
+/// Build a .mrpack at `path`. `symbol_png` (base64) is the instance's symbol
+/// icon rendered by the UI, for the pack's icon.png.
 #[tauri::command]
-async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: ExportSelection, path: Option<String>, symbol_png: Option<String>) -> Res<Exported> {
+async fn export_mrpack(s: State<'_, Arc<AppState>>, id: String, selection: ExportSelection, path: String, symbol_png: Option<String>) -> Res<Exported> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    let dest = match path {
-        Some(p) if p.to_lowercase().ends_with(".mrpack") => std::path::PathBuf::from(p),
-        Some(p) => std::path::PathBuf::from(format!("{p}.mrpack")),
-        None => p2p_export_file(&s.paths, &inst.id),
-    };
+    let dest = if path.to_lowercase().ends_with(".mrpack") { std::path::PathBuf::from(path) } else { std::path::PathBuf::from(format!("{path}.mrpack")) };
     let png = symbol_png.and_then(|b| B64.decode(b.trim()).ok());
     content::export::export_mrpack(&content_api(&s), &s.paths, &inst, &selection, &dest, png.as_deref()).await.map_err(e)
-}
-
-/// The pack `export_mrpack` built for P2P, as raw bytes (not a JSON array). The cached file is removed.
-#[tauri::command]
-fn export_bytes(s: State<'_, Arc<AppState>>, id: String) -> Res<tauri::ipc::Response> {
-    let f = p2p_export_file(&s.paths, &id);
-    let bytes = std::fs::read(&f).map_err(|_| "The exported pack is gone. Try exporting again.".to_string())?;
-    let _ = std::fs::remove_file(&f);
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
-/// Import a pack received over P2P. The request body is the raw pack bytes.
-#[tauri::command]
-async fn import_modpack_bytes(s: State<'_, Arc<AppState>>, request: tauri::ipc::Request<'_>) -> Res<ImportResult> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("The received pack couldn't be read.".into()) };
-    if bytes.is_empty() { return Err("The received pack is empty.".into()); }
-    let dir = s.paths.cache().join("imports");
-    std::fs::create_dir_all(&dir).map_err(e)?;
-    let file = dir.join(format!("{}.mrpack", chrono::Utc::now().timestamp_millis()));
-    std::fs::write(&file, bytes).map_err(e)?;
-    let r = content::modpack::import_file(&content_api(&s), &s.paths, &file).await;
-    let _ = std::fs::remove_file(&file);
-    r.map(import_result).map_err(e)
 }
 
 // ---------- launch ----------
@@ -733,7 +707,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .manage(source_tool::ToolState::default())
-        .setup(|app| { crash_cmds::listen(app.handle()); Ok(()) })
+        .manage(sharing_cmds::Sharing::default())
+        .setup(|app| { crash_cmds::listen(app.handle()); sharing_cmds::start(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, system_locales, data_dir, system_memory,
             list_versions, loader_versions, self_update_mode,
@@ -741,7 +716,7 @@ pub fn run() {
             list_accounts, begin_sign_in, finish_sign_in, set_active_account, remove_account,
             running_instances, launch_instance, stop_instance, list_system_javas, check_java, install_java,
             search_content, list_content, check_updates, update_content, set_content_locked, set_content_enabled, remove_content_file, content_icons, install_content, content_versions, remove_content, install_modpack, import_modpack_file,
-            export_options, export_mrpack, export_bytes, import_modpack_bytes,
+            export_options, export_mrpack,
             retarget::retarget_plan, retarget::retarget_apply, retarget::duplicate_instance,
             skins::skin_profile, skins::skin_library, skins::read_skin_file, skins::add_library_skin, skins::apply_skin_file,
             skins::apply_library_skin, skins::rename_library_skin, skins::delete_library_skin, skins::reset_skin, skins::set_cape, skins::default_skins, skins::apply_default_skin,
@@ -763,6 +738,10 @@ pub fn run() {
             source_tool::tool_set_files_repo, source_tool::tool_create_repo, source_tool::tool_save, source_tool::tool_check, source_tool::tool_history,
             source_tool::tool_releases, source_tool::tool_create_release, source_tool::tool_upload, source_tool::tool_delete_assets,
             source_tool::tool_inspect_files, source_tool::tool_preview,
+            sharing_cmds::sharing_overview, sharing_cmds::sharing_set_username, sharing_cmds::sharing_skip_onboarding, sharing_cmds::sharing_secret,
+            sharing_cmds::sharing_import_secret, sharing_cmds::sharing_add_friend, sharing_cmds::sharing_remove_friend,
+            sharing_cmds::share_info, sharing_cmds::share_push, sharing_cmds::share_stop, sharing_cmds::share_accept, sharing_cmds::share_decline,
+            sharing_cmds::share_update, sharing_cmds::share_dismiss,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");
