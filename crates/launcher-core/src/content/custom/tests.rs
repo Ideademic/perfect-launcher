@@ -148,7 +148,7 @@ fn fabric_instance(paths: &Paths) -> Instance {
 }
 
 fn q(kind: Kind, text: &str) -> SearchQuery {
-    SearchQuery { text: text.into(), kind, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 20, sort: None, sources: None, categories: Default::default() }
+    SearchQuery { text: text.into(), kind, minecraft: Some("1.21.4".into()), loader: Some(LoaderKind::Fabric), offset: 0, limit: 20, sort: None, sources: None, categories: Default::default(), platform: Default::default() }
 }
 
 // ---------- tests ----------
@@ -569,7 +569,7 @@ fn sources_list_normalizes_and_makes_ids() {
         config("Bad Id", "Bad", "https://github.com/a/d", None),
     ]);
     let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, ["curseforge", "friends", "modrinth"]);
+    assert_eq!(ids, ["curseforge", "friends", "modrinth", "horizon"]);
     assert_eq!((list[0].name.as_str(), list[0].url.as_ref(), list[0].enabled), ("CurseForge", None, false));
     assert!(PALETTE.contains(&list[0].color.as_str()));
     assert_eq!(new_id("Friends' Mods!", &list), "friends-mods");

@@ -437,6 +437,8 @@ async fn plan(c: &Content, paths: &Paths, inst: &Instance, choices: &HashMap<Str
             }
             // Not on Modrinth under this hash (e.g. an unidentified modpack file): ship the file itself.
             Source::Modrinth => out.overrides.push(i.path),
+            // Horizon content is never in a Java pack (Horizon instances aren't exported as .mrpack).
+            Source::Horizon => out.skipped.push(Skipped { title: i.title, reason: "Horizon content can't go in a Modrinth pack".into(), url: None }),
             Source::CurseForge => {
                 let page = format!("https://www.curseforge.com/projects/{}", manifest.items.iter().find(|m| m.path == i.path).map(|m| m.project_id.as_str()).unwrap_or(""));
                 match cf_urls.get(&i.version_id) {
@@ -575,6 +577,7 @@ fn dependencies(inst: &Instance) -> Result<HashMap<String, String>> {
         LoaderKind::Quilt => Some("quilt-loader"),
         LoaderKind::Forge => Some("forge"),
         LoaderKind::NeoForge => Some("neoforge"),
+        LoaderKind::Horizon => return Err(Error::Other("A Horizon instance can't be exported as a Modrinth pack.".into())),
     };
     if let Some(key) = key {
         let v = inst.loader.version.clone().filter(|v| !v.is_empty())

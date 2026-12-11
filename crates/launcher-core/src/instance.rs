@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum LoaderKind { Vanilla, Fabric, Quilt, Forge, NeoForge }
+pub enum LoaderKind { Vanilla, Fabric, Quilt, Forge, NeoForge, Horizon }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Loader {

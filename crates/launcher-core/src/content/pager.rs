@@ -211,7 +211,8 @@ impl Content {
         let need = (q.page as usize + 1) * per;
         let mc = q.minecraft.as_deref().filter(|m| !m.is_empty());
         let loader = q.loader.filter(|l| *l != LoaderKind::Vanilla && matches!(q.kind, Kind::Mod | Kind::Modpack));
-        let compat = (mc.is_some() || loader.is_some()).then_some(Compat { minecraft: mc, loader });
+        let platform = if loader == Some(LoaderKind::Horizon) || (!q.refs.is_empty() && q.refs.iter().all(|r| r.source == Source::Horizon)) { crate::content::Platform::Horizon } else { crate::content::Platform::Java };
+        let compat = (mc.is_some() || loader.is_some()).then_some(Compat { minecraft: mc, loader, platform });
         let refs: Vec<&ProjectRef> = q.refs.iter().filter(|r| q.sources.is_empty() || q.sources.contains(&r.source)).collect();
 
         let mut out = VersionPage { page: q.page, per_page: per as u32, options_complete: true, ..Default::default() };
@@ -297,6 +298,13 @@ impl Content {
                 let n = shown.len();
                 Ok((Lane::Whole(Arc::new(shown), (0..n).collect()), Some((g.into_iter().collect(), l.into_iter().collect()))))
             }
+            Source::Horizon => {
+                let every = self.versions(&r.source, &r.id, None, kind).await?;
+                let shown: Vec<FileRef> = every.iter().filter(|f| matches(f, mc, None)).cloned().collect();
+                let g: BTreeSet<String> = every.iter().flat_map(|f| f.game_versions.iter().cloned()).collect();
+                let n = shown.len();
+                Ok((Lane::Whole(Arc::new(shown), (0..n).collect()), Some((g.into_iter().collect(), vec!["horizon".into()]))))
+            }
             Source::CurseForge => {
                 self.cf()?; // no key: say so now
                 let slot = cache.slot(format!("curseforge|{}|{kind:?}|{}|{:?}", r.id, mc.unwrap_or(""), loader));
@@ -336,7 +344,7 @@ mod tests {
             source: Source::Modrinth, project_id: "p".into(), version_id: published.into(), version_name: published.into(), filename: "f.jar".into(),
             url: Some("https://x".into()), sha1: None, size: None, required_deps: vec![], page: String::new(), published: published.into(),
             game_versions: gv.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(),
-            sha512: None, external_deps: vec![],
+            sha512: None, external_deps: vec![], sha256: None, native: false,
         }
     }
 

@@ -6,6 +6,7 @@ pub mod content;
 pub mod crash;
 pub mod download;
 pub mod error;
+pub mod horizon;
 pub mod http;
 pub mod instance;
 pub mod java;

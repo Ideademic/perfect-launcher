@@ -140,6 +140,8 @@ impl Content {
                             Err(e) => out.notices.push(super::prefixed("CurseForge", e)),
                         }
                     },
+                    // Horizon's registry pins SHA-256, which these files aren't looked up by.
+                    Source::Horizon => {}
                     // Custom sources: their cached files' hashes, no request per file.
                     Source::Custom(id) => match self.snapshot(id).await {
                         Ok(snap) => {

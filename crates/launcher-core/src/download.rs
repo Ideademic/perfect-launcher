@@ -23,14 +23,17 @@ pub struct Job {
     pub headers: Vec<(String, String)>,
     /// Checked as well as `sha1` when given (custom sources may list only one of them).
     pub sha512: Option<String>,
+    /// Checked as well when given (Horizon's builds and registry pin SHA-256).
+    pub sha256: Option<String>,
 }
 
 impl Job {
     pub fn new(url: impl Into<String>, dest: impl Into<PathBuf>) -> Self {
-        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false, headers: vec![], sha512: None }
+        Job { url: url.into(), dest: dest.into(), sha1: None, size: None, executable: false, headers: vec![], sha512: None, sha256: None }
     }
     pub fn sha1(mut self, s: Option<String>) -> Self { self.sha1 = s; self }
     pub fn sha512(mut self, s: Option<String>) -> Self { self.sha512 = s; self }
+    pub fn sha256(mut self, s: Option<String>) -> Self { self.sha256 = s; self }
     pub fn size(mut self, s: Option<u64>) -> Self { self.size = s; self }
 }
 
@@ -97,12 +100,14 @@ async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -
     let mut file = tokio::fs::File::create(tmp).await.at(tmp)?;
     let mut hasher = Sha1::new();
     let mut hasher512 = job.sha512.as_ref().map(|_| sha2::Sha512::new());
+    let mut hasher256 = job.sha256.as_ref().map(|_| sha2::Sha256::new());
     let mut stream = resp.bytes_stream();
     let mut written = 0u64;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| { bytes_done.fetch_sub(written, Ordering::Relaxed); net_err(&job.url, e) })?;
         hasher.update(&chunk);
         if let Some(h) = &mut hasher512 { h.update(&chunk); }
+        if let Some(h) = &mut hasher256 { h.update(&chunk); }
         file.write_all(&chunk).await.at(tmp)?;
         written += chunk.len() as u64;
         bytes_done.fetch_add(chunk.len() as u64, Ordering::Relaxed);
@@ -118,6 +123,14 @@ async fn try_fetch(http: &Http, job: &Job, tmp: &Path, bytes_done: &AtomicU64) -
         }
     }
     if let (Some(expected), Some(h)) = (&job.sha512, hasher512) {
+        let actual = hex::encode(h.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            bytes_done.fetch_sub(written, Ordering::Relaxed);
+            let _ = tokio::fs::remove_file(tmp).await;
+            return Err(Error::Checksum { path: job.dest.clone(), expected: expected.clone(), actual });
+        }
+    }
+    if let (Some(expected), Some(h)) = (&job.sha256, hasher256) {
         let actual = hex::encode(h.finalize());
         if !actual.eq_ignore_ascii_case(expected) {
             bytes_done.fetch_sub(written, Ordering::Relaxed);

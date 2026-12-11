@@ -182,6 +182,7 @@ impl Snapshot {
             author: if e.project.author.is_empty() { ix.map(|h| h.author.clone()).unwrap_or_default() } else { e.project.author.clone() },
             icon: e.icon.clone().or_else(|| e.project.icon_url.clone().filter(|u| u.starts_with("https://") || u.starts_with("data:image/"))),
             downloads: e.project.downloads.max(ix.map(|h| h.downloads).unwrap_or(0)), url: Self::page(e, page), others: vec![],
+            platform: format::platform_of(e.project.platform.as_deref()), native: e.versions.iter().any(|v| v.native),
         }
     }
 
@@ -227,7 +228,7 @@ impl Snapshot {
             None => vec![],
         };
         let want_tags: Vec<&str> = q.categories.get(source).into_iter().flatten().map(String::as_str).collect();
-        let mut found: Vec<(u32, &Entry)> = self.projects.values().filter(|e| Self::is_kind(e, q.kind)).filter_map(|e| {
+        let mut found: Vec<(u32, &Entry)> = self.projects.values().filter(|e| Self::is_kind(e, q.kind) && format::platform_of(e.project.platform.as_deref()) == q.platform).filter_map(|e| {
             if !want_tags.is_empty() {
                 let has = self.categories_of(e);
                 if !want_tags.iter().all(|t| has.contains(t)) { return None; }
@@ -271,6 +272,7 @@ impl Snapshot {
                 DepTarget::Same(_) => None,
             }).collect(),
             page: Self::page(e, page), published: v.date_published.clone(), game_versions: v.game_versions.clone(), loaders: v.loaders.clone(),
+            sha256: f.hashes.sha256.clone().filter(|h| !h.is_empty()).map(|h| h.to_lowercase()), native: v.native,
         })
     }
 
@@ -278,6 +280,7 @@ impl Snapshot {
     pub fn versions(&self, source: &Source, page: &str, project: &str, compat: Option<Compat<'_>>, kind: Kind) -> Result<Vec<FileRef>> {
         let e = self.entry(project).ok_or_else(|| Error::Other(format!("{} doesn't have the project {project} any more.", self.meta.name)))?;
         let datapack = kind == Kind::DataPack;
+        if let Some(c) = compat && !crate::content::platform_fits(format::platform_of(e.project.platform.as_deref()), c.platform, kind) { return Ok(vec![]); }
         let mut out: Vec<FileRef> = e.versions.iter().filter(|v| {
             if let Some(c) = compat {
                 if let Some(mc) = c.minecraft && !v.game_versions.is_empty() && !v.game_versions.iter().any(|g| g == mc) { return false; }

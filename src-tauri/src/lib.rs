@@ -1,4 +1,5 @@
 mod retarget;
+mod horizon_cmds;
 mod skins;
 mod shortcuts;
 mod crash_cmds;
@@ -313,7 +314,7 @@ fn content_api(s: &AppState) -> Content {
     let list = s.settings.lock().unwrap().sources.clone();
     let keys = s.source_keys(&list);
     Content::configured(s.http.clone(), &list, &keys, Some(s.paths.cache().join("sources")))
-        .with_versions(s.versions.clone())
+        .with_versions(s.versions.clone()).with_data(s.paths.root.clone())
 }
 
 #[tauri::command]
@@ -508,6 +509,10 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         store::save_secret(&account)?;
         list.upsert(&account);
         let _ = list.save(&state.paths);
+    }
+    // Horizon starts its own game, straight from its Launch API.
+    if inst.loader.kind == LoaderKind::Horizon {
+        return horizon_cmds::launch(app, state, inst, account, quick_play, _starting).await;
     }
 
     let emit = {
@@ -747,6 +752,8 @@ pub fn run() {
             sharing_cmds::sharing_import_secret, sharing_cmds::sharing_add_friend, sharing_cmds::sharing_remove_friend,
             sharing_cmds::share_info, sharing_cmds::share_push, sharing_cmds::share_stop, sharing_cmds::share_accept, sharing_cmds::share_decline,
             sharing_cmds::share_update, sharing_cmds::share_dismiss,
+            horizon_cmds::horizon_builds, horizon_cmds::horizon_status, horizon_cmds::horizon_set_build, horizon_cmds::native_consent,
+            horizon_cmds::install_build_tools, horizon_cmds::native_build,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

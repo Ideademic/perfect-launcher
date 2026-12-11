@@ -1,7 +1,7 @@
 //! Browse: tags per source, finding search hits' counterparts on the other
 //! sources, project pages, changelogs, and which instances a project fits.
 
-use super::{curseforge, loader_slug, prefixed, same_project, sort_newest_first, Compat, Content, FileRef, Hit, HitRef, Kind, Manifest, ProjectRef, Source, VersionList};
+use super::{curseforge, loader_slug, platform_fits, prefixed, same_project, sort_newest_first, Compat, Content, FileRef, Hit, HitRef, Kind, Manifest, Platform, ProjectRef, Source, VersionList};
 use crate::http::Http;
 use crate::instance::{Instance, LoaderKind};
 use crate::paths::Paths;
@@ -142,7 +142,8 @@ impl Content {
     /// was found on. Best effort: failures and slow sites just leave hits as they are.
     pub(crate) async fn enrich(&self, hits: Vec<Hit>, kind: Kind) -> Vec<Hit> {
         if hits.is_empty() || self.order.len() < 2 { return hits; }
-        let lookups = futures::future::join_all(self.order.iter().map(|target| {
+        // Java hits only look for Java counterparts: a Horizon port is another project.
+        let lookups = futures::future::join_all(self.order.iter().filter(|t| t.serves(Platform::Java) && **t != Source::Horizon).map(|target| {
             let slugs: Vec<String> = hits.iter().filter(|h| !sources_of(h).any(|s| s == target) && !h.slug.is_empty())
                 .map(|h| h.slug.to_lowercase()).collect();
             self.counterparts(target, slugs, kind)
@@ -189,8 +190,9 @@ impl Content {
             Source::Custom(id) => {
                 let Ok(snap) = self.snapshot(id).await else { return out };
                 let page = self.custom_page(id);
-                out.extend(todo.iter().filter_map(|s| snap.hit_of_kind(target, &page, s, kind)));
+                out.extend(todo.iter().filter_map(|s| snap.hit_of_kind(target, &page, s, kind)).filter(|h| h.platform == Platform::Java));
             }
+            Source::Horizon => {}
         }
         out
     }
@@ -216,6 +218,10 @@ impl Content {
             let snap = self.snapshot(id).await?;
             return Ok(snap.categories(kind).into_iter().map(|c| Category { name: pretty_tag(&c), id: c, group: None }).collect());
         }
+        if *s == Source::Horizon {
+            let reg = self.horizon_registry().await?;
+            return Ok(reg.index.categories(kind).into_iter().map(|c| Category { name: pretty_tag(&c), id: c, group: None }).collect());
+        }
         let key = format!("{}|{kind:?}", s.key());
         if let Some(c) = cached(categories_store(), &key, CATEGORIES_TTL) { return Ok(c); }
         let c = match s {
@@ -239,6 +245,7 @@ impl Content {
                 Source::Modrinth => modrinth_page(&self.http, &r.id, kind).await,
                 Source::CurseForge => match self.cf() { Ok(cf) => cf.page(&r.id).await, Err(e) => Err(e) },
                 Source::Custom(id) => self.custom_project_page(&r.source, id, &r.id).await,
+                Source::Horizon => self.horizon_project_page(&r.id).await,
             };
             match page {
                 Ok(mut p) => { p.notices = errors; return Ok(p); }
@@ -269,6 +276,30 @@ impl Content {
         })
     }
 
+    async fn horizon_project_page(&self, project: &str) -> Result<ProjectPage> {
+        let reg = self.horizon_registry().await?;
+        let p = reg.index.project(project).ok_or_else(|| Error::Other("Horizon's registry doesn't have this project any more.".into()))?;
+        let hit = reg.index.hit(p);
+        let mut links = vec![Link { kind: "website".into(), url: hit.url.clone() }];
+        if p.source.starts_with("https://") { links.push(Link { kind: "source".into(), url: p.source.clone() }); }
+        let published = p.versions.iter().map(|v| v.published.as_str()).filter(|d| !d.is_empty()).min().unwrap_or("").to_string();
+        let updated = p.versions.iter().map(|v| v.published.as_str()).max().unwrap_or(p.updated.as_str()).to_string();
+        let mut notices = vec![];
+        if p.kind == "native-mod" {
+            notices.push("A native mod: Rust code the game is built with on this computer before it runs (a one-time build that takes a while). It runs with your rights, outside any sandbox.".into());
+        }
+        if p.key.as_deref().is_none_or(|k| k.trim().is_empty()) { notices.push("Its author doesn't sign its files.".into()); }
+        Ok(ProjectPage {
+            source: Source::Horizon, id: p.id.clone(), slug: p.id.clone(), title: hit.title, summary: p.summary.clone(), author: hit.author, icon: hit.icon,
+            body: p.description.clone(), body_format: "markdown".into(),
+            gallery: p.screenshots.iter().filter(|u| u.starts_with("https://")).map(|u| GalleryImage { url: u.clone(), thumbnail: u.clone(), title: String::new(), description: String::new() }).collect(),
+            links, categories: p.categories.iter().map(|c| pretty_tag(c)).collect(), downloads: p.downloads, followers: (p.stars > 0).then_some(p.stars),
+            published, updated,
+            license: (!p.license.is_empty()).then(|| License { id: p.license.clone(), name: String::new(), url: None }),
+            client_side: None, server_side: None, notices,
+        })
+    }
+
     /// A version's changelog; None when it has none.
     pub async fn changelog(&self, source: &Source, project: &str, version: &str) -> Result<Option<RichText>> {
         let (text, format) = match source {
@@ -282,6 +313,11 @@ impl Content {
                 (r.data, "html")
             }
             Source::Custom(id) => (self.snapshot(id).await?.changelog(project, version).unwrap_or_default(), "markdown"),
+            Source::Horizon => {
+                let reg = self.horizon_registry().await?;
+                let text = reg.index.project(project).and_then(|p| p.versions.iter().find(|v| v.version == version)).map(|v| v.changelog.clone()).unwrap_or_default();
+                (text, "markdown")
+            }
         };
         Ok(Some(RichText { text, format: format.into() }).filter(|r| !r.text.trim().is_empty()))
     }
@@ -291,7 +327,8 @@ impl Content {
     /// Versions of a project fitting a Minecraft version and/or loader (any
     /// when None), from every source in `refs`, newest first.
     pub async fn filtered_versions(&self, refs: &[ProjectRef], minecraft: Option<&str>, loader: Option<LoaderKind>, kind: Kind) -> VersionList {
-        let compat = (minecraft.is_some() || loader.is_some()).then_some(Compat { minecraft, loader: loader.filter(|l| *l != LoaderKind::Vanilla) });
+        let platform = if loader == Some(LoaderKind::Horizon) || (!refs.is_empty() && refs.iter().all(|r| r.source == Source::Horizon)) { Platform::Horizon } else { Platform::Java };
+        let compat = (minecraft.is_some() || loader.is_some()).then_some(Compat { minecraft, loader: loader.filter(|l| *l != LoaderKind::Vanilla), platform });
         let rs = futures::future::join_all(refs.iter().map(|r| self.versions_with(&r.source, &r.id, compat, kind))).await;
         self.merge_versions(refs, rs)
     }
@@ -301,6 +338,10 @@ impl Content {
             Source::Modrinth => super::pager::modrinth_versions(self, project, compat, kind).await,
             Source::CurseForge => self.cf()?.files(project, compat).await,
             Source::Custom(id) => self.snapshot(id).await?.versions(source, &self.custom_page(id), project, compat, kind),
+            Source::Horizon => {
+                let reg = self.horizon_registry().await?;
+                reg.index.versions(project, compat.and_then(|c| c.minecraft), &self.horizon_support(None))
+            }
         }
     }
 
@@ -336,7 +377,7 @@ impl Content {
                 }
                 let results: Vec<(usize, Result<Vec<FileRef>>)> = futures::stream::iter(jobs.into_iter().map(|(n, pair)| async move {
                     let r = &refs[n];
-                    let compat = pair.as_ref().map(|(m, l)| Compat { minecraft: Some(m.as_str()), loader: *l });
+                    let compat = pair.as_ref().map(|(m, l)| Compat { minecraft: Some(m.as_str()), loader: *l, platform: Platform::of(l.unwrap_or(LoaderKind::Vanilla)) });
                     (n, self.versions_with(&r.source, &r.id, compat, kind).await)
                 })).buffer_unordered(6).collect().await;
                 // Per source: every list that worked, or the first error when none did.
@@ -379,6 +420,9 @@ pub fn newest_per_target(versions: Vec<FileRef>) -> Vec<FileRef> {
 /// is (Quilt runs Fabric mods; vanilla runs none).
 pub fn fits(f: &FileRef, minecraft: &str, loader: LoaderKind, kind: Kind) -> bool {
     if kind == Kind::Modpack { return false; }
+    // Java and Horizon content don't mix (Java resource packs work in Horizon too).
+    let content = if f.loaders.iter().any(|l| l.eq_ignore_ascii_case("horizon")) { Platform::Horizon } else { Platform::Java };
+    if !platform_fits(content, Platform::of(loader), kind) { return false; }
     if !f.game_versions.is_empty() && !f.game_versions.iter().any(|v| v == minecraft) { return false; }
     if kind != Kind::Mod { return true; }
     let Some(slug) = loader_slug(loader) else { return false };
@@ -480,7 +524,7 @@ async fn modrinth_projects(http: &Http, slugs: &[String], kind: Kind) -> Result<
     Ok(ps.into_iter().filter(|p| modrinth_kind_ok(p, kind)).map(|p| Hit {
         source: Source::Modrinth,
         url: format!("https://modrinth.com/{}/{}", if kind == Kind::DataPack { "datapack" } else { p.project_type.as_str() }, p.slug),
-        id: p.id, slug: p.slug, title: p.title, summary: p.description, author: String::new(), icon: p.icon_url, downloads: p.downloads, others: vec![],
+        id: p.id, slug: p.slug, title: p.title, summary: p.description, author: String::new(), icon: p.icon_url, downloads: p.downloads, others: vec![], platform: crate::content::Platform::Java, native: false,
     }).collect())
 }
 
@@ -578,7 +622,7 @@ mod tests {
 
     fn hit(source: Source, id: &str, slug: &str, title: &str, author: &str, downloads: u64) -> Hit {
         Hit { source, id: id.into(), slug: slug.into(), title: title.into(), summary: String::new(), author: author.into(),
-              icon: None, downloads, url: format!("https://x/{slug}"), others: vec![] }
+              icon: None, downloads, url: format!("https://x/{slug}"), others: vec![], platform: crate::content::Platform::Java, native: false }
     }
     const MR: Source = Source::Modrinth;
     const CF: Source = Source::CurseForge;
@@ -632,7 +676,7 @@ mod tests {
         FileRef { source, project_id: "p".into(), version_id: id.into(), version_name: id.into(), filename: format!("{id}.jar"), url: Some("u".into()),
                   sha1: None, size: None, required_deps: vec![], page: String::new(), published: published.into(),
                   game_versions: mc.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(),
-                  sha512: None, external_deps: vec![] }
+                  sha512: None, external_deps: vec![], sha256: None, native: false }
     }
 
     #[test]

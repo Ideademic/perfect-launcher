@@ -37,7 +37,7 @@ pub async fn search(http: &Http, q: &SearchQuery) -> Result<(Vec<Hit>, u64)> {
         // Many data packs are mods too (project_type "mod"): link to the data pack page.
         url: format!("https://modrinth.com/{}/{}", if q.kind == Kind::DataPack { "datapack" } else { h.project_type.as_str() }, h.slug),
         id: h.project_id, slug: h.slug, title: h.title, summary: h.description, author: h.author, icon: h.icon_url, downloads: h.downloads,
-        others: vec![],
+        others: vec![], platform: crate::content::Platform::Java, native: false,
     }).collect(), r.total_hits))
 }
 
@@ -101,7 +101,7 @@ fn file_ref(v: Version, datapack: bool) -> Option<FileRef> {
         required_deps: v.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect(),
         page: format!("https://modrinth.com/project/{}", v.project_id),
         published: v.date_published, game_versions: v.game_versions, loaders: v.loaders,
-        sha512: f.hashes.sha512.clone(), external_deps: vec![],
+        sha512: f.hashes.sha512.clone(), external_deps: vec![], sha256: None, native: false,
     })
 }
 
