@@ -19,6 +19,7 @@ pub fn remove(path: &Path) -> Result<()> {
 // Tests must never fill the real Trash.
 #[cfg(not(test))]
 fn put(path: &Path) -> std::result::Result<(), String> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut ctx = trash::TrashContext::default();
     // The trash crate's macOS default scripts Finder (for "Put Back"), which makes macOS
     // ask to let Perfect Launcher control Finder. NSFileManager moves it without asking.
