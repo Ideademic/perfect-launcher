@@ -12,6 +12,9 @@
   import Browse from "./views/Browse.svelte";
   // Skins pulls in three.js for the 3D preview: load it only when the view is opened.
   const loadSkins = () => import("./views/Skins.svelte");
+  // Sharing's dialogs load when first shown.
+  const loadSharingSetup = () => import("./components/SharingSetupDialog.svelte");
+  const loadShareUpdate = () => import("./components/ShareUpdateDialog.svelte");
   import AccountMenu from "./components/AccountMenu.svelte";
   import SignInDialog from "./components/SignInDialog.svelte";
   import AccountsDialog from "./components/AccountsDialog.svelte";
@@ -150,6 +153,17 @@
   {/if}
   {#if sources.review}
     <ImportSourcesDialog review={sources.review} onclose={() => (sources.review = null)} />
+  {/if}
+  {#if app.sharingSetup}
+    {#await loadSharingSetup() then { default: SharingSetupDialog }}
+      <SharingSetupDialog onclose={() => (app.sharingSetup = false)} />
+    {/await}
+  {/if}
+  {#if app.shareUpdate}
+    {@const u = app.shareUpdate}
+    {#await loadShareUpdate() then { default: ShareUpdateDialog }}
+      {#key u.id}<ShareUpdateDialog id={u.id} play={u.play} quickPlay={u.quickPlay} onclose={() => (app.shareUpdate = null)} />{/key}
+    {/await}
   {/if}
   {#if app.needsJava}
     <JavaPrompt need={app.needsJava} />

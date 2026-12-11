@@ -36,6 +36,8 @@ impl Paths {
     pub fn accounts_file(&self) -> PathBuf { self.root.join("accounts.json") }
     /// The local skin library: `<sha1>.png` files plus `index.json`.
     pub fn skins(&self) -> PathBuf { self.root.join("skins") }
+    /// Nostr sharing: friends, shares and what was received (`share::State`). Never the secret key.
+    pub fn sharing(&self) -> PathBuf { self.root.join("sharing") }
 
     pub fn instance_dir(&self, id: &str) -> PathBuf { self.instances().join(id) }
 }

@@ -31,6 +31,8 @@ export interface Settings {
   auto_check_updates: boolean;
   /** UI language ("es-419"); null follows the system. */
   language: string | null;
+  /** Sharing: Nostr relays and Blossom servers (Settings → Sharing → Advanced). */
+  share_relays: string[]; share_servers: string[];
 }
 export interface SystemJava { path: string; home: string; major: number; version: string; vendor: string | null; arch: string; source: string }
 /** Launch failed because no installed Java fits; offer to download Mojang's. */
@@ -410,15 +412,10 @@ export const api = {
   installModpack: (source: Source, project: string, version: string | null = null) => invoke<ImportResult>("install_modpack", { source, project, version }),
   importModpackFile: (path: string) => invoke<ImportResult>("import_modpack_file", { path }),
   exportOptions: (id: string) => invoke<ExportOptions>("export_options", { id }),
-  /** Build a .mrpack at `path`; with no path it's kept for `exportBytes` (P2P). */
-  /** `symbolPng`: the symbol icon rendered as base64 PNG, for the pack's icon.png. The pack also carries
-   *  perfectlauncher.json (+ the picture) so importing restores the icon exactly. */
-  exportMrpack: (id: string, selection: ExportSelection, path: string | null = null, symbolPng: string | null = null) =>
+  /** Build a .mrpack at `path`. `symbolPng`: the symbol icon rendered as base64 PNG, for the pack's icon.png.
+   *  The pack also carries perfectlauncher.json (+ the picture) so importing restores the icon exactly. */
+  exportMrpack: (id: string, selection: ExportSelection, path: string, symbolPng: string | null = null) =>
     invoke<Exported>("export_mrpack", { id, selection, path, symbolPng }),
-  /** The pack built by `exportMrpack(id, selection, null)`, as raw bytes. */
-  exportBytes: (id: string) => invoke<ArrayBuffer>("export_bytes", { id }),
-  /** Import a pack from its bytes (received over P2P). */
-  importModpackBytes: (bytes: Uint8Array) => invoke<ImportResult>("import_modpack_bytes", bytes),
   /** What changing instance `id` to another Minecraft version/loader would do to its content. */
   retargetPlan: (id: string, minecraft: string, loader: Loader) => invoke<RetargetPlan>("retarget_plan", { id, minecraft, loader }),
   /** Do it; progress comes as "retarget-progress" events. */
@@ -547,7 +544,59 @@ export const api = {
   toolDeleteAssets: (urls: string[]) => invoke<number>("tool_delete_assets", { urls }),
   toolInspectFiles: (paths: string[]) => invoke<FileInfo[]>("tool_inspect_files", { paths }),
   toolPreview: (readKey: string | null) => invoke<SourcePreview>("tool_preview", { readKey }),
+
+  // ---------- sharing (Nostr + Blossom) ----------
+  /** Identity, friends, connection and the packs friends shared. Refresh on `sharing-changed`. */
+  sharingOverview: () => invoke<SharingOverview>("sharing_overview"),
+  /** Set the username; the first time this creates the identity (its key goes to the keychain). */
+  sharingSetUsername: (username: string) => invoke<void>("sharing_set_username", { username }),
+  /** "Not now" on the first-launch question. */
+  sharingSkipOnboarding: () => invoke<void>("sharing_skip_onboarding"),
+  /** The secret key (nsec), shown only when asked for a backup. */
+  sharingSecret: () => invoke<string>("sharing_secret"),
+  /** Replace the identity with a backed-up secret key. */
+  sharingImportSecret: (secret: string) => invoke<void>("sharing_import_secret", { secret }),
+  /** Add a friend by their npub. */
+  sharingAddFriend: (key: string) => invoke<void>("sharing_add_friend", { key }),
+  sharingRemoveFriend: (pubkey: string) => invoke<void>("sharing_remove_friend", { pubkey }),
+  /** An instance's Sharing tab. */
+  shareInfo: (id: string) => invoke<ShareInfo>("share_info", { id }),
+  /** Share instance `id` with friends `to` (hex keys), with these top-level folders; pushes a new version when anything changed.
+   *  Progress: `share-progress`. */
+  sharePush: (id: string, to: string[], folders: string[], symbolPng: string | null = null) =>
+    invoke<SharePushed>("share_push", { id, to, folders, symbolPng }),
+  /** Stop sharing with one friend, or with everyone (null). */
+  shareStop: (id: string, pubkey: string | null) => invoke<ShareInfo>("share_stop", { id, pubkey }),
+  /** Accept a shared pack: a new instance. Fails with SHARE_GONE when no server has it any more. */
+  shareAccept: (shareId: string, from: string) => invoke<ImportResult>("share_accept", { shareId, from }),
+  shareDecline: (shareId: string, from: string) => invoke<void>("share_decline", { shareId, from }),
+  /** Update a received instance to its friend's newest version. */
+  shareUpdate: (id: string) => invoke<PackUpdateResult>("share_update", { id }),
+  /** "Don't update and don't ask again" until a newer version comes. */
+  shareDismiss: (id: string) => invoke<void>("share_dismiss", { id }),
 };
+
+// ---------- sharing types (mirror src-tauri/src/sharing_cmds.rs and launcher_core::share) ----------
+export interface ShareChanges { added: string[]; removed: string[]; updated: string[]; folders: string[]; minecraft: [string, string] | null; loader: [string, string] | null }
+export interface ShareIdentity { username: string; npub: string; pubkey: string }
+export interface Friend { pubkey: string; npub: string; username: string | null; mutual: boolean; added: number }
+export type IncomingStatus = "pending" | "declined" | "accepted" | "revoked";
+/** "ask": show the update popup; "quiet": the person chose "don't ask again" for this version. */
+export type ShareUpdateState = "none" | "ask" | "quiet";
+export interface IncomingShare {
+  share_id: string; from: string; from_name: string; name: string; version: number; minecraft: string; loader: string; size: number;
+  status: IncomingStatus; instance: string | null; installed: number | null; update: ShareUpdateState; changes: ShareChanges | null; received_at: number;
+}
+export interface SharingOverview { identity: ShareIdentity | null; onboarding: boolean; connected: number; relays: number; friends: Friend[]; incoming: IncomingShare[] }
+export interface ShareEntry { name: string; folder: boolean; files: number; size: number; default_on: boolean }
+export type RecipientStatus = "sent" | "accepted" | "update_sent" | "declined";
+export interface ShareRecipient { pubkey: string; name: string; status: RecipientStatus; offered: number; accepted: number | null; offered_at: number }
+export interface ShareOwner { share_id: string; version: number; pushed_at: number; folders: string[]; changed: boolean; changes: ShareChanges | null; recipients: ShareRecipient[] }
+export interface ShareInfo { entries: ShareEntry[]; owner: ShareOwner | null; receiver: IncomingShare | null; pushing: boolean }
+export interface SharePushed { info: ShareInfo; version: number; unsent: string[]; skipped: Skipped[] }
+export interface ShareProgress { instance: string; stage: "checking" | "building" | "sending" }
+/** The error when no Blossom server has a shared pack any more. */
+export const SHARE_GONE = "SHARE_GONE";
 
 /** Parse the backend's "NEEDS_JAVA:{major}:{component}:{intel}:{minecraft}" launch error. */
 export function parseNeedsJava(instance: string, err: unknown): NeedsJava | null {

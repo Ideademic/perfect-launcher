@@ -2,18 +2,17 @@
   import { enterPressesPrimary } from "../lib/dialogKeys";
   import { renderInstanceIcon } from "../lib/iconRender";
   import { parseIcon } from "../lib/icons";
-  import { onDestroy, onMount } from "svelte";
+  import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { api, kindIcon, openUrl, pickSavePath, type ExportChoice, type ExportOptions, type Exported, type Instance } from "../lib/api";
   import SourceBadges from "./SourceBadges.svelte";
   import { toast } from "../lib/state.svelte";
   import { t, formatBytes } from "../lib/i18n/index.svelte";
-  import { formatCode, newCode, share, type PeerState } from "../lib/p2p";
   import Field from "./Field.svelte";
 
-  let { instance, mode, onclose }: { instance: Instance; mode: "mrpack" | "p2p"; onclose: () => void } = $props();
+  let { instance, onclose }: { instance: Instance; onclose: () => void } = $props();
 
-  let step = $state<"loading" | "choose" | "working" | "saved" | "sharing">("loading");
+  let step = $state<"loading" | "choose" | "working" | "saved">("loading");
   let opts = $state<ExportOptions | null>(null);
   let name = $state(""), version = $state("");
   const files = new SvelteSet<string>();
@@ -70,46 +69,21 @@
   const symbolPng = () => (parseIcon(instance.icon).type === "symbol" ? renderInstanceIcon(instance, 256) : Promise.resolve(null));
 
   async function start() {
-    if (mode === "mrpack") {
-      const sel = selection();
-      const path = await pickSavePath(`${sel.name} ${sel.version}.mrpack`.replace(/[\\/:*?"<>|]/g, "-"));
-      if (!path) return;
-      step = "working";
-      try { result = await api.exportMrpack(instance.id, sel, path, await symbolPng()); step = "saved"; }
-      catch (e) { toast(String(e), true); step = "choose"; }
-    } else {
-      step = "working";
-      try {
-        const sel = selection();
-        result = await api.exportMrpack(instance.id, sel, null, await symbolPng());
-        const bytes = new Uint8Array(await api.exportBytes(instance.id));
-        code = newCode();
-        const s = await share(code, bytes, { name: sel.name, size: bytes.length },
-          (p) => peers.set(p.id, p), (msg) => (shareError = msg));
-        if (closed) { s.stop(); return; }
-        stopShare = s.stop;
-        step = "sharing";
-      } catch (e) { toast(String(e), true); step = "choose"; }
-    }
+    const sel = selection();
+    const path = await pickSavePath(`${sel.name} ${sel.version}.mrpack`.replace(/[\\/:*?"<>|]/g, "-"));
+    if (!path) return;
+    step = "working";
+    try { result = await api.exportMrpack(instance.id, sel, path, await symbolPng()); step = "saved"; }
+    catch (e) { toast(String(e), true); step = "choose"; }
   }
 
-  // ---------- P2P ----------
-  let code = $state("");
-  const peers = new SvelteMap<string, PeerState>();
-  let shareError = $state<string | null>(null);
-  let stopShare: (() => Promise<void>) | null = null;
-  let closed = false;
-  function copyCode() { navigator.clipboard.writeText(code); toast(t("export.codeCopied")); }
-  const peerLabel = (st: PeerState["status"]) => t(`export.peer.${st}`);
-
-  function close() { closed = true; stopShare?.(); stopShare = null; onclose(); }
-  onDestroy(() => { closed = true; stopShare?.(); });
+  function close() { onclose(); }
 </script>
 
 <svelte:window onkeydown={(e) => { if (e.key === "Escape") { step !== "working" && close(); } else enterPressesPrimary(e, "ex-title"); }} />
-<div class="scrim" onclick={() => step !== "working" && step !== "sharing" && close()} role="presentation"></div>
+<div class="scrim" onclick={() => step !== "working" && close()} role="presentation"></div>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ex-title">
-  <h2 id="ex-title">{mode === "mrpack" ? t("export.titleMrpack") : t("export.titleP2p")}</h2>
+  <h2 id="ex-title">{t("export.titleMrpack")}</h2>
 
   {#if step === "loading"}
     <div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>
@@ -189,7 +163,7 @@
     <div class="actions">
       <m3e-button variant="text" onclick={close}>{t("common.cancel")}</m3e-button>
       <m3e-button variant="filled" onclick={start}>
-        <m3e-icon variant="rounded" slot="icon" name={mode === "mrpack" ? "save" : "share"}></m3e-icon>{mode === "mrpack" ? t("export.export") : t("export.share")}
+        <m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("export.export")}
       </m3e-button>
     </div>
   {:else if step === "working"}
@@ -205,32 +179,6 @@
     </div>
     {@render skippedNote()}
     <div class="actions"><m3e-button variant="filled" onclick={close}>{t("common.done")}</m3e-button></div>
-  {:else if step === "sharing"}
-    <p class="muted">{#each t("export.p2pIntro", { menu: "\u0000" }).split("\u0000") as part, i}{#if i}<strong>{t("export.p2pMenu")}</strong>{/if}{part}{/each}</p>
-    <div class="code">
-      <span>{formatCode(code)}</span>
-      <m3e-icon-button onclick={copyCode} aria-label={t("export.copyCode")} title={t("export.copyCode")}><m3e-icon variant="rounded" name="content_copy"></m3e-icon></m3e-icon-button>
-    </div>
-    {#if shareError}<div class="error">{shareError}</div>{/if}
-    <div class="peers">
-      {#if peers.size === 0}
-        <div class="muted center-row"><span class="live"></span>{t("export.waiting", { size: size(result?.size ?? 0) })}</div>
-      {/if}
-      {#each [...peers.values()] as p, n (p.id)}
-        <div class="peer">
-          <m3e-icon variant="rounded" name={p.status === "done" ? "check_circle" : p.status === "failed" || p.status === "left" ? "error" : "computer"}></m3e-icon>
-          <div class="grow">
-            <div>{t("export.computer", { n: n + 1 })} · {peerLabel(p.status)}{p.status === "sending" ? ` ${Math.round(p.progress * 100)}%` : ""}</div>
-            {#if p.status === "sending" || p.status === "connecting"}
-              <m3e-linear-progress-indicator mode={p.progress > 0 ? "determinate" : "indeterminate"} value={Math.round(p.progress * 100)}></m3e-linear-progress-indicator>
-            {/if}
-          </div>
-        </div>
-      {/each}
-    </div>
-    {@render skippedNote()}
-    <p class="muted small">{t("export.keepOpen")}</p>
-    <div class="actions"><m3e-button variant="filled" onclick={close}>{t("export.stopSharing")}</m3e-button></div>
   {/if}
 </div>
 
@@ -286,19 +234,6 @@
   .col { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
   .col code { font-size: 12px; word-break: break-all; color: var(--md-sys-color-on-surface-variant); }
   :global(.dialog .hero) { --m3e-icon-size: 40px; color: var(--md-sys-color-primary); }
-  .code {
-    display: flex; align-items: center; justify-content: center; gap: 12px; padding: 18px; border-radius: 24px;
-    background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
-    --m3e-icon-button-icon-color: var(--md-sys-color-on-primary-container);
-  }
-  .code span { font: 500 40px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; user-select: all; }
-  .peers { display: flex; flex-direction: column; gap: 8px; }
-  .peer { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 16px; background: var(--md-sys-color-surface-container); font-size: 14px; }
-  .peer .grow { white-space: normal; display: flex; flex-direction: column; gap: 6px; }
-  .center-row { display: flex; align-items: center; gap: 8px; justify-content: center; padding: 8px; }
-  .live { width: 8px; height: 8px; border-radius: 50%; background: var(--md-sys-color-primary); animation: pulse 1.4s infinite; }
-  @keyframes pulse { 50% { opacity: .3; } }
-  .error { padding: 10px 14px; border-radius: 14px; font-size: 13px; background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
   .skipped {
     display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 20px; font-size: 13px; line-height: 1.5;
     background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); max-height: 160px; overflow: auto;

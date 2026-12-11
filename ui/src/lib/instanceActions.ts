@@ -4,7 +4,7 @@ import { t } from "./i18n/index.svelte";
 import { app, refreshInstances, toast } from "./state.svelte";
 
 /** Dialogs the detail view opens for an instance; the Library's context menu asks for them here. */
-export type InstanceAction = "retarget" | "export-mrpack" | "export-p2p" | "delete" | "icon";
+export type InstanceAction = "retarget" | "export-mrpack" | "share" | "delete" | "icon";
 
 /** Open `inst` in the Library and show one of its dialogs. */
 export function requestAction(inst: Instance, action: InstanceAction) {

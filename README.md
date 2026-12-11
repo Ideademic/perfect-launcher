@@ -25,6 +25,7 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 - **Modrinth and CurseForge in one search.** Mods, modpacks, resource packs and shaders. Required dependencies come along automatically.
 - **Your own sources too.** Add a git repository (GitHub, GitLab, Codeberg, self-hosted) or a web folder as a source, public or private with an API key, and its mods and modpacks sit beside the big two. See [SOURCES.md](SOURCES.md) to make one, or use **Perfect Source Tool** (Settings → Advanced) to make and update one on GitHub without writing JSON: forms for every field, files read and uploaded to Releases for you, one commit per change.
 - **Modpack import.** Install from search, or drop a `.mrpack` or CurseForge `.zip` onto the window.
+- **Share instances with friends**, with no account and no server of ours. Add friends by swapping friend keys; share an instance and they accept or decline it; push updates when you change mods (configs and other folders too, worlds only if you pick them). Their own worlds, mods and changed settings are never touched. Built on [Nostr](https://nostr.com) for messages and [Blossom](https://github.com/hzrd149/blossom) servers for the packs, which are encrypted before they leave your computer. Export to `.mrpack` is in the same tab.
 - **Respects authors.** CurseForge files whose authors opt out of third-party downloads are linked, not scraped.
 - **Material 3 Expressive** with your own accent color, light and dark.
 - **Small and fast.** Built on [Tauri](https://tauri.app) and Rust, not a bundled browser.
@@ -66,7 +67,7 @@ Perfect Launcher ships with its own Azure client ID. Forks should register their
 
 ## Privacy
 
-Your Microsoft tokens are stored in the macOS Keychain or Windows Credential Manager. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth, CurseForge and the custom sources you add. API keys stay in the keychain too. No analytics.
+Your Microsoft tokens are stored in the macOS Keychain or Windows Credential Manager. The app talks only to Microsoft, Xbox Live, Mojang, the mod loader sites, Modrinth, CurseForge and the custom sources you add, plus, once you set up sharing, public Nostr relays and Blossom servers (Settings → Sharing → Advanced). Messages to friends are end-to-end encrypted and wrapped so relays can't see who talks to whom; packs are encrypted with a new key each time, and only the friends you share with get that key. Your sharing key and API keys stay in the keychain. No analytics.
 
 ## License
 
