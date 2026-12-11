@@ -407,6 +407,101 @@ async fn custom_modpacks_install_and_update_by_diff() {
 }
 
 #[tokio::test]
+async fn another_version_of_a_pack_file_goes_beside_it() {
+    let s = Server::start("127.0.0.1");
+    plain_source(&s, "/src", "Friends' Mods");
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().join("data"));
+    let b = s.base.clone();
+    // Glow has 1.0 (the pack's), 2.0 (the person's pick) and later 3.0 (the pack's next version).
+    let glow = |with3: bool| {
+        let mut v = vec![
+            version("glow", "glow-2", "2.0", "2025-02-01T00:00:00Z", &["1.21.4"], &["fabric"], &format!("{b}/files/glow-2.jar"), "glow-2.jar", b"glow two", serde_json::json!([])),
+            version("glow", "glow-1", "1.0", "2025-01-01T00:00:00Z", &["1.21.4"], &["fabric"], &format!("{b}/files/glow-1.jar"), "glow-1.jar", b"glow one", serde_json::json!([])),
+        ];
+        if with3 { v.insert(0, version("glow", "glow-3", "3.0", "2025-03-01T00:00:00Z", &["1.21.4"], &["fabric"], &format!("{b}/files/glow-3.jar"), "glow-3.jar", b"glow three", serde_json::json!([]))); }
+        serde_json::Value::Array(v)
+    };
+    s.json("/src/projects/glow/versions.json", glow(false));
+    s.put("/files/glow-2.jar", route(&b"glow two"[..]));
+    s.put("/files/glow-3.jar", route(&b"glow three"[..]));
+    let make = |name: &str, files: &[(&str, &str, &[u8])]| -> Vec<u8> {
+        use crate::content::export::{write_mrpack, PackFile, PackIndex};
+        let index = PackIndex { format_version: 1, game: "minecraft".into(), version_id: name.into(), name: "Friends Pack".into(),
+            files: files.iter().map(|(p, u, b)| PackFile { path: p.to_string(), hashes: HashMap::from([("sha1".into(), sha1(b))]), env: HashMap::new(),
+                downloads: vec![format!("{}/files/{u}", s.base)], file_size: b.len() as u64 }).collect(),
+            dependencies: HashMap::from([("minecraft".into(), "1.21.4".into()), ("fabric-loader".into(), "0.16.14".into())]) };
+        let out = dir.path().join(format!("{name}.mrpack"));
+        write_mrpack(&out, &index, dir.path(), &[], &[]).unwrap();
+        std::fs::read(out).unwrap()
+    };
+    let v1 = make("1", &[("mods/glow-1.jar", "glow-1.jar", b"glow one"), ("mods/glowlib.jar", "glowlib.jar", b"lib")]);
+    let v2 = make("2", &[("mods/glow-3.jar", "glow-3.jar", b"glow three"), ("mods/glowlib.jar", "glowlib.jar", b"lib")]);
+    s.put("/files/pack-1.mrpack", route(v1.clone()));
+    s.put("/files/pack-2.mrpack", route(v2.clone()));
+    let pack_versions = |both: bool| {
+        let mut v = vec![version("pack", "p1", "1.0", "2025-01-01T00:00:00Z", &["1.21.4"], &["fabric"], &format!("{}/files/pack-1.mrpack", s.base), "pack-1.mrpack", &v1, serde_json::json!([]))];
+        if both { v.insert(0, version("pack", "p2", "2.0", "2025-03-02T00:00:00Z", &["1.21.4"], &["fabric"], &format!("{}/files/pack-2.mrpack", s.base), "pack-2.mrpack", &v2, serde_json::json!([]))); }
+        serde_json::Value::Array(v)
+    };
+    let index = |stamp: &str| serde_json::json!({ "format": 1, "projects": [
+        hit("glow", "Glow Mod", "mod", stamp), hit("glowlib", "Glow Lib", "mod", "1"), hit("cozy", "Cozy Pack", "resourcepack", "1"), hit("pack", "Friends Pack", "modpack", stamp),
+    ]});
+    s.json("/src/index.json", index("1"));
+    s.json("/src/projects/pack.json", project("pack", "Friends Pack", "modpack", &["fabric"]));
+    s.json("/src/projects/pack/versions.json", pack_versions(false));
+    let cfg = config("friends", "Friends' Mods", &format!("{}/src", s.base), None);
+    let friends = Source::Custom("friends".into());
+    let c = content(vec![cfg.clone()], &[]);
+    let inst = modpack::install_from(&c, &paths, &friends, "pack").await.unwrap().instance;
+    let game = inst.game_dir(&paths);
+    let pack = || modpack::pack_content_paths(&paths, &inst);
+    assert_eq!(pack(), ["mods/glow-1.jar", "mods/glowlib.jar"]);
+
+    // The pack's own files never show updates (Glow 2.0 is out).
+    assert!(c.check_updates(&paths, &inst).await.updates.is_empty());
+    // They can't be removed, only disabled.
+    assert!(modpack::check_removable(&paths, &inst, &["mods/glow-1.jar".into()]).is_err());
+    assert!(c.remove(&paths, &inst, &friends, "glow").is_err());
+    assert!(game.join("mods/glow-1.jar").exists());
+
+    // Picking 2.0 keeps the pack's 1.0 (disabled) and makes 2.0 the person's own.
+    c.install_version(&paths, &inst, &friends, "glow", "Glow Mod", Kind::Mod, Some("glow-2"), &[]).await.unwrap();
+    assert!(game.join("mods/glow-1.jar.disabled").exists() && game.join("mods/glow-2.jar").exists() && !game.join("mods/glow-1.jar").exists());
+    let m = Manifest::load(&paths, &inst);
+    let glows: Vec<(&str, bool)> = m.items.iter().filter(|i| i.project_id == "glow").map(|i| (i.path.as_str(), i.over_pack)).collect();
+    assert_eq!(glows.len(), 2);
+    assert!(glows.contains(&("mods/glow-1.jar.disabled", false)) && glows.contains(&("mods/glow-2.jar", true)));
+    assert_eq!(pack(), ["mods/glow-1.jar.disabled", "mods/glowlib.jar"]);
+    // The same version as the pack's is refused (turn the pack's back on instead).
+    assert!(c.install_version(&paths, &inst, &friends, "glow", "Glow Mod", Kind::Mod, Some("glow-1"), &[]).await.is_err());
+
+    // The pack updates: its Glow moves to 3.0 but stays off; the person's 2.0 is untouched.
+    s.json("/src/index.json", index("2"));
+    s.json("/src/projects/glow/versions.json", glow(true));
+    s.json("/src/projects/pack/versions.json", pack_versions(true));
+    let c = content(vec![cfg.clone()], &[]);
+    // Their own copy gets updates like any of their content.
+    let u = c.check_updates(&paths, &inst).await;
+    assert_eq!(u.updates.iter().map(|u| (u.project_id.as_str(), u.latest.as_str())).collect::<Vec<_>>(), [("glow", "3.0")]);
+    let r = modpack::update_pack(&c, &paths, &inst, None).await.unwrap();
+    assert_eq!(r.removed, ["glow-1.jar.disabled"]);
+    let inst = r.instance;
+    assert!(game.join("mods/glow-3.jar.disabled").exists() && !game.join("mods/glow-3.jar").exists());
+    assert_eq!(std::fs::read(game.join("mods/glow-2.jar")).unwrap(), b"glow two");
+    let m = Manifest::load(&paths, &inst);
+    assert!(m.items.iter().any(|i| i.path == "mods/glow-2.jar" && i.over_pack));
+    assert_eq!(modpack::pack_content_paths(&paths, &inst), ["mods/glow-3.jar.disabled", "mods/glowlib.jar"]);
+
+    // Removing their copy leaves the pack's to turn back on.
+    c.remove(&paths, &inst, &friends, "glow").unwrap();
+    assert!(!game.join("mods/glow-2.jar").exists());
+    Manifest::set_enabled(&paths, &inst, "mods/glow-3.jar.disabled", true).unwrap();
+    assert!(game.join("mods/glow-3.jar").exists());
+    assert!(c.remove(&paths, &inst, &friends, "glow").is_err());
+}
+
+#[tokio::test]
 async fn export_links_custom_files_and_import_asks_for_the_source() {
     // A private source: everything needs the token, files included.
     let s = Server::start("127.0.0.1");

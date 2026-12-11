@@ -172,39 +172,27 @@ impl PackRecord {
     }
 }
 
-// ---------- editing the pack's content ----------
+// ---------- the pack's own content ----------
 //
-// What the pack put in the content folders is locked by default: the UI
-// offers no remove / disable / update / version change for it, and the shell
-// refuses those, until the person unlocks it. Not to be confused with
-// `Installed::locked`, which pins one item's version (updates skip it).
+// What a modpack (from a source) put in the content folders is the pack's:
+// it updates with the pack only (never one by one), can be disabled but not
+// removed, and installing another version of one of its projects keeps the
+// pack's file (disabled) and adds the person's own copy beside it
+// (`Installed::over_pack`). Not to be confused with `Installed::locked`,
+// which pins one item's version (pack updates respect it too).
 
-/// `instances/<id>/.perfectlauncher/pack-edit.json`.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct PackEdit { #[serde(default)] unlocked: bool }
-
-fn pack_edit_file(paths: &Paths, inst: &Instance) -> PathBuf { paths.instance_dir(&inst.id).join(".perfectlauncher").join("pack-edit.json") }
-
-/// Whether the person unlocked the pack's content for editing.
-pub fn pack_content_unlocked(paths: &Paths, inst: &Instance) -> bool {
-    std::fs::read(pack_edit_file(paths, inst)).ok().and_then(|d| serde_json::from_slice::<PackEdit>(&d).ok()).is_some_and(|e| e.unlocked)
-}
-
-/// Unlock (or lock again) the pack's content for editing.
-pub fn set_pack_content_unlocked(paths: &Paths, inst: &Instance, unlocked: bool) -> Result<()> {
-    let f = pack_edit_file(paths, inst);
-    ensure_parent(&f).at(&f)?;
-    std::fs::write(&f, serde_json::to_vec_pretty(&PackEdit { unlocked }).unwrap()).at(&f)
-}
+/// The sentence for trying to remove one of the pack's files.
+pub const CANT_REMOVE: &str = "That came with the modpack, so it can't be removed. Disable it instead.";
 
 /// Content folders whose files (directly inside) count as content when a pack's overrides put them there.
 const CONTENT_DIRS: [&str; 4] = ["mods/", "resourcepacks/", "shaderpacks/", "datapacks/"];
 
 /// What the instance's pack put in its content folders, as their current paths
 /// (with ".disabled" when disabled), from pack.json and the manifest: the pack's
-/// files and override files directly in a content folder. Empty without a
-/// pack.json (instances imported before it existed).
+/// files and override files directly in a content folder. Empty for instances
+/// not from a pack on a source, or without a pack.json (imported before it existed).
 pub fn pack_content_paths(paths: &Paths, inst: &Instance) -> Vec<String> {
+    if inst.source.as_deref().and_then(parse_source).is_none() { return vec![]; }
     let Some(r) = PackRecord::load(paths, inst) else { return vec![] };
     let manifest = Manifest::load(paths, inst);
     let game = inst.game_dir(paths);
@@ -212,11 +200,11 @@ pub fn pack_content_paths(paths: &Paths, inst: &Instance) -> Vec<String> {
     let mut out = std::collections::BTreeSet::new();
     for e in r.files.iter().chain(r.overrides.iter().filter(content_override)) {
         let off = format!("{}.disabled", e.path);
-        // Like `plan_files`: the item at that path (maybe disabled), else the same project.
+        // Like `plan_files`: the item at that path (maybe disabled), else the same project (not the person's own copy).
         let item = manifest.items.iter().find(|i| i.path == e.path || i.path == off).or_else(|| {
             let p = e.project.as_deref().filter(|p| !p.is_empty())?;
             let source = e.source.as_ref().unwrap_or(&r.files_source);
-            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(&e.path))
+            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(&e.path) && !i.over_pack)
         });
         match item {
             Some(i) => { out.insert(i.path.clone()); }
@@ -228,10 +216,15 @@ pub fn pack_content_paths(paths: &Paths, inst: &Instance) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// The pack's content paths while they're locked (nothing once unlocked).
-pub fn locked_pack_paths(paths: &Paths, inst: &Instance) -> HashSet<String> {
-    if pack_content_unlocked(paths, inst) { return HashSet::new(); }
+/// [`pack_content_paths`] as a set.
+pub fn pack_paths(paths: &Paths, inst: &Instance) -> HashSet<String> {
     pack_content_paths(paths, inst).into_iter().collect()
+}
+
+/// Refuse removing any of `rel` that's one of the pack's own files.
+pub fn check_removable(paths: &Paths, inst: &Instance, rel: &[String]) -> Result<()> {
+    let pack = pack_paths(paths, inst);
+    if rel.iter().any(|p| pack.contains(p)) { Err(Error::Other(CANT_REMOVE.into())) } else { Ok(()) }
 }
 
 /// A pack version on a platform.
@@ -344,7 +337,7 @@ fn blank_item(source: Source, path: &str) -> Installed {
     Installed {
         source, project_id: String::new(), version_id: String::new(), version_name: String::new(),
         title: path.rsplit('/').next().unwrap_or(path).to_string(), kind: Kind::of_path(path), path: path.to_string(),
-        dependency: false, locked: false, icon: None, requires: vec![],
+        dependency: false, locked: false, icon: None, requires: vec![], over_pack: false,
     }
 }
 
@@ -457,7 +450,7 @@ async fn parse_curseforge(c: &Content, z: &mut Zip, file: &Path) -> Result<Parse
         PackFile {
             item: Installed { source: Source::CurseForge, project_id: f.project_id.clone(), version_id: f.version_id.clone(),
                 version_name: f.version_name.clone(), title: f.version_name.clone(), kind, path: path.clone(), dependency: false,
-                locked: false, icon: None, requires: f.required_deps.clone() },
+                locked: false, icon: None, requires: f.required_deps.clone(), over_pack: false },
             urls: f.url.iter().cloned().collect(), path, url: f.url, sha1: f.sha1.map(|h| h.to_lowercase()), sha512: None, size: f.size, page: f.page, from: None,
         }
     }).collect();
@@ -797,10 +790,17 @@ pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest
     let find = |path: &str, project: Option<&str>, src: Option<&Source>| -> Option<&Installed> {
         let source = src.unwrap_or(source);
         let off = format!("{path}.disabled");
-        manifest.items.iter().find(|i| i.path == path || i.path == off).or_else(|| {
+        // Never the person's own copy of a pack file's project.
+        manifest.items.iter().find(|i| (i.path == path || i.path == off) && !i.over_pack).or_else(|| {
             let p = project.filter(|p| !p.is_empty())?;
-            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(path))
+            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(path) && !i.over_pack)
         })
+    };
+    // The person's own copy of a pack file's project (see `Installed::over_pack`).
+    let own = |path: &str, project: Option<&str>, src: Option<&Source>| -> Option<&Installed> {
+        let source = src.unwrap_or(source);
+        let p = project.filter(|p| !p.is_empty())?;
+        manifest.items.iter().find(|i| i.over_pack && &i.source == source && i.project_id == p && i.kind == Kind::of_path(path))
     };
     let mut plan = FilePlan::default();
     let mut keep: HashSet<String> = HashSet::new();
@@ -812,9 +812,14 @@ pub(crate) fn plan_files(old: &[PackEntry], new: &[NewFile], manifest: &Manifest
         let item = find(&f.path, f.project.as_deref(), f.source.as_ref());
         if let Some(i) = item.filter(|i| i.locked) { lock(&mut plan, &mut keep, i); continue; }
         let off = format!("{}.disabled", f.path);
-        let disabled = match item {
-            Some(i) => is_disabled(&i.path),
-            None => disk(&f.path).is_none() && disk(&off).is_some(),
+        let mine = own(&f.path, f.project.as_deref(), f.source.as_ref());
+        let disabled = match (item, mine) {
+            // The pack now has the very file the person installed: theirs becomes the pack's (on if either was).
+            (i, Some(m)) if m.path.trim_end_matches(".disabled") == f.path => is_disabled(&m.path) && i.is_none_or(|i| is_disabled(&i.path)),
+            // While the person's own copy is on, the pack's stays off.
+            (_, Some(m)) if !is_disabled(&m.path) => true,
+            (Some(i), _) => is_disabled(&i.path),
+            (None, _) => disk(&f.path).is_none() && disk(&off).is_some(),
         };
         let dest = if disabled { off } else { f.path.clone() };
         let same = matches!((disk(&dest), &f.sha1), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
@@ -1027,6 +1032,9 @@ async fn apply_update(c: &Content, paths: &Paths, inst: &Instance, zip: &Path, r
             m.items.push(item);
         }
     }
+    // The person's copies the pack no longer has a file beside are just theirs now.
+    let lone: Vec<usize> = (0..m.items.len()).filter(|&n| m.items[n].over_pack && m.partner(&m.items[n].path).is_none()).collect();
+    for n in lone { m.items[n].over_pack = false; }
     m.save(paths, inst)?;
 
     let mut updated = inst.clone();
@@ -1144,6 +1152,35 @@ mod tests {
         assert_eq!(plan.delete, ["mods/x-3.jar"]);
     }
 
+    /// The person's own version of a pack project (`over_pack`).
+    fn own(path: &str, project: &str) -> Installed { Installed { over_pack: true, ..item(path, project, false) } }
+
+    #[test]
+    fn pack_files_beside_the_persons_own_version() {
+        // The pack's x-1 is off because the person installed x-3 themselves.
+        let old = [entry("mods/x-1.jar", "x1", "x")];
+        let manifest = Manifest { items: vec![item("mods/x-1.jar.disabled", "x", false), own("mods/x-3.jar", "x")] };
+        assert_eq!(manifest.shadowed(), HashSet::from(["mods/x-1.jar.disabled".to_string()]));
+        let disk = disk_of(&[("mods/x-1.jar.disabled", "x1"), ("mods/x-3.jar", "x3")]);
+        // The pack moves to x-2: its file updates but stays off; the person's x-3 is left alone.
+        let plan = plan_files(&old, &[nf("mods/x-2.jar", "x2", "x")], &manifest, &Source::Modrinth, &disk);
+        assert_eq!(plan.download, [(0, "mods/x-2.jar.disabled".to_string())]);
+        assert_eq!(plan.delete, ["mods/x-1.jar.disabled"]);
+        // The pack drops x: only its file goes.
+        let plan = plan_files(&old, &[], &manifest, &Source::Modrinth, &disk);
+        assert_eq!(plan.delete, ["mods/x-1.jar.disabled"]);
+        // The pack catches up to the person's very file: theirs becomes the pack's, the old one goes.
+        let plan = plan_files(&old, &[nf("mods/x-3.jar", "x3", "x")], &manifest, &Source::Modrinth, &disk);
+        assert_eq!(plan.unchanged, [(0, "mods/x-3.jar".to_string())]);
+        assert_eq!(plan.delete, ["mods/x-1.jar.disabled"]);
+        // With their own copy off (and the pack's back on), the pack's stays on.
+        let manifest = Manifest { items: vec![item("mods/x-1.jar", "x", false), own("mods/x-3.jar.disabled", "x")] };
+        let disk = disk_of(&[("mods/x-1.jar", "x1"), ("mods/x-3.jar.disabled", "x3")]);
+        let plan = plan_files(&old, &[nf("mods/x-2.jar", "x2", "x")], &manifest, &Source::Modrinth, &disk);
+        assert_eq!(plan.download, [(0, "mods/x-2.jar".to_string())]);
+        assert_eq!(plan.delete, ["mods/x-1.jar"]);
+    }
+
     #[test]
     fn overrides_keep_the_persons_changes() {
         let old = [entry("config/a.toml", "a1", ""), entry("config/b.toml", "b1", ""), entry("config/old.toml", "o1", ""), entry("config/edited-old.toml", "e1", "")];
@@ -1213,12 +1250,12 @@ mod tests {
         std::fs::write(game.join("config/y.toml"), b"mine").unwrap();
         Manifest::set_enabled(&paths, &inst, "mods/b.jar", false).unwrap();
         std::fs::write(game.join("mods/own.jar"), b"own").unwrap();
-        // The pack's content (not the person's own file), locked until unlocked.
+        // The pack's content (not the person's own file): it can't be removed, theirs can.
         assert_eq!(pack_content_paths(&paths, &inst), ["mods/a-1.jar", "mods/b.jar.disabled", "mods/gone.jar"]);
-        assert!(!pack_content_unlocked(&paths, &inst));
-        assert_eq!(locked_pack_paths(&paths, &inst).len(), 3);
-        set_pack_content_unlocked(&paths, &inst, true).unwrap();
-        assert!(locked_pack_paths(&paths, &inst).is_empty());
+        assert!(check_removable(&paths, &inst, &["mods/own.jar".into(), "mods/b.jar.disabled".into()]).is_err());
+        assert!(check_removable(&paths, &inst, &["mods/own.jar".into()]).is_ok());
+        // Only an instance from a pack on a source has pack content.
+        assert!(pack_content_paths(&paths, &Instance { source: None, ..inst.clone() }).is_empty());
 
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
@@ -1249,9 +1286,8 @@ mod tests {
         let rec = PackRecord::load(&paths, &inst).unwrap();
         assert_eq!(rec.version_name.as_deref(), Some("2.0"));
         assert_eq!(rec.overrides.len(), 3);
-        // The new version's files are the pack's content now; the unlock stays.
-        assert_eq!(pack_content_paths(&paths, &inst), ["mods/a-2.jar", "mods/b.jar.disabled"]);
-        assert!(pack_content_unlocked(&paths, &inst));
+        // The new version's files are the pack's content now.
+        assert_eq!(pack_content_paths(&paths, &r.instance), ["mods/a-2.jar", "mods/b.jar.disabled"]);
     }
 
     #[tokio::test]

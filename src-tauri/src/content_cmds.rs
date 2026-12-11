@@ -26,7 +26,9 @@ pub fn content_deps(s: State<'_, Arc<AppState>>, id: String) -> Res<DepInfo> {
         .map(|i| (i.path.clone(), m.dependents(&i.path).into_iter().map(|d| d.title.clone()).collect::<Vec<_>>()))
         .filter(|(_, v)| !v.is_empty())
         .collect();
-    let orphans = m.orphans().into_iter().cloned().collect();
+    // The modpack's own files can't be removed, so they're never offered as unused.
+    let pack = modpack::pack_paths(&s.paths, &inst);
+    let orphans = m.orphans().into_iter().filter(|o| !pack.contains(&o.path)).cloned().collect();
     Ok(DepInfo { required_by, orphans })
 }
 
@@ -36,7 +38,8 @@ pub fn content_deps(s: State<'_, Arc<AppState>>, id: String) -> Res<DepInfo> {
 pub fn content_orphans(s: State<'_, Arc<AppState>>, id: String, source: Source, requires: Vec<String>) -> Res<Vec<content::Installed>> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let m = content::Manifest::load(&s.paths, &inst);
-    Ok(m.orphans_of(&source, &requires).into_iter().cloned().collect())
+    let pack = modpack::pack_paths(&s.paths, &inst);
+    Ok(m.orphans_of(&source, &requires).into_iter().filter(|o| !pack.contains(&o.path)).cloned().collect())
 }
 
 /// Delete several content files at once (e.g. unused libraries).
@@ -44,7 +47,7 @@ pub fn content_orphans(s: State<'_, Arc<AppState>>, id: String, source: Source, 
 pub fn remove_content_files(s: State<'_, Arc<AppState>>, id: String, paths: Vec<String>) -> Res<()> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    pack_guard(&s, &inst, &paths)?;
+    modpack::check_removable(&s.paths, &inst, &paths).map_err(e)?;
     for p in paths { content::Manifest::remove_path(&s.paths, &inst, &p).map_err(e)?; }
     Ok(())
 }
@@ -88,51 +91,25 @@ impl From<modpack::PackUpdated> for PackUpdateResult {
     }
 }
 
-// ---------- editing a modpack's content ----------
+// ---------- a modpack's own content ----------
 
 #[derive(Serialize)]
 pub struct PackContent {
-    /// Current paths (".disabled" included) of what the pack put in the content folders.
+    /// Current paths (".disabled" included) of what the pack put in the content folders:
+    /// they update with the pack only and can be disabled but not removed.
     paths: Vec<String>,
-    /// The person unlocked them for editing.
-    unlocked: bool,
     /// The import kept a list of the pack's files (pack.json); without it nothing is known to be the pack's.
     recorded: bool,
 }
 
-/// What a modpack instance's pack installed, and whether it may be edited.
+/// What a modpack instance's pack installed.
 #[tauri::command]
 pub async fn pack_content(s: State<'_, Arc<AppState>>, id: String) -> Res<PackContent> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     Ok(PackContent {
         paths: modpack::pack_content_paths(&s.paths, &inst),
-        unlocked: modpack::pack_content_unlocked(&s.paths, &inst),
         recorded: modpack::PackRecord::load(&s.paths, &inst).is_some(),
     })
-}
-
-/// Unlock a modpack's content for editing, or lock it again.
-#[tauri::command]
-pub async fn set_pack_content_unlocked(s: State<'_, Arc<AppState>>, id: String, unlocked: bool) -> Res<()> {
-    let inst = Instance::load(&s.paths, &id).map_err(e)?;
-    modpack::set_pack_content_unlocked(&s.paths, &inst, unlocked).map_err(e)
-}
-
-const PACK_LOCKED: &str = "That's part of the modpack, which is locked. Unlock the modpack's content first (Content → Modpack content → Unlock).";
-
-/// Refuse changing `paths` while they're the instance's locked pack content.
-pub(crate) fn pack_guard(s: &AppState, inst: &Instance, paths: &[String]) -> Res<()> {
-    let locked = modpack::locked_pack_paths(&s.paths, inst);
-    if paths.iter().any(|p| locked.contains(p)) { Err(PACK_LOCKED.into()) } else { Ok(()) }
-}
-
-/// Refuse replacing or removing a project that's the instance's locked pack content.
-pub(crate) fn pack_guard_project(s: &AppState, inst: &Instance, source: &Source, project: &str, kind: Option<content::Kind>) -> Res<()> {
-    let locked = modpack::locked_pack_paths(&s.paths, inst);
-    if locked.is_empty() { return Ok(()); }
-    let m = content::Manifest::load(&s.paths, inst);
-    let hit = m.items.iter().any(|i| &i.source == source && i.project_id == project && kind.is_none_or(|k| i.kind == k) && locked.contains(&i.path));
-    if hit { Err(PACK_LOCKED.into()) } else { Ok(()) }
 }
 
 // ---------- local files: identify, drop ----------

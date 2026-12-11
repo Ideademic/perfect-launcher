@@ -198,6 +198,8 @@ pub fn options(c: &Content, paths: &Paths, inst: &Instance) -> ExportOptions {
         .map(|(path, size)| ExportFile { selected: pick(&path, default_on(&path)), path, size }).collect();
 
     let manifest = Manifest::load(paths, inst);
+    // A modpack's file the person replaced with their own version is left out unless chosen.
+    let shadowed = manifest.shadowed();
     let mut raw: Vec<(String, String, Kind, String)> = manifest.items.iter()
         .filter(|i| safe_rel(&i.path) && game.join(&i.path).exists())
         .map(|i| (i.path.clone(), i.title.clone(), i.kind, i.source.key())).collect();
@@ -216,7 +218,8 @@ pub fn options(c: &Content, paths: &Paths, inst: &Instance) -> ExportOptions {
     let items = raw.into_iter().map(|(path, title, kind, section)| {
         let s = sections.iter().find(|s| s.key == section).unwrap();
         // Before sections, a local file left out was in `excluded`.
-        let legacy = (section == LOCAL && excluded.contains(path.as_str())).then_some(Choice::Skip);
+        let legacy = (section == LOCAL && excluded.contains(path.as_str())).then_some(Choice::Skip)
+            .or_else(|| shadowed.contains(&path).then_some(Choice::Skip));
         let choice = prefs.items.get(&path).copied().or(legacy).filter(|c| s.choices.contains(c)).unwrap_or(s.choice);
         ExportItem { path, title, kind, section, choice }
     }).collect();
@@ -717,7 +720,7 @@ mod tests {
         let game = inst.game_dir(&paths);
         for f in ["mods/mr.jar", "mods/cf.jar", "mods/friend.jar", "mods/friend2.jar", "mods/mine.jar"] { put(&game, f, b"x"); }
         let item = |source: Source, path: &str| Installed { source, project_id: path.into(), version_id: "v".into(), version_name: "1".into(),
-            title: path.into(), kind: Kind::Mod, path: path.into(), dependency: false, locked: false, icon: None, requires: vec![] };
+            title: path.into(), kind: Kind::Mod, path: path.into(), dependency: false, locked: false, icon: None, requires: vec![], over_pack: false };
         let friends = Source::Custom("friends".into());
         Manifest { items: vec![item(Source::Modrinth, "mods/mr.jar"), item(Source::CurseForge, "mods/cf.jar"),
             item(friends.clone(), "mods/friend.jar"), item(friends.clone(), "mods/friend2.jar")] }.save(&paths, &inst).unwrap();
@@ -785,7 +788,7 @@ mod tests {
         put(&game, "saves/World/level.dat", b"world");
         Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "AANobbMI".into(), version_id: "V".into(), version_name: "0.6".into(),
-            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false, icon: None, requires: vec![],
+            title: "Sodium".into(), kind: Kind::Mod, path: "mods/sodium.jar".into(), dependency: false, locked: false, icon: None, requires: vec![], over_pack: false,
         }] }.save(&paths, &inst).unwrap();
 
         // The network-free half of export_mrpack: index entry for the tracked mod, overrides for the rest.

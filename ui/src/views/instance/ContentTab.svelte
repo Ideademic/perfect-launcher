@@ -85,7 +85,7 @@
     ...items.map((i) => ({ path: i.path, title: i.title, kind: i.kind, item: i, file: null })),
     ...local.map((f) => ({ path: f.path, title: shown(f.name), kind: f.kind, item: null, file: f })),
   ].sort((a, b) => byName(a.title, b.title)));
-  const rowMatches = (r: Row) => matches(r.title, r.path, r.kind, !!r.file, !!r.item && !!updateOf.get(ukey(r.item)) && !r.item.locked);
+  const rowMatches = (r: Row) => matches(r.title, r.path, r.kind, !!r.file, !!r.item && !!updateOf.get(ukey(r.item)) && !r.item.locked && !inPack(r.path));
   let filtering = $derived(!!query.trim() || kindFilter !== "all" || onlyDisabled || onlyUpdates || onlyLocal);
   /** The pack's content (a modpack instance), in its own collapsible section above the person's own. */
   let visiblePack = $derived(rows.filter((r) => packSet.has(r.path) && rowMatches(r)));
@@ -93,40 +93,24 @@
   let packOpen = $state(false);
   /** Filters look inside the pack section too. */
   let packShown = $derived(packOpen || filtering);
-  /** Every visible row that can be selected, in order (for Shift-click ranges); locked pack content can't. */
-  let order = $derived([...(packShown ? visiblePack : []), ...visibleOwn].map((r) => r.path).filter((p) => !held(p)));
+  /** Every visible row that can be selected, in order (for Shift-click ranges). */
+  let order = $derived([...(packShown ? visiblePack : []), ...visibleOwn].map((r) => r.path));
 
-  // ---------- the modpack's content (locked until unlocked) ----------
-  // Not the per-item "Lock updates" (Installed.locked, which pins a version): this keeps the pack's own files
-  // from being removed, disabled, updated or switched until the person unlocks them.
+  // ---------- the modpack's own content ----------
+  // Not the per-item "Lock updates" (Installed.locked, which pins a version): the pack's own files update with
+  // the pack only, can be disabled but not removed, and another version of one goes in beside it as the
+  // person's own (`over_pack`), with the pack's kept disabled.
   let packInfo = $state<PackContent | null>(null);
   let packSet = $derived(new Set(packInfo?.paths ?? []));
-  let packLocked = $derived(!!packInfo && !packInfo.unlocked && packSet.size > 0);
-  const held = (path: string) => packLocked && packSet.has(path);
-  async function loadPackContent() {
-    const id = instance.id;
-    if (!isPack(instance.source)) { packInfo = null; return; }
-    try { const p = await api.packContent(id); if (id === instance.id) packInfo = p; } catch { if (id === instance.id) packInfo = null; }
-  }
-  async function setPackUnlocked(unlocked: boolean) {
-    dialog = null;
-    const id = instance.id;
-    try {
-      await api.setPackContentUnlocked(id, unlocked);
-      await loadPackContent();
-      for (const p of [...selected]) if (held(p)) selected.delete(p);
-      selected = new Set(selected);
-      toast(unlocked ? t("content.pack.unlockedToast") : t("content.pack.lockedToast"));
-      // Unlocked pack content can have updates; locked content has none.
-      if (checked) checkUpdates();
-    } catch (e) { toast(String(e), true); }
-  }
+  const inPack = (path: string) => packSet.has(path);
+  /** The other copy of the same project, if any: the pack's file and the person's own version of it. */
+  const partnerOf = (i: InstalledItem) =>
+    items.find((o) => o.path !== i.path && !!o.project_id && o.source === i.source && o.project_id === i.project_id && o.kind === i.kind);
 
   // ---------- selection ----------
   let selected = $state(new Set<string>());
   let anchor: string | null = null;
   function select(path: string, e: MouseEvent | KeyboardEvent) {
-    if (held(path)) return;
     if (e.shiftKey && anchor && order.includes(anchor)) {
       const [a, b] = [order.indexOf(anchor), order.indexOf(path)].sort((x, y) => x - y);
       for (const p of order.slice(a, b + 1)) selected.add(p);
@@ -143,6 +127,8 @@
   }
   let selItems = $derived(items.filter((i) => selected.has(i.path)));
   let selLocal = $derived(local.filter((f) => selected.has(f.path)));
+  /** The selection includes the modpack's own files, which can't be removed (only disabled). */
+  let packSelected = $derived([...selected].some(inPack));
   const clearSelection = () => { selected = new Set(); anchor = null; };
   function selectAllVisible() { selected = new Set(order); }
 
@@ -152,14 +138,14 @@
     | { type: "cleanup"; title: string; orphans: InstalledItem[] }
     | { type: "pack-confirm"; file: FileRef | null }
     | { type: "pack-result"; result: PackUpdateResult }
-    | { type: "pack-unlock" };
+    | { type: "pack-restore"; path: string; title: string; version: string };
   let dialog = $state<Dialog | null>(null);
 
   // One shared "…" menu; the row that opened it is remembered here.
   let menuFor = $state<{ item?: InstalledItem; local?: LocalFile } | null>(null);
   let menuPath = $derived(menuFor?.item?.path ?? menuFor?.local?.path ?? "");
-  /** The menu's row is locked pack content: only looking, no changes. */
-  let menuHeld = $derived(!!menuPath && held(menuPath));
+  /** The menu's row is one of the modpack's own files (no removing, no single updates). */
+  let menuInPack = $derived(!!menuPath && inPack(menuPath));
 
   /** Ask once when enabled items outside `paths` need any of them. */
   function guard(paths: string[], what: string, verb: "Remove" | "Disable", run: () => Promise<void>) {
@@ -183,12 +169,12 @@
     try {
       const all: InstalledItem[] = [];
       for (const [source, req] of bySource) all.push(...(await api.contentOrphans(instance.id, source as InstalledItem["source"], [...new Set(req)])));
-      const orphans = all.filter((o, n) => all.findIndex((x) => x.path === o.path) === n && !held(o.path));
+      const orphans = all.filter((o, n) => all.findIndex((x) => x.path === o.path) === n && !inPack(o.path));
       if (orphans.length) dialog = { type: "cleanup", title: t("content.cleanupAfterTitle", { count: orphans.length }), orphans };
     } catch { /* cleanup is optional */ }
   }
-  /** Unused libraries, not counting locked pack content. */
-  let orphansFree = $derived(deps.orphans.filter((o) => !held(o.path)));
+  /** Unused libraries, not counting the modpack's own files (those can't be removed). */
+  let orphansFree = $derived(deps.orphans.filter((o) => !inPack(o.path)));
   function cleanupAll() {
     if (!orphansFree.length) { toast(t("content.noUnused")); return; }
     dialog = { type: "cleanup", title: t("content.cleanupAllTitle", { count: orphansFree.length }), orphans: orphansFree };
@@ -220,6 +206,8 @@
   async function setEnabled(paths: string[], enabled: boolean, what: string) {
     const changed: string[] = [];
     const before = items.filter((i) => paths.includes(i.path));
+    // Turning on the pack's copy or the person's own version turns the other off (only one version at a time).
+    const bumped = enabled ? before.filter((i) => { const o = partnerOf(i); return !!o && !isDisabled(o.path) && !paths.includes(o.path); }) : [];
     for (const path of paths) {
       if (isDisabled(path) !== enabled) continue;
       try {
@@ -230,6 +218,7 @@
     }
     await loadContent();
     if (!changed.length) return;
+    if (bumped.length) toast(t("content.pack.otherOff", { title: bumped[0].title }));
     if (!enabled) {
       const id = instance.id;
       toast(t("content.disabledWhat", { what }), false, { label: t("content.undo"), run: async () => {
@@ -245,13 +234,21 @@
   }
   async function removePaths(paths: string[], what: string) {
     const gone = items.filter((i) => paths.includes(i.path));
+    // Removing the person's own version of a pack file: the pack's copy (disabled) can come back.
+    const restore = gone.map((i) => (i.over_pack ? partnerOf(i) : undefined)).find((o) => !!o && inPack(o.path) && isDisabled(o.path));
+    let removed = false;
     try {
       if (paths.length === 1) await api.removeContentFile(instance.id, paths[0]);
       else await api.removeContentFiles(instance.id, paths);
       toast(`${movedToTrash()}: ${what}`, false, undoRemove(gone));
+      removed = true;
     } catch (e) { toast(String(e), true); }
     clearSelection();
     await loadContent();
+    if (removed && restore && items.some((i) => i.path === restore.path)) {
+      dialog = { type: "pack-restore", path: restore.path, title: restore.title, version: restore.version_name };
+      return;
+    }
     await offerCleanup(gone);
   }
   function removePath(path: string, title: string) {
@@ -264,14 +261,15 @@
   const bulkDisable = () => { const ps = [...selected]; guard(ps, what, "Disable", () => setEnabled(ps, false, what)); };
   const bulkRemove = () => { const ps = [...selected]; const w = what; guard(ps, w, "Remove", () => removePaths(ps, w)); };
   async function bulkLock(lock: boolean) {
-    for (const i of selItems.filter((i) => i.project_id && i.locked !== lock)) {
+    // The modpack's own files follow the pack: no pin for them.
+    for (const i of selItems.filter((i) => i.project_id && i.locked !== lock && !(lock && inPack(i.path)))) {
       try { await api.setContentLocked(instance.id, i.source, i.project_id, lock); i.locked = lock; } catch (e) { toast(String(e), true); break; }
     }
     if (lock) updates = updates.filter((u) => !selItems.some((i) => i.locked && ukey(i) === ukey(u)));
     else if (checked) checkUpdates();
   }
   async function bulkUpdate() {
-    const todo = selItems.filter((i) => !i.locked && updateOf.get(ukey(i)));
+    const todo = selItems.filter((i) => !i.locked && !inPack(i.path) && updateOf.get(ukey(i)));
     if (!todo.length) { toast(t("content.noUpdatesSelected")); return; }
     updating = "all";
     const id = instance.id;
@@ -344,7 +342,7 @@
       else if (checked) checkUpdates();
     } catch (e) { toast(String(e), true); }
   }
-  let unlockedUpdates = $derived(updates.length);
+  let updateCount = $derived(updates.length);
 
   // ---------- identify local files ----------
   let identifying = $state(false);
@@ -374,14 +372,18 @@
   });
   async function switchVersion(i: InstalledItem, f: FileRef) {
     const id = instance.id;
+    // Another version of a pack file goes in beside it as the person's own; the pack's is disabled.
+    const fromPack = inPack(i.path);
     try {
       const m = await api.installContent(id, f.source, f.project_id, i.title, i.kind, f.version_id);
       addManual(m, i.kind);
       versionsFor = null;
       await loadContent();
       updates = updates.filter((u) => ukey(u) !== ukey(i));
-      const now = items.find((x) => x.source === i.source && x.project_id === i.project_id && x.kind === i.kind);
-      if (now && !now.locked) {
+      const now = items.find((x) => x.source === i.source && x.project_id === i.project_id && x.kind === i.kind && !inPack(x.path));
+      if (fromPack && !m.length) {
+        toast(t("content.pack.switchedOwn", { title: i.title, version: f.version_name }));
+      } else if (now && !now.locked) {
         toast(t("content.switchedLock", { title: i.title, version: f.version_name }), false, { label: t("content.lock"), run: () => toggleLock(now) });
       } else toast(t("content.switched", { title: i.title, version: f.version_name }));
     } catch (e) { toast(String(e), true); }
@@ -482,15 +484,15 @@
       <span class="selcount">{t("content.nSelected", { count: selected.size })}</span>
       <m3e-button variant="text" size="small" disabled={locked} onclick={bulkEnable}><m3e-icon variant="rounded" slot="icon" name="toggle_on"></m3e-icon>{t("common.enable")}</m3e-button>
       <m3e-button variant="text" size="small" disabled={locked} onclick={bulkDisable}><m3e-icon variant="rounded" slot="icon" name="toggle_off"></m3e-icon>{t("common.disable")}</m3e-button>
-      <m3e-button variant="text" size="small" disabled={locked || !!updating || !selItems.some((i) => !i.locked && updateOf.get(ukey(i)))} onclick={bulkUpdate}><m3e-icon variant="rounded" slot="icon" name="upgrade"></m3e-icon>{t("common.update")}</m3e-button>
+      <m3e-button variant="text" size="small" disabled={locked || !!updating || !selItems.some((i) => !i.locked && !inPack(i.path) && updateOf.get(ukey(i)))} onclick={bulkUpdate}><m3e-icon variant="rounded" slot="icon" name="upgrade"></m3e-icon>{t("common.update")}</m3e-button>
       <m3e-icon-button aria-label={t("content.moreSelection")} title={t("common.more")}>
         <m3e-menu-trigger for="sel-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
       </m3e-icon-button>
       <span class="grow"></span>
-      <m3e-button variant="tonal" size="small" class="danger-tonal" disabled={locked} onclick={bulkRemove}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.remove")}</m3e-button>
+      <m3e-button variant="tonal" size="small" class="danger-tonal" disabled={locked || packSelected} title={packSelected ? t("content.pack.cantRemoveSome") : undefined} onclick={bulkRemove}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.remove")}</m3e-button>
     </div>
     <m3e-menu id="sel-menu">
-      <m3e-menu-item disabled={!selItems.some((i) => i.project_id && !i.locked)} onclick={() => bulkLock(true)}><m3e-icon variant="rounded" slot="icon" name="lock"></m3e-icon>{t("content.lockUpdates")}</m3e-menu-item>
+      <m3e-menu-item disabled={!selItems.some((i) => i.project_id && !i.locked && !inPack(i.path))} onclick={() => bulkLock(true)}><m3e-icon variant="rounded" slot="icon" name="lock"></m3e-icon>{t("content.lockUpdates")}</m3e-menu-item>
       <m3e-menu-item disabled={!selItems.some((i) => i.locked)} onclick={() => bulkLock(false)}><m3e-icon variant="rounded" slot="icon" name="lock_open"></m3e-icon>{t("content.unlockUpdates")}</m3e-menu-item>
       <m3e-menu-item onclick={selectAllVisible}><m3e-icon variant="rounded" slot="icon" name="select_all"></m3e-icon>{t("content.selectAllShown", { key: modKey })}</m3e-menu-item>
     </m3e-menu>
@@ -525,21 +527,12 @@
             <span class="sectitle">{t("content.pack.section")}</span>
             <span class="seccount">{filtering ? t("content.pack.shownOf", { shown: visiblePack.length, total: packSet.size }) : t("content.pack.count", { count: packSet.size })}</span>
           </button>
-          <span class="lockstate" class:unlocked={!packLocked} title={packLocked ? t("content.pack.lockedHint") : t("content.pack.unlockedHint")}>
-            <m3e-icon variant="rounded" name={packLocked ? "lock" : "lock_open"}></m3e-icon>{packLocked ? t("content.pack.locked") : t("content.pack.unlocked")}
+          <span class="lockstate" title={t("content.pack.note")}>
+            <m3e-icon variant="rounded" name="lock"></m3e-icon>{t("content.pack.updatesLocked")}
           </span>
-          {#if packLocked}
-            <m3e-button variant="tonal" size="small" disabled={locked} title={locked ? lockedHint : undefined} onclick={() => (dialog = { type: "pack-unlock" })}>
-              <m3e-icon variant="rounded" slot="icon" name="lock_open"></m3e-icon>{t("content.pack.unlock")}
-            </m3e-button>
-          {:else}
-            <m3e-button variant="text" size="small" onclick={() => setPackUnlocked(false)}>
-              <m3e-icon variant="rounded" slot="icon" name="lock"></m3e-icon>{t("content.pack.lockAgain")}
-            </m3e-button>
-          {/if}
         </div>
         {#if packShown}
-          {#if packLocked && !filtering}<p class="packnote">{t("content.pack.lockedNote")}</p>{/if}
+          {#if !filtering}<p class="packnote">{t("content.pack.note")}</p>{/if}
           {#each visiblePack as r (r.path)}{@render row(r)}{/each}
           {#if visiblePack.length === 0}<div class="nolog small">{t("content.noMatch")}</div>{/if}
         {/if}
@@ -551,19 +544,18 @@
   </div>
 
   {#snippet row(r: Row)}
-    {@const h = held(r.path)}
     {@const off = isDisabled(r.path)}
-    {@const inPack = packSet.has(r.path)}
+    {@const packRow = inPack(r.path)}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="item" class:off class:sel={selected.has(r.path)} class:held={h} onclick={(e) => rowClick(r.path, e)}>
-      {#if h}<span class="pick" aria-hidden="true"></span>
-      {:else}<input type="checkbox" class="pick" checked={selected.has(r.path)} aria-label={t("content.selectItem", { name: r.title })} onclick={(e) => { e.stopPropagation(); select(r.path, e); }} />{/if}
+    <div class="item" class:off class:sel={selected.has(r.path)} onclick={(e) => rowClick(r.path, e)}>
+      <input type="checkbox" class="pick" checked={selected.has(r.path)} aria-label={t("content.selectItem", { name: r.title })} onclick={(e) => { e.stopPropagation(); select(r.path, e); }} />
       {#if icons[r.path]}<img class="cicon" src={icons[r.path]} alt="" loading="lazy" />
       {:else}<span class="cicon sym"><m3e-icon variant="rounded" name={kindIcon(r.kind)}></m3e-icon></span>{/if}
       {#if r.item}
         {@const i = r.item}
-        {@const u = h ? undefined : updateOf.get(ukey(i))}
+        {@const u = packRow ? undefined : updateOf.get(ukey(i))}
         {@const needed = deps.required_by[i.path] ?? []}
+        {@const other = partnerOf(i)}
         <div class="itext" title={needed.length ? t("content.requiredBy", { names: names(needed) }) : undefined}>
           <div>{i.title}</div>
           <div class="iver">
@@ -574,6 +566,8 @@
             {:else if i.dependency}<span class="tag">· {t("content.dependency")}</span>{/if}
             {#if i.kind === "datapack"}<span class="tag">· {t("kind.datapack")}</span>{/if}
             {#if off}<span class="tag">· {t("content.disabled")}</span>{/if}
+            {#if packRow && other && !inPack(other.path)}<span class="tag">· {t("content.pack.replacedBy", { version: other.version_name })}</span>
+            {:else if i.over_pack && other && inPack(other.path)}<span class="tag">· {t("content.pack.insteadOf", { version: other.version_name })}</span>{/if}
           </div>
         </div>
         {#if !i.project_id}
@@ -582,8 +576,8 @@
           <SourceBadges keys={[i.source]} />
         {/if}
         <span class="slot">
-          {#if h}
-            <span class="held-lock" title={t("content.pack.rowLocked")}><m3e-icon variant="rounded" name="lock"></m3e-icon></span>
+          {#if packRow}
+            <span class="held-lock" title={t("content.pack.updatesLocked")}><m3e-icon variant="rounded" name="lock"></m3e-icon></span>
           {:else if i.locked}
             <span class="locked" title={t("content.updatesLocked")}><m3e-icon variant="rounded" name="lock" filled></m3e-icon></span>
           {:else if u}
@@ -598,12 +592,12 @@
       {:else if r.file}
         {@const f = r.file}
         <div class="itext"><div>{r.title}</div><div class="iver">{f.path}{#if off}<span class="tag"> · {t("content.disabled")}</span>{/if}</div></div>
-        {#if inPack}
+        {#if packRow}
           <span class="src pack" title={t("content.packFileHint")}>{t("kind.modpack")}</span>
         {:else}
           <span class="src local" title={t("content.localFilesHint")}>{t("content.local")}</span>
         {/if}
-        <span class="slot">{#if h}<span class="held-lock" title={t("content.pack.rowLocked")}><m3e-icon variant="rounded" name="lock"></m3e-icon></span>{/if}</span>
+        <span class="slot"></span>
         <m3e-icon-button aria-label={t("content.moreFor", { name: f.name })} onclick={() => (menuFor = { local: f })}>
           <m3e-menu-trigger for="content-menu"><m3e-icon variant="rounded" name="more_horiz"></m3e-icon></m3e-menu-trigger>
         </m3e-icon-button>
@@ -614,12 +608,15 @@
   <m3e-menu id="content-menu">
     {#if menuFor?.item?.project_id}
       {@const it = menuFor.item}
-      <m3e-menu-item disabled={locked || menuHeld} title={menuHeld ? t("content.pack.rowLocked") : undefined} onclick={() => (versionsFor = it)}>
+      <m3e-menu-item disabled={locked} title={menuInPack ? t("content.pack.changeVersionHint") : undefined} onclick={() => (versionsFor = it)}>
         <m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>{t("content.changeVersion")}
       </m3e-menu-item>
-      <m3e-menu-item disabled={menuHeld} title={menuHeld ? t("content.pack.rowLocked") : undefined} onclick={() => toggleLock(it)}>
-        <m3e-icon variant="rounded" slot="icon" name={it.locked ? "lock_open" : "lock"}></m3e-icon>{it.locked ? t("content.unlockUpdates") : t("content.lockUpdates")}
-      </m3e-menu-item>
+      <!-- The modpack's own files follow the pack: no pin (one set before stays releasable). -->
+      {#if !menuInPack || it.locked}
+        <m3e-menu-item onclick={() => toggleLock(it)}>
+          <m3e-icon variant="rounded" slot="icon" name={it.locked ? "lock_open" : "lock"}></m3e-icon>{it.locked ? t("content.unlockUpdates") : t("content.lockUpdates")}
+        </m3e-menu-item>
+      {/if}
       <m3e-menu-item onclick={() => openUrl(projectPage(it.source, it.project_id))}>
         <m3e-icon variant="rounded" slot="icon" name="open_in_new"></m3e-icon>{t("content.openOn", { site: sourceName(it.source) })}
       </m3e-menu-item>
@@ -629,17 +626,12 @@
       <m3e-menu-item onclick={() => reveal(menuPath)}>
         <m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{showInFiles()}
       </m3e-menu-item>
-      <m3e-menu-item disabled={locked || menuHeld} title={menuHeld ? t("content.pack.rowLocked") : undefined} onclick={() => toggle(menuPath, title)}>
+      <m3e-menu-item disabled={locked} onclick={() => toggle(menuPath, title)}>
         <m3e-icon variant="rounded" slot="icon" name={isDisabled(menuPath) ? "toggle_on" : "toggle_off"}></m3e-icon>{isDisabled(menuPath) ? t("common.enable") : t("common.disable")}
       </m3e-menu-item>
-      <m3e-menu-item disabled={locked || menuHeld} title={menuHeld ? t("content.pack.rowLocked") : undefined} onclick={() => removePath(menuPath, title)}>
+      <m3e-menu-item disabled={locked || menuInPack} title={menuInPack ? t("content.pack.cantRemove") : undefined} onclick={() => removePath(menuPath, title)}>
         <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("common.remove")}
       </m3e-menu-item>
-      {#if menuHeld}
-        <m3e-menu-item onclick={() => (dialog = { type: "pack-unlock" })} disabled={locked}>
-          <m3e-icon variant="rounded" slot="icon" name="lock_open"></m3e-icon>{t("content.pack.unlockEllipsis")}
-        </m3e-menu-item>
-      {/if}
     {/if}
   </m3e-menu>
   <div class="logbar">
@@ -647,15 +639,15 @@
       <span class="status">{t("content.checkingUpdates")}</span>
     {:else if identifying}
       <span class="status">{t("content.lookingUp")}</span>
-    {:else if checked && unlockedUpdates === 0 && items.some((i) => i.project_id)}
+    {:else if checked && updateCount === 0 && items.some((i) => i.project_id)}
       <span class="status">{t("content.allUpToDate")}</span>
     {:else}
       <span class="status hint" title={t("content.selectHint", { key: modKey })}>{t("content.selectHint", { key: modKey })}</span>
     {/if}
-    {#if unlockedUpdates > 0}
+    {#if updateCount > 0}
       <m3e-button variant="filled" size="small" disabled={!!updating || locked} title={locked ? lockedHint : undefined} onclick={() => update()}>
         <m3e-icon variant="rounded" slot="icon" name={updating === "all" ? "progress_activity" : "upgrade"} class:spin={updating === "all"}></m3e-icon>
-        {updating === "all" ? t("content.updating") : t("content.updateAll", { n: unlockedUpdates })}
+        {updating === "all" ? t("content.updating") : t("content.updateAll", { n: updateCount })}
       </m3e-button>
     {:else if items.some((i) => i.project_id)}
       <m3e-button variant="text" size="small" disabled={checking} onclick={checkUpdates}><m3e-icon variant="rounded" slot="icon" name="refresh"></m3e-icon>{t("content.checkForUpdates")}</m3e-button>
@@ -684,7 +676,7 @@
 
 {#if versionsFor && versionsHit}
   {@const it = versionsFor}
-  <VersionsDialog hit={versionsHit} kind={it.kind} inst={instance} installed={new Set([`${it.source}:${it.version_id}`])}
+  <VersionsDialog hit={versionsHit} kind={it.kind} inst={instance} installed={new Set([it, partnerOf(it)].filter((x) => !!x).map((x) => `${x!.source}:${x!.version_id}`))}
     action={t("content.switch")} busyText={t("content.switching")} installedText={t("common.installed")}
     scope={t("content.scopeItem")}
     oninstall={(f) => switchVersion(it, f)} onclose={() => (versionsFor = null)} />
@@ -746,13 +738,14 @@
       <m3e-button variant="filled" onclick={() => (dialog = null)}>{t("common.done")}</m3e-button>
     {/snippet}
   </Prompt>
-{:else if dialog?.type === "pack-unlock"}
-  <Prompt icon="lock_open" title={t("content.pack.unlockQ")} onclose={() => (dialog = null)} onsubmit={() => setPackUnlocked(true)}>
-    <p>{t("content.pack.unlockText")}</p>
-    <p>{t("content.pack.unlockWarn")}</p>
+{:else if dialog?.type === "pack-restore"}
+  {@const d = dialog}
+  {@const turnOn = () => { dialog = null; setEnabled([d.path], true, d.title); }}
+  <Prompt icon="restore" title={t("content.pack.restoreQ", { title: d.title })} onclose={() => (dialog = null)} onsubmit={turnOn}>
+    <p>{t("content.pack.restoreText", { version: d.version })}</p>
     {#snippet actions()}
-      <m3e-button variant="text" onclick={() => (dialog = null)}>{t("common.cancel")}</m3e-button>
-      <m3e-button variant="filled" onclick={() => setPackUnlocked(true)}>{t("content.pack.unlock")}</m3e-button>
+      <m3e-button variant="text" onclick={() => (dialog = null)}>{t("content.keep")}</m3e-button>
+      <m3e-button variant="filled" onclick={turnOn}>{t("content.pack.restore")}</m3e-button>
     {/snippet}
   </Prompt>
 {/if}
@@ -794,7 +787,6 @@
     display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 8px; border-radius: 14px; font-size: 12px; font-weight: 600; --m3e-icon-size: 16px;
     background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
   }
-  .lockstate.unlocked { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .packnote { margin: 4px 12px 6px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
   .nolog.small { padding: 8px 14px; font-size: 13px; }
   .held-lock { color: var(--md-sys-color-secondary); display: grid; place-items: center; cursor: default; --m3e-icon-size: 20px; }

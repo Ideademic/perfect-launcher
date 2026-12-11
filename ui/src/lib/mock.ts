@@ -27,26 +27,27 @@ let instances: any[] = [
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
 const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "lithium-fabric-0.14.3.jar", kind: "mod", path: "mods/lithium-fabric-0.14.3.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }],
   "create-pack": [{ name: "cabab-tweaks.jar", kind: "mod", path: "mods/cabab-tweaks.jar" }, { name: "my-shortcuts.jar", kind: "mod", path: "mods/my-shortcuts.jar" }, { name: "Better Leaves.zip", kind: "resourcepack", path: "resourcepacks/Better Leaves.zip" }] };
-/** Mock of pack.json + pack-edit.json: what the create-pack instance's pack installed (by project, plus one file it didn't
- *  identify), and whether the person unlocked it for editing (see `modpack::pack_content_paths`). */
-const packFiles: Record<string, { projects: string[]; files: string[]; unlocked: boolean }> = {
-  "create-pack": { projects: ["328085", "245755", "283644", "238222", "407206", "226447"], files: ["mods/cabab-tweaks.jar"], unlocked: false },
+/** Mock of pack.json: what the create-pack instance's pack installed (by project, plus one file it didn't identify);
+ *  see `modpack::pack_content_paths`. The person's own copy of a pack project (`over_pack`) isn't the pack's. */
+const packFiles: Record<string, { projects: string[]; files: string[] }> = {
+  "create-pack": { projects: ["328085", "245755", "283644", "238222", "407206", "226447"], files: ["mods/cabab-tweaks.jar"] },
 };
 function packPaths(id: string): string[] {
   const p = packFiles[id];
   if (!p) return [];
   const strip = (s: string) => s.replace(/\.disabled$/, "");
-  return [...(content[id] ?? []).filter((c) => p.projects.includes(c.project_id)).map((c) => c.path),
+  return [...(content[id] ?? []).filter((c) => p.projects.includes(c.project_id) && !c.over_pack).map((c) => c.path),
     ...(localFiles[id] ?? []).filter((f) => p.files.includes(strip(f.path))).map((f) => f.path)];
 }
-const lockedPack = (id: string) => new Set(packFiles[id]?.unlocked ? [] : packPaths(id));
-function packGuard(id: string, paths: string[]) {
-  const locked = lockedPack(id);
-  if (paths.some((p) => locked.has(p))) throw "That's part of the modpack, which is locked. Unlock the modpack's content first (Content → Modpack content → Unlock).";
+const packSet = (id: string) => new Set(packPaths(id));
+/** Mock of modpack::check_removable. */
+function removeGuard(id: string, paths: string[]) {
+  const pack = packSet(id);
+  if (paths.some((p) => pack.has(p))) throw "That came with the modpack, so it can't be removed. Disable it instead.";
 }
-/** Mock: a newer version for anything whose version_id is still "v". */
-const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && !lockedPack(id).has(c.path) && c.project_id && c.version_id === "v")
-  .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
+/** Mock: a newer version for anything whose version_id is still "v" (never the pack's own files). */
+const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && !packSet(id).has(c.path) && c.project_id && c.version_id === "v")
+  .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1`, kind: c.kind }));
 const running = new Set<string>();
 /** Between Play and the game starting; like `starting` in lib.rs. */
 const starting = new Set<string>();
@@ -81,10 +82,12 @@ const content: Record<string, any[]> = { survival: [
   { source: "curseforge", project_id: "328085", version_id: "v2", version_name: "create-1.20.1-0.5.1.j", title: "Create", kind: "mod", path: "mods/create-1.20.1-0.5.1.j.jar", dependency: false, locked: false, requires: [] },
   { source: "curseforge", project_id: "245755", version_id: "v2", version_name: "waystones-forge-1.20-14.1.6", title: "Waystones", kind: "mod", path: "mods/waystones.jar", dependency: false, locked: true, requires: ["283644"] },
   { source: "curseforge", project_id: "283644", version_id: "v2", version_name: "balm-forge-1.20.1-7.3.9", title: "Balm", kind: "mod", path: "mods/balm.jar", dependency: false, locked: false, requires: [] },
-  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "jei-1.20.1-forge-15.3.0.4", title: "Just Enough Items", kind: "mod", path: "mods/jei-1.20.1-forge-15.3.0.4.jar", dependency: false, locked: false, requires: [] },
+  // The pack's JEI, off since the person installed a newer one themselves (below).
+  { source: "curseforge", project_id: "238222", version_id: "v2", version_name: "jei-1.20.1-forge-15.3.0.4", title: "Just Enough Items", kind: "mod", path: "mods/jei-1.20.1-forge-15.3.0.4.jar.disabled", dependency: false, locked: false, requires: [] },
   { source: "curseforge", project_id: "407206", version_id: "v2", version_name: "createaddition-1.20.1-1.2.4", title: "Create Crafts & Additions", kind: "mod", path: "mods/createaddition-1.20.1-1.2.4.jar.disabled", dependency: false, locked: false, requires: ["328085"] },
   { source: "curseforge", project_id: "226447", version_id: "v2", version_name: "Default Dark Mode 1.20", title: "Default Dark Mode", kind: "resourcepack", path: "resourcepacks/DefaultDarkMode.zip", dependency: false, locked: false, requires: [] },
   // The person's own, added after the pack.
+  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "jei-1.20.1-forge-15.8.2.24", title: "Just Enough Items", kind: "mod", path: "mods/jei-1.20.1-forge-15.8.2.24.jar", dependency: false, locked: false, requires: [], over_pack: true },
   { source: "curseforge", project_id: "324717", version_id: "v", version_name: "Jade-1.20.1-forge-11.8.0", title: "Jade", kind: "mod", path: "mods/Jade-1.20.1-forge-11.8.0.jar", dependency: false, locked: false, requires: [] },
 ] };
 /** Mock: the pack the create-pack instance came from, and its versions (newest first). */
@@ -388,30 +391,45 @@ const handlers: Record<string, (a: any) => unknown> = {
   update_content: async ({ id, source, project }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1000));
     const updated = pendingUpdates(id).filter((u) => !project || (u.source === source && u.project_id === project));
-    for (const u of updated) { const c = content[id].find((c) => c.source === u.source && c.project_id === u.project_id); c.version_id = "v2"; c.version_name = u.latest; }
+    const pack = packSet(id);
+    for (const u of updated) { const c = content[id].find((c) => c.source === u.source && c.project_id === u.project_id && !pack.has(c.path)); c.version_id = "v2"; c.version_name = u.latest; }
     return { updated, notices: [], manual: [] };
   },
-  set_content_locked: ({ id, source, project, locked }) => { const c = (content[id] ?? []).find((c) => c.source === source && c.project_id === project); if (c) c.locked = locked; },
+  set_content_locked: ({ id, source, project, locked }) => {
+    // Like Manifest::set_locked: beside a pack's file, only the person's own copy.
+    const same = (content[id] ?? []).filter((c) => c.source === source && c.project_id === project);
+    const ownOnly = same.some((c) => c.over_pack);
+    for (const c of same) if (!ownOnly || c.over_pack) c.locked = locked;
+  },
   install_content: async ({ id, source, project, title, kind, version, others }) => { contentUnlocked(id);
-    packGuard(id, (content[id] ?? []).filter((c) => c.kind === kind && [{ source, id: project }, ...(others ?? [])].some((g: any) => g.source === c.source && g.id === c.project_id)).map((c) => c.path));
-    await new Promise((r) => setTimeout(r, 1200));
     // Replace this project (as this kind, like Manifest::find_installed: a data pack never
     // replaces the same project's mod), and the same project from the other platform.
     const sameKind = (c: any) => c.kind === kind || (kind !== "datapack" && c.kind !== "datapack");
     const gone = [{ source, id: project }, ...(others ?? [])];
-    content[id] = (content[id] ?? []).filter((c) => !(sameKind(c) && gone.some((g) => g.source === c.source && g.id === c.project_id)));
+    const hit = (c: any) => sameKind(c) && gone.some((g) => g.source === c.source && g.id === c.project_id);
+    // The modpack's own files stay (disabled); the version picked becomes the person's own beside them (`over_pack`).
+    const pack = new Set((content[id] ?? []).filter((c) => packSet(id).has(c.path)));
+    const theirs = [...pack].find((c) => hit(c) && c.source === source && c.project_id === project);
+    if (theirs && version && theirs.version_id === version) throw `That's the version of ${title} the modpack already has.`;
+    await new Promise((r) => setTimeout(r, 1200));
+    const before = (content[id] ?? []).find((c) => hit(c) && !pack.has(c));
+    for (const c of pack) if (hit(c) && !c.path.endsWith(".disabled")) c.path += ".disabled";
+    content[id] = (content[id] ?? []).filter((c) => !hit(c) || pack.has(c));
     const folder = ({ mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" } as Record<string, string>)[kind] ?? "mods";
-    content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind, path: `${folder}/${project}.${kind === "mod" ? "jar" : "zip"}`, dependency: false, locked: false, requires: [] });
+    content[id].push({ source, project_id: project, version_id: version ?? "v", version_name: version ?? "latest", title, kind,
+      path: `${folder}/${project}-${version ?? "latest"}.${kind === "mod" ? "jar" : "zip"}`, dependency: false, locked: !!before?.locked, requires: [],
+      ...(theirs || before?.over_pack ? { over_pack: true } : {}) });
     return [];
   },
   content_deps: ({ id }) => {
     const items = content[id] ?? [];
     const required_by: Record<string, string[]> = {};
     for (const i of items) { const by = items.filter((o) => needs(o, i)).map((o) => o.title); if (by.length) required_by[i.path] = by; }
-    return { required_by, orphans: structuredClone(orphans(items)) };
+    const pack = packSet(id);
+    return { required_by, orphans: structuredClone(orphans(items).filter((o) => !pack.has(o.path))) };
   },
-  content_orphans: ({ id, source, requires }) => structuredClone(orphansOf(content[id] ?? [], source, requires)),
-  remove_content_files: ({ id, paths }) => { contentUnlocked(id); packGuard(id, paths);
+  content_orphans: ({ id, source, requires }) => { const pack = packSet(id); return structuredClone(orphansOf(content[id] ?? [], source, requires).filter((o) => !pack.has(o.path))); },
+  remove_content_files: ({ id, paths }) => { contentUnlocked(id); removeGuard(id, paths);
     content[id] = (content[id] ?? []).filter((c) => !paths.includes(c.path));
     localFiles[id] = (localFiles[id] ?? []).filter((f) => !paths.includes(f.path));
   },
@@ -461,8 +479,7 @@ const handlers: Record<string, (a: any) => unknown> = {
       latest: cur > 0 ? structuredClone(packVersions[0]) : null, recorded: true,
     };
   },
-  pack_content: async ({ id }) => ({ paths: packPaths(id), unlocked: !!packFiles[id]?.unlocked, recorded: !!packFiles[id] }),
-  set_pack_content_unlocked: async ({ id, unlocked }) => { if (packFiles[id]) packFiles[id].unlocked = unlocked; },
+  pack_content: async ({ id }) => ({ paths: packPaths(id), recorded: !!packFiles[id] }),
   update_pack: async ({ id, version }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1500));
     const inst = instances.find((i) => i.id === id);
@@ -474,18 +491,30 @@ const handlers: Record<string, (a: any) => unknown> = {
       kept_changes: ["config/create-client.toml", "options.txt"], locked: ["Waystones"], notes: [], manual: [],
     };
   },
-  set_content_enabled: ({ id, path, enabled }) => { contentUnlocked(id); packGuard(id, [path]);
+  set_content_enabled: ({ id, path, enabled }) => { contentUnlocked(id);
     const np = enabled ? path.replace(/\.disabled$/, "") : `${path}.disabled`;
+    const item = (content[id] ?? []).find((c) => c.path === path);
     for (const c of content[id] ?? []) if (c.path === path) c.path = np;
+    // Like Manifest::set_enabled: turning on one of a pair (the pack's file, the person's version) turns the other off.
+    if (enabled && item?.project_id) for (const o of content[id]) {
+      if (o !== item && o.source === item.source && o.project_id === item.project_id && o.kind === item.kind && !o.path.endsWith(".disabled")) o.path += ".disabled";
+    }
     for (const f of localFiles[id] ?? []) if (f.path === path) { f.path = np; f.name = np.split("/").pop()!; }
     return np;
   },
-  remove_content_file: ({ id, path }) => { contentUnlocked(id); packGuard(id, [path]);
+  remove_content_file: ({ id, path }) => { contentUnlocked(id); removeGuard(id, [path]);
     content[id] = (content[id] ?? []).filter((c) => c.path !== path);
     localFiles[id] = (localFiles[id] ?? []).filter((f) => f.path !== path);
   },
   content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
-  remove_content: ({ id, source, project }) => { contentUnlocked(id); packGuard(id, (content[id] ?? []).filter((c) => c.source === source && c.project_id === project).map((c) => c.path)); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
+  remove_content: ({ id, source, project }) => { contentUnlocked(id);
+    // Like Content::remove: the person's own copy; the modpack's file can't be removed.
+    const pack = packSet(id);
+    const same = (c: any) => c.source === source && c.project_id === project;
+    const own = (content[id] ?? []).find((c) => same(c) && !pack.has(c.path));
+    if (!own && (content[id] ?? []).some(same)) removeGuard(id, (content[id] ?? []).filter(same).map((c) => c.path));
+    content[id] = (content[id] ?? []).filter((c) => c !== own);
+  },
   // Fake pack bytes: a recognisable header, then filler, so P2P can be tried between two tabs.
   retarget_plan: async ({ id, minecraft, loader }) => { await new Promise((r) => setTimeout(r, 900)); return retargetPlan(id, minecraft, loader); },
   retarget_apply: async ({ id, minecraft, loader, options }) => {

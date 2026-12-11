@@ -166,7 +166,7 @@ impl Content {
                     source: f.source, project_id: f.project, version_id: f.version, version_name: f.version_name,
                     title: if f.title.is_empty() { old.as_ref().map(|o| o.title.clone()).unwrap_or_else(|| file_title(rel)) } else { f.title },
                     kind: *kind, path: rel.clone(), dependency: old.as_ref().is_some_and(|o| o.dependency),
-                    locked: old.as_ref().is_some_and(|o| o.locked), icon: None, requires: f.requires,
+                    locked: old.as_ref().is_some_and(|o| o.locked), icon: None, requires: f.requires, over_pack: false,
                 };
                 m.put(item.clone());
                 out.items.push(item);

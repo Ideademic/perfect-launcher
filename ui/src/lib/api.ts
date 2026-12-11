@@ -137,7 +137,9 @@ export interface VersionPage {
 /** `has_more`: a source has results after this page. */
 export interface SearchResults { hits: Hit[]; total: number; has_more: boolean; notices: string[] }
 /** `requires`: project ids (on `source`) the installed version needs. */
-export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null; requires: string[] }
+export interface InstalledItem { source: Source; project_id: string; version_id: string; version_name: string; title: string; kind: Kind; path: string; dependency: boolean; locked: boolean; icon?: string | null; requires: string[];
+  /** The person's own version of a project the instance's modpack also has: the pack's file stays beside it, disabled. */
+  over_pack?: boolean }
 export interface LocalFile { name: string; kind: Kind; path: string }
 export interface ContentList { items: InstalledItem[]; local: LocalFile[]; pending: Pending[] }
 export interface Update { source: Source; project_id: string; title: string; current: string; latest: string; kind?: Kind }
@@ -148,9 +150,9 @@ export interface PackStatus {
   source: Source; project: string; title: string; icon: string | null; url: string;
   current_id: string | null; current: string; latest: FileRef | null; recorded: boolean;
 }
-/** What a modpack instance's pack installed (current content paths, ".disabled" included) and whether the person unlocked it
- *  for editing; `recorded` is false for instances imported before the launcher kept a list of the pack's files. */
-export interface PackContent { paths: string[]; unlocked: boolean; recorded: boolean }
+/** What a modpack instance's pack installed (current content paths, ".disabled" included): it updates with the pack only and
+ *  can be disabled but not removed. `recorded` is false for instances imported before the launcher kept a list of the pack's files. */
+export interface PackContent { paths: string[]; recorded: boolean }
 /** What a pack update did. `kept_changes`: config files the person edited, left alone. */
 export interface PackUpdateResult {
   instance: Instance; from: string; to: string; changed: number; removed: string[]; kept_changes: string[];
@@ -495,9 +497,8 @@ export const api = {
   packStatus: (id: string) => invoke<PackStatus | null>("pack_status", { id }),
   /** Move to `version` of the pack (the newest fitting one when null); older versions downgrade. */
   updatePack: (id: string, version: string | null = null) => invoke<PackUpdateResult>("update_pack", { id, version }),
-  /** The pack's content in a modpack instance, locked (no remove, disable, update or version change) until unlocked. */
+  /** The pack's own content in a modpack instance (no single updates, no removing; another version goes beside it). */
   packContent: (id: string) => invoke<PackContent>("pack_content", { id }),
-  setPackContentUnlocked: (id: string, unlocked: boolean) => invoke<void>("set_pack_content_unlocked", { id, unlocked }),
 
   // Settings → Sources (src-tauri/src/sources_cmds.rs). The list order is the priority order.
   listSources: () => invoke<SourceInfo[]>("list_sources"),

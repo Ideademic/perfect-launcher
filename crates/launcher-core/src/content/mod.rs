@@ -257,6 +257,11 @@ pub struct Installed {
     /// another source are "<source key>:<id>" ("modrinth:P7dR8mSH").
     #[serde(default)]
     pub requires: Vec<String>,
+    /// The person's own copy of a project the instance's modpack also has
+    /// (they installed another version of it): the pack's file stays beside
+    /// it, disabled, so the two are one entry each for the same project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub over_pack: bool,
 }
 
 /// A disabled file keeps its name with ".disabled" on the end, like Modrinth's app.
@@ -346,10 +351,33 @@ impl Manifest {
     /// replaces: one of the same kind, else (unless installing a data pack)
     /// one of any kind, so updates keep an item's kind. A data pack never
     /// replaces the same project's mod jar or the other way round.
+    /// When the person has their own copy beside the modpack's, it's theirs.
     pub(crate) fn find_installed(&self, source: &Source, project: &str, kind: Kind) -> Option<usize> {
         let same = |i: &Installed| &i.source == source && i.project_id == project;
-        self.items.iter().position(|i| same(i) && i.kind == kind)
-            .or_else(|| self.items.iter().position(|i| same(i) && kind != Kind::DataPack && i.kind != Kind::DataPack))
+        self.best(|i| same(i) && i.kind == kind)
+            .or_else(|| self.best(|i| same(i) && kind != Kind::DataPack && i.kind != Kind::DataPack))
+    }
+
+    /// The first item matching `f`, preferring the person's own copy of a pack item.
+    fn best(&self, f: impl Fn(&Installed) -> bool) -> Option<usize> {
+        let mut first = None;
+        for (n, i) in self.items.iter().enumerate().filter(|(_, i)| f(i)) {
+            if i.over_pack { return Some(n); }
+            first.get_or_insert(n);
+        }
+        first
+    }
+
+    /// The other entry for the same project and kind as the item at `path`:
+    /// a modpack's file and the person's own version of it.
+    pub fn partner(&self, path: &str) -> Option<&Installed> {
+        let item = self.items.iter().find(|i| i.path == path).filter(|i| !i.project_id.is_empty())?;
+        self.items.iter().find(|o| o.path != item.path && o.source == item.source && o.project_id == item.project_id && o.kind == item.kind)
+    }
+
+    /// Paths of modpack files the person replaced with their own version (kept, disabled).
+    pub fn shadowed(&self) -> HashSet<String> {
+        self.items.iter().filter(|i| !i.over_pack && self.partner(&i.path).is_some_and(|o| o.over_pack)).map(|i| i.path.clone()).collect()
     }
 
     /// Whether enabled item `o` requires `item` (on its own source, or named
@@ -363,6 +391,8 @@ impl Manifest {
     /// or disabling it would break them.
     pub fn dependents(&self, path: &str) -> Vec<&Installed> {
         let Some(item) = self.items.iter().find(|i| i.path == path) else { return vec![] };
+        // The other copy (the pack's or the person's) still provides it.
+        if self.partner(path).is_some_and(|o| !is_disabled(&o.path)) { return vec![]; }
         self.items.iter().filter(|o| Self::needs(o, item)).collect()
     }
 
@@ -420,15 +450,30 @@ impl Manifest {
         out
     }
 
+    /// Pin (or release) a project's version. With the person's own copy beside
+    /// a modpack's file, only theirs: the pack's file follows the pack.
     pub fn set_locked(paths: &Paths, inst: &Instance, source: &Source, project: &str, locked: bool) -> Result<()> {
         let mut m = Self::load(paths, inst);
-        for i in m.items.iter_mut().filter(|i| &i.source == source && i.project_id == project) { i.locked = locked; }
+        let same = |i: &Installed| &i.source == source && i.project_id == project;
+        let own_only = m.items.iter().any(|i| same(i) && i.over_pack);
+        for i in m.items.iter_mut().filter(|i| same(i) && (!own_only || i.over_pack)) { i.locked = locked; }
         m.save(paths, inst)
     }
 
     /// Enable or disable a content file (tracked or local) by adding or
-    /// removing ".disabled". Returns its new path.
+    /// removing ".disabled". Returns its new path. Enabling one of a pair (a
+    /// modpack's file and the person's own version) disables the other, so
+    /// two versions of a mod are never on together.
     pub fn set_enabled(paths: &Paths, inst: &Instance, path: &str, enabled: bool) -> Result<String> {
+        let new = Self::rename_enabled(paths, inst, path, enabled)?;
+        if enabled
+            && let Some(other) = Self::load(paths, inst).partner(&new).filter(|o| !is_disabled(&o.path)).map(|o| o.path.clone()) {
+                Self::rename_enabled(paths, inst, &other, false)?;
+            }
+        Ok(new)
+    }
+
+    fn rename_enabled(paths: &Paths, inst: &Instance, path: &str, enabled: bool) -> Result<String> {
         check_content_path(path)?;
         if is_disabled(path) != enabled { return Ok(path.to_string()); }
         let new = if enabled { path.trim_end_matches(".disabled").to_string() } else { format!("{path}.disabled") };
@@ -610,6 +655,8 @@ struct Planned {
     old: Option<Installed>,
     /// Where it was downloaded to; None when it must be downloaded by hand.
     staged: Option<std::path::PathBuf>,
+    /// The modpack's file of this project, kept but disabled once this one is in.
+    shadow: Option<String>,
     filename: String,
 }
 
@@ -780,6 +827,8 @@ impl Content {
 
     async fn install_many_inner(&self, paths: &Paths, inst: &Instance, source: &Source, roots: Vec<Root>, kind: Kind, replace: &[ProjectRef]) -> Result<ManyResult> {
         let mut manifest = Manifest::load(paths, inst);
+        // A modpack's own files: another version of one goes in beside it (see `Installed::over_pack`).
+        let pack = modpack::pack_paths(paths, inst);
         let mut out = ManyResult::default();
         let forced: HashSet<String> = roots.iter().map(|r| r.0.clone()).collect();
         // A root's dependencies are mods when it's a mod; otherwise their own kind is looked up
@@ -826,6 +875,20 @@ impl Content {
             };
             if loose_dep && manifest.items.iter().any(|i| &i.source != source && file_base(&i.path) == f.filename) { continue; }
             let old = old.map(|o| manifest.items[o].clone());
+            // The modpack's file of this project (another version of it is the person's own).
+            let pack_file = manifest.items.iter()
+                .find(|i| pack.contains(&i.path) && &i.source == source && i.project_id == pid && i.kind == kind_here);
+            if let Some(pf) = pack_file && file_base(&pf.path) == f.filename {
+                return Err(Error::Other(if old.as_ref().is_some_and(|o| o.path == pf.path) {
+                    format!("That's the version of {ptitle} the modpack already has.")
+                } else {
+                    format!("That's the version of {ptitle} that came with the modpack. Remove your copy and turn the modpack's back on instead.")
+                }));
+            }
+            let (old, shadow) = match old {
+                Some(o) if pack.contains(&o.path) => (None, Some(o)),
+                o => (o, None),
+            };
             // The new version keeps the old one's lock, icon and whether it was disabled.
             let disabled = old.as_ref().is_some_and(|o| is_disabled(&o.path));
             let rel = format!("{}/{}{}", kind_here.folder(), f.filename, if disabled { ".disabled" } else { "" });
@@ -844,18 +907,25 @@ impl Content {
             let item = Installed {
                 source: source.clone(), project_id: pid.clone(), version_id: f.version_id.clone(), version_name: f.version_name.clone(),
                 title: ptitle.clone(), kind: kind_here, path: rel, dependency: is_dep,
-                locked: old.as_ref().is_some_and(|o| o.locked), icon: old.as_ref().and_then(|o| o.icon.clone()), requires: f.requires(),
+                locked: old.as_ref().is_some_and(|o| o.locked), icon: old.as_ref().or(shadow.as_ref()).and_then(|o| o.icon.clone()), requires: f.requires(),
+                over_pack: shadow.is_some() || old.as_ref().is_some_and(|o| o.over_pack),
             };
-            plans.push(Planned { item, old, staged, filename: f.filename.clone() });
+            plans.push(Planned { item, old, staged, shadow: shadow.map(|s| s.path), filename: f.filename.clone() });
             for d in &f.required_deps { queue.push(((d.clone(), d.clone(), true, None), dep_kind)); }
             for d in &f.external_deps { if !external.contains(d) { external.push(d.clone()); } }
         }
         place(&self.http, &game_dir, &mut manifest, plans, jobs, &staging).await?;
+        // (A pack file disabled above is still the pack's.)
+        let in_pack = |p: &str| pack.contains(p) || pack.contains(p.trim_end_matches(".disabled"));
         for r in replace {
-            let Some(n) = manifest.items.iter().position(|i| i.source == r.source && i.project_id == r.id) else { continue };
-            let old = manifest.items.remove(n);
-            // Sources often serve the same file name: keep the new one.
-            if !manifest.items.iter().any(|i| i.path == old.path) { let _ = std::fs::remove_file(game_dir.join(&old.path)); }
+            while let Some(n) = manifest.items.iter().position(|i| i.source == r.source && i.project_id == r.id && !in_pack(&i.path)) {
+                let old = manifest.items.remove(n);
+                // Sources often serve the same file name: keep the new one.
+                if !manifest.items.iter().any(|i| i.path == old.path) { let _ = std::fs::remove_file(game_dir.join(&old.path)); }
+            }
+            // A modpack's file from there stays, disabled.
+            let theirs: Vec<String> = manifest.items.iter().filter(|i| i.source == r.source && i.project_id == r.id && in_pack(&i.path)).map(|i| i.path.clone()).collect();
+            for p in theirs { disable_in_place(&game_dir, &mut manifest, &p)?; }
         }
         // Fill in titles for dependencies we only knew by id.
         for item in manifest.items.iter_mut().filter(|i| i.dependency && i.title == i.project_id) {
@@ -878,12 +948,12 @@ impl Content {
         Ok(out)
     }
 
-    /// Newer versions of everything installed that isn't locked.
+    /// Newer versions of everything installed that isn't locked (or a modpack's own file).
     pub async fn check_updates(&self, paths: &Paths, inst: &Instance) -> UpdateCheck {
         let mut manifest = Manifest::load(paths, inst);
         if identify_modrinth(&self.http, &mut manifest, &inst.game_dir(paths)).await { let _ = manifest.save(paths, inst); }
-        // A modpack's content is held too until the person unlocks it (see `modpack::locked_pack_paths`).
-        let pack = modpack::locked_pack_paths(paths, inst);
+        // A modpack's own files update with the pack, never one by one (see `modpack::pack_paths`).
+        let pack = modpack::pack_paths(paths, inst);
         let held = |i: &Installed| i.locked || pack.contains(&i.path);
         // Locked items aren't updated, but are looked at once to learn what they require.
         let items: Vec<(usize, &Installed)> = manifest.items.iter().enumerate()
@@ -935,13 +1005,14 @@ impl Content {
             check.notices.clear();
         }
         let manifest = Manifest::load(paths, inst);
+        let pack = modpack::pack_paths(paths, inst);
         let mut manual = vec![];
         let sources: std::collections::BTreeSet<Source> = check.updates.iter().map(|u| u.source.clone()).collect();
         // Per kind, since a project can be installed both as a mod and as a data pack.
         for source in &sources {
             for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
                 let roots: Vec<_> = check.updates.iter().filter(|u| &u.source == source && u.kind == kind).filter_map(|u| {
-                    let item = manifest.items.iter().find(|i| &i.source == source && i.project_id == u.project_id && i.kind == kind)?;
+                    let item = manifest.items.iter().find(|i| &i.source == source && i.project_id == u.project_id && i.kind == kind && !pack.contains(&i.path))?;
                     Some((item.project_id.clone(), item.title.clone(), item.dependency, None))
                 }).collect();
                 if roots.is_empty() { continue; }
@@ -979,9 +1050,15 @@ impl Content {
         }
     }
 
+    /// Remove a project: the person's own copy when the modpack has one too;
+    /// the modpack's own files can't be removed (only disabled).
     pub fn remove(&self, paths: &Paths, inst: &Instance, source: &Source, project: &str) -> Result<()> {
         let mut m = Manifest::load(paths, inst);
-        if let Some(i) = m.items.iter().position(|i| &i.source == source && i.project_id == project) {
+        let pack = modpack::pack_paths(paths, inst);
+        let same = |i: &Installed| &i.source == source && i.project_id == project;
+        let own = m.items.iter().position(|i| same(i) && !pack.contains(&i.path));
+        if own.is_none() && m.items.iter().any(|i| same(i) && pack.contains(&i.path)) { return Err(Error::Other(modpack::CANT_REMOVE.into())); }
+        if let Some(i) = own {
             crate::recycle::remove(&inst.game_dir(paths).join(&m.items[i].path))?;
             m.items.remove(i);
         }
@@ -1001,9 +1078,10 @@ async fn place(http: &Http, game_dir: &std::path::Path, manifest: &mut Manifest,
     let r = (|| {
         for p in plans {
             let Some(staged) = p.staged else {
-                if p.old.is_none() { manifest.put(p.item); }
+                if p.old.is_none() && p.shadow.is_none() { manifest.put(p.item); }
                 continue;
             };
+            if let Some(sp) = &p.shadow { disable_in_place(game_dir, manifest, sp)?; }
             if let Some(old) = &p.old {
                 let _ = std::fs::remove_file(game_dir.join(&old.path));
                 manifest.items.retain(|i| !(i.source == old.source && i.project_id == old.project_id && i.path == old.path));
@@ -1023,6 +1101,18 @@ async fn place(http: &Http, game_dir: &std::path::Path, manifest: &mut Manifest,
     })();
     cleanup();
     r
+}
+
+/// Disable the content file at `path` (a modpack's file the person replaced) and its entry.
+fn disable_in_place(game_dir: &std::path::Path, manifest: &mut Manifest, path: &str) -> Result<()> {
+    if is_disabled(path) { return Ok(()); }
+    let off = format!("{path}.disabled");
+    if game_dir.join(path).exists() {
+        if game_dir.join(&off).exists() { let _ = std::fs::remove_file(game_dir.join(&off)); }
+        std::fs::rename(game_dir.join(path), game_dir.join(&off)).at(game_dir.join(path))?;
+    }
+    for i in manifest.items.iter_mut().filter(|i| i.path == path) { i.path = off.clone(); }
+    Ok(())
 }
 
 pub(crate) fn loader_slug(k: LoaderKind) -> Option<&'static str> {
@@ -1181,7 +1271,7 @@ mod tests {
 
     fn dep_item(path: &str, project: &str, dependency: bool, requires: &[&str]) -> Installed {
         Installed { source: MR, project_id: project.into(), version_id: "v".into(), version_name: "1".into(), title: project.into(),
-            kind: Kind::of_path(path), path: path.into(), dependency, locked: false, icon: None, requires: requires.iter().map(|s| s.to_string()).collect() }
+            kind: Kind::of_path(path), path: path.into(), dependency, locked: false, icon: None, requires: requires.iter().map(|s| s.to_string()).collect(), over_pack: false }
     }
 
     #[test]
@@ -1242,7 +1332,7 @@ mod tests {
         std::fs::write(game.join("mods/local.jar"), b"x").unwrap();
         Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
-            title: "A".into(), kind: Kind::Mod, path: "mods/a.jar".into(), dependency: true, locked: false, icon: None, requires: vec![],
+            title: "A".into(), kind: Kind::Mod, path: "mods/a.jar".into(), dependency: true, locked: false, icon: None, requires: vec![], over_pack: false,
         }] }.save(&paths, &inst).unwrap();
         assert_eq!(Manifest::set_enabled(&paths, &inst, "mods/a.jar", false).unwrap(), "mods/a.jar.disabled");
         assert!(game.join("mods/a.jar.disabled").exists());
@@ -1257,6 +1347,42 @@ mod tests {
         for bad in ["../x", "mods/../../x", "saves/w", "mods/", "mods/a/b"] {
             assert!(Manifest::remove_path(&paths, &inst, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_pack_file_and_the_persons_own_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let inst = Instance::new(&paths, "T", "1.21.4", Loader { kind: LoaderKind::Fabric, version: None });
+        let game = inst.game_dir(&paths);
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        for f in ["mods/x-1.jar.disabled", "mods/x-2.jar", "mods/user.jar"] { std::fs::write(game.join(f), b"x").unwrap(); }
+        let mut m = Manifest { items: vec![
+            dep_item("mods/x-1.jar.disabled", "x", false, &[]),
+            Installed { over_pack: true, ..dep_item("mods/x-2.jar", "x", false, &[]) },
+            dep_item("mods/user.jar", "user", false, &["x"]),
+        ] };
+        // Installs and updates go to the person's copy.
+        assert_eq!(m.find_installed(&MR, "x", Kind::Mod), Some(1));
+        assert_eq!(m.partner("mods/x-2.jar").map(|i| i.path.as_str()), Some("mods/x-1.jar.disabled"));
+        assert_eq!(m.shadowed(), HashSet::from(["mods/x-1.jar.disabled".to_string()]));
+        // Removing the disabled pack copy breaks nothing; their copy is what's needed.
+        assert!(m.dependents("mods/x-1.jar.disabled").is_empty());
+        assert_eq!(m.dependents("mods/x-2.jar").len(), 1);
+        m.items[0].path = "mods/x-1.jar".into();
+        // With both on, neither is needed on its own.
+        assert!(m.dependents("mods/x-2.jar").is_empty());
+        m.items[0].path = "mods/x-1.jar.disabled".into();
+        m.save(&paths, &inst).unwrap();
+        // "Lock updates" pins only their copy.
+        Manifest::set_locked(&paths, &inst, &MR, "x", true).unwrap();
+        let locked: Vec<bool> = Manifest::load(&paths, &inst).items.iter().map(|i| i.locked).collect();
+        assert_eq!(locked, [false, true, false]);
+        // Turning the pack's back on turns theirs off: never two versions at once.
+        assert_eq!(Manifest::set_enabled(&paths, &inst, "mods/x-1.jar.disabled", true).unwrap(), "mods/x-1.jar");
+        assert!(game.join("mods/x-1.jar").exists() && game.join("mods/x-2.jar.disabled").exists());
+        let paths_now: Vec<String> = Manifest::load(&paths, &inst).items.into_iter().map(|i| i.path).collect();
+        assert_eq!(paths_now, ["mods/x-1.jar", "mods/x-2.jar.disabled", "mods/user.jar"]);
     }
 
     /// A tiny HTTP server for tests: path -> body (unknown paths answer empty).
@@ -1282,7 +1408,7 @@ mod tests {
     fn planned(path: &str, old: Option<&Installed>, staged: Option<std::path::PathBuf>) -> Planned {
         let mut item = dep_item(path, "P", false, &[]);
         item.version_id = "new".into();
-        Planned { item, old: old.cloned(), staged, filename: path.rsplit('/').next().unwrap().into() }
+        Planned { item, old: old.cloned(), staged, shadow: None, filename: path.rsplit('/').next().unwrap().into() }
     }
 
     #[tokio::test]
@@ -1363,7 +1489,7 @@ mod tests {
         std::fs::create_dir_all(game.join("resourcepacks/Folder Pack")).unwrap();
         let m = Manifest { items: vec![Installed {
             source: Source::Modrinth, project_id: "P".into(), version_id: "V".into(), version_name: "1".into(),
-            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true, icon: None, requires: vec![],
+            title: "Tracked".into(), kind: Kind::Mod, path: "mods/tracked.jar".into(), dependency: false, locked: true, icon: None, requires: vec![], over_pack: false,
         }] };
         let names: Vec<String> = m.local_files(&paths, &inst).into_iter().map(|f| f.path).collect();
         assert_eq!(names, ["resourcepacks/Folder Pack", "mods/mine.jar", "resourcepacks/pack.zip"]);

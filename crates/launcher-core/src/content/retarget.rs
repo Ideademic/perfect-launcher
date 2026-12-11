@@ -142,6 +142,8 @@ pub fn fits(f: &FileRef, kind: Kind, target: &Target) -> bool {
 /// returned for each tracked project.
 pub fn classify(items: &[Installed], local: &[LocalFile], found: &Found, target: &Target) -> Vec<PlanItem> {
     let vanilla = target.loader.kind == LoaderKind::Vanilla;
+    // A modpack's file the person replaced with their own version: theirs moves, the pack's stays off.
+    let shadowed = Manifest { items: items.to_vec() }.shadowed();
     let mut out = vec![];
     for i in items {
         let mut p = PlanItem {
@@ -152,6 +154,9 @@ pub fn classify(items: &[Installed], local: &[LocalFile], found: &Found, target:
         };
         if i.project_id.is_empty() {
             p.note = Some("Came with a modpack and couldn't be identified, so it's left as it is.".into());
+        } else if shadowed.contains(&i.path) {
+            p.action = Action::Disable;
+            p.note = Some("The modpack's copy, which your own version replaced. It stays disabled.".into());
         } else if vanilla && i.kind == Kind::Mod {
             p.action = Action::Disable;
             p.note = Some("Vanilla Minecraft can't load mods.".into());
@@ -275,7 +280,9 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
 
     progress("check", 0, 0);
     let plan = plan(c, paths, &work, target, global_java).await;
-    let tinst = target.instance(&work);
+    let mut tinst = target.instance(&work);
+    // Leaving the pack: its files are updated in place like any other.
+    tinst.source = None;
     let mut out = Outcome {
         instance: work.clone(), updated: vec![], kept: 0, disabled: vec![], removed: vec![], unknown: 0,
         failed: vec![], manual: vec![], notices: vec![],
@@ -322,8 +329,10 @@ pub async fn apply(c: &Content, paths: &Paths, inst: &Instance, target: &Target,
     for (n, p) in gone.iter().enumerate() {
         progress("disable", n, gone.len());
         // An update above may have renamed it (a dependency pulled in at a new version).
-        let path = Manifest::load(paths, &work).items.iter()
-            .find(|i| Some(&i.source) == p.source.as_ref() && i.project_id == p.project_id && i.kind == p.kind).map(|i| i.path.clone())
+        let m = Manifest::load(paths, &work);
+        let path = m.items.iter().find(|i| i.path == p.path)
+            .or_else(|| m.items.iter().find(|i| Some(&i.source) == p.source.as_ref() && i.project_id == p.project_id && i.kind == p.kind && !i.over_pack))
+            .map(|i| i.path.clone())
             .unwrap_or_else(|| p.path.clone());
         let r = if options.remove_incompatible {
             Manifest::remove_path(paths, &work, &path).map(|_| &mut out.removed)
@@ -368,7 +377,7 @@ mod tests {
     fn item(source: Source, id: &str, version: &str, kind: Kind, locked: bool) -> Installed {
         Installed {
             source, project_id: id.into(), version_id: version.into(), version_name: format!("{id} {version}"), title: id.to_uppercase(),
-            kind, path: format!("{}/{id}.jar", kind.folder()), dependency: false, locked, icon: None, requires: vec![],
+            kind, path: format!("{}/{id}.jar", kind.folder()), dependency: false, locked, icon: None, requires: vec![], over_pack: false,
         }
     }
     fn file(source: Source, id: &str, version: &str, mc: &[&str], loaders: &[&str]) -> FileRef {
@@ -448,6 +457,19 @@ mod tests {
         let plan = classify(&items, &[], &found, &t);
         assert_eq!(by_id(&plan, "sodium").action, Action::Disable);
         assert_eq!(by_id(&plan, "pack").action, Action::Keep);
+    }
+
+    #[test]
+    fn the_pack_copy_beside_the_persons_own_stays_off() {
+        let t = target("1.21.5", LoaderKind::Fabric);
+        let pack = Installed { path: "mods/x.jar.disabled".into(), ..item(MR, "x", "old", Kind::Mod, false) };
+        let own = Installed { path: "mods/x-2.jar".into(), over_pack: true, ..item(MR, "x", "mine", Kind::Mod, false) };
+        let mut found = Found::new();
+        found.insert((MR, "x".into()), Ok(vec![file(MR, "x", "new", &["1.21.5"], &["fabric"])]));
+        let plan = classify(&[pack, own], &[], &found, &t);
+        let action = |path: &str| plan.iter().find(|p| p.path == path).unwrap().action;
+        assert_eq!(action("mods/x.jar.disabled"), Action::Disable);
+        assert_eq!(action("mods/x-2.jar"), Action::Update);
     }
 
     #[test]
