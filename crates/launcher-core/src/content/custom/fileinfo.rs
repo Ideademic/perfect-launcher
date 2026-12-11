@@ -30,6 +30,15 @@ pub struct FileInfo {
     pub size: u64,
     pub sha1: String,
     pub sha512: String,
+    /// SHA-256 (what Horizon content is checked with).
+    #[serde(default)]
+    pub sha256: String,
+    /// "horizon" for Horizon content (a horizon-mod.toml inside, or an .hshader); None: Java.
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// A Horizon native mod (`[native]` in horizon-mod.toml): compiled into the game.
+    #[serde(default)]
+    pub native: bool,
     /// A project type ("mod", "resourcepack", "shader", "datapack", "modpack"), when it's clear.
     pub project_type: Option<String>,
     /// The mod's id (fabric.mod.json / mods.toml).
@@ -82,8 +91,18 @@ pub fn inspect(path: &Path, versions: &[VersionEntry]) -> Result<FileInfo> {
     let filename = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut info = FileInfo {
         path: path.display().to_string(), filename: filename.clone(), size: data.len() as u64,
-        sha1: hex::encode(sha1::Sha1::digest(&data)), sha512: hex::encode(sha2::Sha512::digest(&data)), ..Default::default()
+        sha1: hex::encode(sha1::Sha1::digest(&data)), sha512: hex::encode(sha2::Sha512::digest(&data)),
+        sha256: hex::encode(sha2::Sha256::digest(&data)), ..Default::default()
     };
+    // Horizon shaders are their own format: only the extension says what they are.
+    if filename.to_ascii_lowercase().ends_with(".hshader") {
+        info.project_type = Some("shader".into());
+        info.platform = Some("horizon".into());
+        info.loaders = vec!["horizon".into()];
+        info.game_versions = vec![crate::horizon::FALLBACK_MINECRAFT.into()];
+        info.notes.push("A Horizon shader: check the Minecraft version it's for.".into());
+        return Ok(info);
+    }
     let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(&data)) else {
         info.notes.push(format!("{filename} isn't a zip or jar file, so nothing could be read from inside it."));
         return Ok(info);
@@ -98,6 +117,23 @@ pub fn inspect(path: &Path, versions: &[VersionEntry]) -> Result<FileInfo> {
     };
     let mut mc: Option<McSpec> = None;
     let mut deps: Vec<String> = vec![];
+
+    // A Horizon mod (.hmod): horizon-mod.toml says everything.
+    if let Some(m) = text("horizon-mod.toml").map(|s| crate::horizon::hmod::parse_manifest(&s)) {
+        let m = m.map_err(|e| Error::Other(format!("{filename}'s horizon-mod.toml doesn't read: {e}")))?;
+        info.project_type = Some("mod".into());
+        info.platform = Some("horizon".into());
+        info.loaders = vec!["horizon".into()];
+        info.mod_id = Some(m.id.clone());
+        info.name = Some(m.name.clone()).filter(|n| !n.is_empty());
+        info.version_number = Some(m.version.clone()).filter(|v| !v.is_empty());
+        info.depends = m.dependencies.keys().filter(|d| !matches!(d.as_str(), "horizon" | "minecraft")).cloned().collect();
+        let game = m.native.as_ref().map(|n| n.game.clone()).filter(|g| !g.is_empty());
+        info.native = m.native.is_some();
+        info.game_versions = vec![game.unwrap_or_else(|| crate::horizon::FALLBACK_MINECRAFT.into())];
+        if info.native { info.notes.push("A native mod: Horizon is built with it on each player's computer the first time.".into()); }
+        return Ok(info);
+    }
 
     if let Some(j) = text("modrinth.index.json").and_then(|s| lenient_json(&s)) {
         info.project_type = Some("modpack".into());
@@ -504,6 +540,21 @@ cozy.'''
         zip_with(&neo, &[("META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"n\"\nversion=\"3\"\n[[dependencies.n]]\nmodId=\"minecraft\"\ntype=\"required\"\nversionRange=\"[1.21.1]\"\n")]);
         let i = inspect(&neo, &manifest()).unwrap();
         assert_eq!((i.loaders.clone(), i.game_versions.clone(), i.version_number.as_deref()), (vec!["neoforge".to_string()], vec!["1.21.1".to_string()], Some("3")));
+    }
+
+    #[test]
+    fn reads_horizon_mods_and_shaders() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = dir.path().join("minimap.hmod");
+        zip_with(&m, &[("horizon-mod.toml", "id = \"minimap\"\nname = \"Minimap\"\nversion = \"0.4.0\"\n[native]\ngame = \"26.3\"\nhorizon = \"f1bb66f\"\nmixins = \"2b81c0e\"\n[dependencies]\nhorizon = \"*\"\nmaplib = \">=1\"\n")]);
+        let i = inspect(&m, &manifest()).unwrap();
+        assert_eq!((i.project_type.as_deref(), i.platform.as_deref(), i.native, i.mod_id.as_deref()), (Some("mod"), Some("horizon"), true, Some("minimap")));
+        assert_eq!((i.loaders.clone(), i.game_versions.clone(), i.depends.clone()), (vec!["horizon".to_string()], vec!["26.3".to_string()], vec!["maplib".to_string()]));
+        assert_eq!(i.sha256.len(), 64);
+        let s = dir.path().join("alvorada.hshader");
+        std::fs::write(&s, b"not a zip").unwrap();
+        let i = inspect(&s, &manifest()).unwrap();
+        assert_eq!((i.project_type.as_deref(), i.platform.as_deref(), i.native), (Some("shader"), Some("horizon"), false));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { mockPending, sourceHandlers } from "./mockSources";
 import { toolHandlers } from "./mockSourceTool";
 import { browseHandlers } from "./mockBrowse";
 import { sharingHandlers } from "./mockSharing";
+import { horizonContent, horizonHandlers, horizonInstance } from "./mockHorizon";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
@@ -24,6 +25,7 @@ let instances: any[] = [
   { id: "quilt", name: "Quilt sandbox", minecraft: "1.21.1", loader: { kind: "quilt", version: "0.26.4" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false, symbol_icon: null, picture_icon: null },
   { id: "forge-plain", name: "Forge 1.20.1", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false, symbol_icon: null, picture_icon: null },
 ];
+instances.push(horizonInstance(now));
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
 const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "lithium-fabric-0.14.3.jar", kind: "mod", path: "mods/lithium-fabric-0.14.3.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }],
   "create-pack": [{ name: "cabab-tweaks.jar", kind: "mod", path: "mods/cabab-tweaks.jar" }, { name: "my-shortcuts.jar", kind: "mod", path: "mods/my-shortcuts.jar" }, { name: "Better Leaves.zip", kind: "resourcepack", path: "resourcepacks/Better Leaves.zip" }] };
@@ -280,6 +282,8 @@ const crashTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 let javaInstalled = false;
 const images: Record<string, string> = {};
 const browse = browseHandlers({ instances: () => instances, content });
+content.horizon = structuredClone(horizonContent);
+const horizon = horizonHandlers({ instances: () => instances, content, emit });
 const handlers: Record<string, (a: any) => unknown> = {
   ...browse,
   get_settings: () => structuredClone(settings),
@@ -338,9 +342,11 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (starting.has(id)) throw "This instance is already starting.";
     // Forge 1.20.1 needs Java 17, which the mock system doesn't have.
     if (id === "create-pack" && !javaInstalled) throw "NEEDS_JAVA:17:java-runtime-gamma:false:1.20.1";
+    // Horizon with its native mod on: build first (NativeBuildDialog).
+    if (horizon.__needs_build({ id })) throw `NEEDS_NATIVE_BUILD:${id}`;
     starting.add(id);
     try {
-      const stages = ["metadata", "java", "libraries", "assets", "natives"];
+      const stages = instances.find((i) => i.id === id)?.loader.kind === "horizon" ? ["horizon", "prepare"] : ["metadata", "java", "libraries", "assets", "natives"];
       for (const s of stages) {
         for (let i = 0; i <= 10; i++) { emit("launch-progress", { instance: id, stage: s, done: i * 10, total: 100 }); await new Promise((r) => setTimeout(r, 40)); }
       }
@@ -577,6 +583,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   reveal_shortcut: () => {},
   ...sourceHandlers({ instances, content }),
   ...sharingHandlers({ instances, content, emit }),
+  ...horizon,
   ...toolHandlers(emit),
   ...skinHandlers(
     (uuid) => accounts.accounts.find((a) => a.uuid === uuid)?.name ?? "Player",

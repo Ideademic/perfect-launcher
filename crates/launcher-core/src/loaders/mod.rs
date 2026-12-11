@@ -24,6 +24,8 @@ pub async fn list(http: &Http, kind: crate::instance::LoaderKind, minecraft: &st
         K::Quilt => fab(fabric::versions(http, fabric::Flavor::Quilt, minecraft).await?),
         K::Forge => forge::list(http, forge::Flavor::Forge, minecraft).await?,
         K::NeoForge => forge::list(http, forge::Flavor::NeoForge, minecraft).await?,
+        // Horizon's builds: see `horizon::builds::list` (they come with their Minecraft version).
+        K::Horizon => vec![],
     })
 }
 
@@ -41,5 +43,7 @@ pub async fn ensure_profile(http: &Http, paths: &Paths, java: &std::path::Path, 
         LoaderKind::Quilt => fabric::install(http, paths, fabric::Flavor::Quilt, minecraft, &need_version()?).await,
         LoaderKind::Forge => forge::install(http, paths, java, forge::Flavor::Forge, minecraft, &need_version()?).await,
         LoaderKind::NeoForge => forge::install(http, paths, java, forge::Flavor::NeoForge, minecraft, &need_version()?).await,
+        // Horizon isn't a Java profile: it starts through `horizon::prepare` instead.
+        LoaderKind::Horizon => Ok(minecraft.to_string()),
     }
 }

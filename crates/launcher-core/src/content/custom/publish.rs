@@ -217,7 +217,7 @@ impl DraftProject {
         IndexHit {
             project_id: p.id.clone(), slug: p.slug.clone(), title: p.title.clone(), description: p.description.clone(), author: p.author.clone(),
             icon_url: p.icon_url.clone().filter(|i| !i.is_empty()), project_type: p.project_type.clone(), downloads: p.downloads,
-            categories: p.categories.clone(), versions, date_modified: self.date_modified.clone(),
+            categories: p.categories.clone(), versions, date_modified: self.date_modified.clone(), platform: p.platform.clone(),
         }
     }
 

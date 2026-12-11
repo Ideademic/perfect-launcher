@@ -66,6 +66,9 @@ pub fn classify(path: &Path) -> Dropped {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lower = name.to_lowercase();
     let mut d = Dropped { path: path.display().to_string(), name, kind: None, could_be: vec![] };
+    // A Horizon mod (its kind; only a Horizon instance takes it, see `add_file`).
+    if lower.ends_with(".hmod") || path.join("horizon-mod.toml").is_file() { d.kind = Some(Kind::Mod); return d; }
+    if lower.ends_with(".hshader") { d.kind = Some(Kind::Shader); return d; }
     if !(path.is_dir() || lower.ends_with(".jar") || lower.ends_with(".zip") || lower.ends_with(".mrpack")) { return d; }
     let names = names_in(path);
     let has = |n: &str| names.iter().any(|x| x == n);
@@ -93,19 +96,24 @@ pub fn classify(path: &Path) -> Dropped {
 pub fn add_file(paths: &Paths, inst: &Instance, src: &Path, kind: Kind) -> Result<String> {
     if kind == Kind::Modpack { return Err(Error::Other("Modpacks are imported as a new instance.".into())); }
     let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| Error::Other("That file has no name.".into()))?;
-    let rel = format!("{}/{name}", kind.folder());
+    let horizon_file = { let l = name.to_lowercase(); l.ends_with(".hmod") || l.ends_with(".hshader") || src.join("horizon-mod.toml").is_file() };
+    let horizon = inst.loader.kind == crate::instance::LoaderKind::Horizon;
+    if horizon_file && !horizon { return Err(Error::Other(format!("{name} is for Horizon, not Minecraft: Java Edition. Add it to a Horizon instance."))); }
+    if horizon && kind == Kind::Mod && !horizon_file { return Err(Error::Other(format!("{name} is a Java mod: Horizon can't load it."))); }
+    let rel = format!("{}/{name}", kind.folder_in(inst));
     check_content_path(&rel)?;
     let game = inst.game_dir(paths);
     let dest = game.join(&rel);
     let taken = |p: &str| game.join(p).exists();
     if taken(&rel) || taken(&format!("{rel}.disabled")) {
-        return Err(Error::Other(format!("{name} is already in {}.", kind.folder())));
+        return Err(Error::Other(format!("{name} is already in {}.", kind.folder_in(inst))));
     }
     if Manifest::load(paths, inst).items.iter().any(|i| i.path == rel) {
-        return Err(Error::Other(format!("{name} is already in {}.", kind.folder())));
+        return Err(Error::Other(format!("{name} is already in {}.", kind.folder_in(inst))));
     }
     crate::paths::ensure_parent(&dest).at(&dest)?;
     if src.is_dir() { copy_dir(src, &dest)?; } else { std::fs::copy(src, &dest).at(&dest)?; }
+    super::sync_horizon(paths, inst);
     Ok(rel)
 }
 

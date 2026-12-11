@@ -7,14 +7,31 @@ import type { FileRef, Kind, LoaderKind } from "./api";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = Date.now();
 /** Mock source priority (Settings → Sources in mockSources.ts). */
-const ORDER = ["modrinth", "curseforge", "custom:friends-mods"];
+const ORDER = ["modrinth", "curseforge", "horizon", "custom:friends-mods"];
 const rank = (s: string) => { const i = ORDER.indexOf(s); return i < 0 ? 99 : i; };
 
 type Ref = { source: string; id: string; downloads: number; tags?: string[] };
 /** A project: its main entry, the same project elsewhere, Minecraft versions (newest first), loaders and tags. */
 interface P { source: string; id: string; title: string; author: string; summary: string; downloads: number; others?: Ref[]; mc: string[]; loaders: string[]; tags: string[]; icon?: string;
   /** Builds per Minecraft version (3 when unset); JEI has thousands of versions, like the real one. */
-  builds?: number }
+  builds?: number;
+  /** Horizon content (source "horizon", loader "horizon", Minecraft 26.3); `native`: a native mod. */
+  horizon?: boolean; native?: boolean }
+const HZ = ["26.3"];
+/** Horizon Mods (the registry): a content mod, a native mod, a shader and Horizon resource packs. */
+const horizonContent: Record<string, P[]> = {
+  mod: [
+    { source: "horizon", id: "day_counter", title: "Day Counter", author: "horizon", summary: "Shows the current in-game day in the corner of the screen.", downloads: 0, mc: HZ, loaders: ["horizon"], tags: ["hud"], horizon: true },
+    { source: "horizon", id: "zoom", title: "Zoom", author: "horizon", summary: "Hold a key to zoom in, like a spyglass.", downloads: 0, mc: HZ, loaders: ["horizon"], tags: ["utility"], horizon: true },
+    { source: "horizon", id: "minimap", title: "Minimap (native)", author: "horizon", summary: "A fast minimap compiled into the game. Needs a one-time build.", downloads: 0, mc: HZ, loaders: ["horizon"], tags: ["hud"], horizon: true, native: true },
+  ],
+  shader: [
+    { source: "horizon", id: "alvorada", title: "Alvorada", author: "alvorada", summary: "Soft sunrise lighting for Horizon's renderer.", downloads: 0, mc: HZ, loaders: ["horizon"], tags: ["lighting"], horizon: true },
+  ],
+  resourcepack: [
+    { source: "horizon", id: "gleaming_ores", title: "Gleaming Ores", author: "horizon", summary: "Ores that sparkle, made for Horizon.", downloads: 0, mc: HZ, loaders: ["horizon"], tags: ["blocks"], horizon: true },
+  ],
+};
 const ALL_MC = ["1.21.4", "1.21.1", "1.20.1"];
 const MANY_MC = ["1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.15.2", "1.14.4", "1.12.2"];
 const mods: P[] = [
@@ -41,7 +58,7 @@ const datapacks: P[] = [
   { source: "curseforge", id: "561539", title: "Incendium", author: "Stardust Labs", summary: "A Nether overhaul that adds new biomes, structures, mobs and items.", downloads: 3e6, mc: ["1.21.1", "1.20.1"], loaders: [], tags: ["6948"] },
 ];
 const resourcepacks: P[] = [
-  { source: "modrinth", id: "faithful", title: "Faithful 32x", author: "Faithful Resource Pack", summary: "Faithful to the original, but in higher resolution.", downloads: 20e6, others: [{ source: "curseforge", id: "236821", downloads: 45e6, tags: ["393"] }], mc: ALL_MC, loaders: [], tags: ["32x", "vanilla-like"] },
+  { source: "modrinth", id: "faithful", title: "Faithful 32x", author: "Faithful Resource Pack", summary: "Faithful to the original, but in higher resolution.", downloads: 20e6, others: [{ source: "curseforge", id: "236821", downloads: 45e6, tags: ["393"] }], mc: ["26.3", ...ALL_MC], loaders: [], tags: ["32x", "vanilla-like"] },
   { source: "curseforge", id: "fresh", title: "Fresh Animations", author: "FreshLX", summary: "A complete overhaul of the entity animations.", downloads: 30e6, mc: ["1.21.4", "1.21.1"], loaders: [], tags: ["399"] },
 ];
 const shaders: P[] = [
@@ -50,7 +67,7 @@ const shaders: P[] = [
 ];
 const byKind = (k: Kind): P[] => (k === "modpack" ? modpacks : k === "datapack" ? datapacks : k === "resourcepack" ? resourcepacks : k === "shader" ? shaders : mods);
 const findP = (refs: { source: string; id: string }[]): P | undefined =>
-  [...mods, ...modpacks, ...datapacks, ...resourcepacks, ...shaders].find((p) => refs.some((r) => (r.source === p.source && r.id === p.id) || p.others?.some((o) => o.source === r.source && o.id === r.id)));
+  [...mods, ...modpacks, ...datapacks, ...resourcepacks, ...shaders, ...Object.values(horizonContent).flat()].find((p) => refs.some((r) => (r.source === p.source && r.id === p.id) || p.others?.some((o) => o.source === r.source && o.id === r.id)));
 
 const cat = (id: string, name: string, group: string | null = null) => ({ id, name, group });
 const CATEGORIES: Record<Kind, { source: string; categories: ReturnType<typeof cat>[] }[]> = {
@@ -58,6 +75,7 @@ const CATEGORIES: Record<Kind, { source: string; categories: ReturnType<typeof c
     { source: "modrinth", categories: [cat("adventure", "Adventure"), cat("decoration", "Decoration"), cat("library", "Library"), cat("magic", "Magic"), cat("optimization", "Optimization"), cat("technology", "Technology"), cat("utility", "Utility"), cat("worldgen", "Worldgen")] },
     { source: "curseforge", categories: [cat("421", "API and Library"), cat("424", "Cosmetic"), cat("423", "Map and Information"), cat("425", "Miscellaneous"), cat("412", "Technology"), cat("413", "Processing", "Technology"), cat("414", "Player Transport", "Technology")] },
     { source: "custom:friends-mods", categories: [cat("decoration", "Decoration"), cat("server", "Server")] },
+    { source: "horizon", categories: [cat("hud", "HUD"), cat("utility", "Utility")] },
   ],
   modpack: [
     { source: "modrinth", categories: [cat("adventure", "Adventure"), cat("lightweight", "Lightweight"), cat("optimization", "Optimization"), cat("technology", "Technology")] },
@@ -87,13 +105,14 @@ function versionsOf(p: P, source: string, id: string, kind: Kind): FileRef[] {
   const cf = source === "curseforge";
   for (const [i, mc] of p.mc.entries()) {
     for (let build = (p.builds ?? 3) - 1; build >= 0; build--) {
-      const groups = kind === "mod" || kind === "modpack" ? (cf ? p.loaders.map((l) => [l]) : [p.loaders]) : [[]];
+      const groups = p.horizon ? [["horizon"]] : kind === "mod" || kind === "modpack" ? (cf ? p.loaders.map((l) => [l]) : [p.loaders]) : [[]];
       for (const loaders of groups) {
         const v = `${3 - i}.${build}.${cf ? 1 : 0}`;
         const name = cf ? `${p.title.split(" ")[0]}-${loaders[0] ?? "mc"}-${mc}-${v}` : `${v}+${mc}`;
         out.push({
           source: source as FileRef["source"], project_id: id, version_id: `${source}-${id}-${mc}-${build}-${loaders.join("+")}`, version_name: name,
-          filename: `${p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${v}.${kind === "mod" ? "jar" : kind === "modpack" ? (cf ? "zip" : "mrpack") : "zip"}`,
+          filename: `${p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${v}.${p.horizon && kind === "mod" ? "hmod" : p.horizon && kind === "shader" ? "hshader" : kind === "mod" ? "jar" : kind === "modpack" ? (cf ? "zip" : "mrpack") : "zip"}`,
+          native: p.native ?? false,
           url: cf && n === 2 ? null : "#", sha1: null, size: 1e6, required_deps: [], page: "#",
           published: new Date(now - 86400e3 * (n * (p.builds ? 0.7 : 11) + (cf ? 3 : 0) + rank(source))).toISOString(), game_versions: [mc], loaders,
         });
@@ -147,9 +166,12 @@ export function browseHandlers(ctx: { instances: () => any[]; content: Record<st
       await wait(200);
       const tagged = Object.entries(query.categories ?? {}).filter(([, v]) => (v as string[]).length) as [string, string[]][];
       const searched = ORDER.filter((s) => !query.sources?.length || query.sources.includes(s)).filter((s) => !tagged.length || tagged.some(([k]) => k === s));
-      const hits = byKind(query.kind).filter((p) => p.title.toLowerCase().includes(query.text.toLowerCase()))
+      // Java and Horizon content never mix, except Java resource packs in Horizon Content.
+      const horizon = query.platform === "horizon";
+      const pool = horizon ? [...(horizonContent[query.kind] ?? []), ...(query.kind === "resourcepack" ? resourcepacks : [])] : byKind(query.kind);
+      const hits = pool.filter((p) => p.title.toLowerCase().includes(query.text.toLowerCase()))
         .filter((p) => sourcesOf(p).some((s) => searched.includes(s) && tagged.filter(([k]) => k === s).every(([, v]) => v.every((t) => tagsOn(p, s).includes(t)))))
-        .filter((p) => !query.minecraft || p.mc.includes(query.minecraft))
+        .filter((p) => horizon || !query.minecraft || p.mc.includes(query.minecraft))
         .filter((p) => !query.loader || !["mod", "modpack"].includes(query.kind) || p.loaders.includes(query.loader) || (query.loader === "quilt" && p.loaders.includes("fabric")))
         .map((p) => {
           // Like the engine: the highest-priority source is the main entry; the others are badges.
@@ -158,6 +180,7 @@ export function browseHandlers(ctx: { instances: () => any[]; content: Record<st
           return {
             source: main.source, id: main.id, slug: p.id, title: p.title, author: p.author, summary: p.summary, icon: p.icon ?? null, url: "#",
             downloads: all.reduce((n, o) => n + o.downloads, 0), others: all.slice(1).map((o) => ({ source: o.source, id: o.id, slug: o.id, url: "#", downloads: o.downloads })),
+            platform: p.horizon ? "horizon" : "java", native: p.native ?? false,
           };
         })
         .sort((a, b) => (query.sort === "downloads" || !query.text ? b.downloads - a.downloads : query.sort === "updated" ? a.title.localeCompare(b.title) : 0));

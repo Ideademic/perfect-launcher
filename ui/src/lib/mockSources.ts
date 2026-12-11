@@ -9,6 +9,7 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
 const sources: SourceInfo[] = [
   { id: "modrinth", name: "Modrinth", color: "mint", enabled: true, key: "modrinth", builtin: true, has_key: false, host_label: null, page: null, status: null },
   { id: "curseforge", name: "CurseForge", color: "apricot", enabled: true, key: "curseforge", builtin: true, has_key: true, host_label: null, page: null, status: null },
+  { id: "horizon", name: "Horizon Mods", color: "lavender", enabled: true, key: "horizon", builtin: true, has_key: false, host_label: null, page: null, status: null, platforms: ["horizon"] },
   {
     id: "friends-mods", name: "Friends' Mods", color: "lavender", enabled: true, url: "https://github.com/friends/mc-mods", git_ref: null, host: "github",
     key: "custom:friends-mods", builtin: false, has_key: true, host_label: "GitHub", page: "https://github.com/friends/mc-mods",

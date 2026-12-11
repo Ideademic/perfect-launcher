@@ -4,7 +4,7 @@
   import { api, openUrl, type SourceInfo } from "../lib/api";
   import { formatAgo, formatDate, t } from "../lib/i18n/index.svelte";
   import { toast } from "../lib/state.svelte";
-  import { loadSources, ON_PALETTE, PALETTE, sources } from "../lib/sources.svelte";
+  import { loadSources, ON_PALETTE, PALETTE, platformsOf, sources } from "../lib/sources.svelte";
   import AddSourceDialog from "./AddSourceDialog.svelte";
   import Modal from "./Modal.svelte";
   import Field from "./Field.svelte";
@@ -61,7 +61,7 @@
   }
 
   function subtitle(s: SourceInfo): string {
-    if (s.builtin) return s.has_key ? t("sources.settings.builtInWithKey") : s.id === "curseforge" ? t("sources.settings.curseforgeNeedsKey") : t("sources.settings.builtIn");
+    if (s.builtin) return s.has_key ? t("sources.settings.builtInWithKey") : s.id === "curseforge" ? t("sources.settings.curseforgeNeedsKey") : s.id === "horizon" ? t("horizon.registrySub") : t("sources.settings.builtIn");
     const st = s.status;
     const where = `${s.host_label ?? ""}${s.git_ref ? ` · ${s.git_ref}` : ""}`;
     if (!st?.refreshed) return where;
@@ -89,7 +89,8 @@
                   title={t("sources.settings.color", { name: s.name })} onclick={() => (colorFor = colorFor === s.id ? null : s.id)}></button>
           <div class="text">
             <div class="name"><span class="chip" style:background={PALETTE[s.color] ?? PALETTE.slate} style:color={ON_PALETTE}>{s.name}</span>
-              {#if !s.builtin && s.has_key}<m3e-icon variant="rounded" name="key" title={t("sources.settings.hasKey")}></m3e-icon>{/if}</div>
+              {#if !s.builtin && s.has_key}<m3e-icon variant="rounded" name="key" title={t("sources.settings.hasKey")}></m3e-icon>{/if}
+              {#each platformsOf(s) as p (p)}<span class="game">{p === "horizon" ? t("horizon.forHorizon") : t("horizon.forJava")}</span>{/each}</div>
             <div class="sub" title={s.url ?? ""}>{subtitle(s)}</div>
             {#if s.status?.error}<div class="err">{s.status.error}</div>{/if}
           </div>
@@ -170,6 +171,7 @@
 {/if}
 
 <style>
+  .game { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
   section { display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 28px; background: var(--md-sys-color-surface-container-low); }
   .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--md-sys-color-primary); }

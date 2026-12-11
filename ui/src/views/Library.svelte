@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { app, launch, timeAgo, stageLabel, stopGame, runningFor, refreshInstances, toast, receivedShare } from "../lib/state.svelte";
   import { acceptShare, declineShare, friendName, shareBusy } from "../lib/shareActions.svelte";
-  import { api, loaderLabel, pickPackFile, type Instance } from "../lib/api";
+  import { api, buildLabel, loaderLabel, pickPackFile, type Instance } from "../lib/api";
   import { duplicateInstance, openInstanceFolder, packReady, requestAction } from "../lib/instanceActions";
   import { addShortcut, destinationLabel, shortcutOptions } from "../lib/shortcuts";
   import { t } from "../lib/i18n/index.svelte";
@@ -61,7 +61,9 @@
   let offers = $derived((app.sharing?.incoming ?? []).filter((i) => i.status === "pending"));
 
   function subtitle(i: Instance) {
-    const loader = i.loader.kind === "vanilla" ? t("common.vanilla") : `${loaderLabel[i.loader.kind]} ${i.loader.version ?? ""}`;
+    const loader = i.loader.kind === "vanilla" ? t("common.vanilla")
+      : i.loader.kind === "horizon" ? `Horizon ${buildLabel(i.loader.version)}`
+      : `${loaderLabel[i.loader.kind]} ${i.loader.version ?? ""}`;
     return `${i.minecraft} · ${loader}`;
   }
   function pct(id: string) {
@@ -222,15 +224,16 @@
     <m3e-menu-item onclick={() => openInstanceFolder(c)}><m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>{t("common.openFolder")}</m3e-menu-item>
     <m3e-menu-item onclick={() => togglePin(c)}><m3e-icon variant="rounded" slot="icon" name="keep"></m3e-icon>{c.pinned ? t("library.unpin") : t("library.pinToTop")}</m3e-menu-item>
     <m3e-menu-item onclick={() => duplicateInstance(c)}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("common.duplicate")}</m3e-menu-item>
-    <m3e-menu-item onclick={() => requestAction(c, "retarget")}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("library.changeVersion")}</m3e-menu-item>
+    {@const hz = c.loader.kind === "horizon"}
+    <m3e-menu-item onclick={() => requestAction(c, "retarget")}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{hz ? t("horizon.changeBuild") : t("library.changeVersion")}</m3e-menu-item>
     {#if shortcutDests.length}
       <m3e-menu-item>
         <m3e-icon variant="rounded" slot="icon" name="add_to_home_screen"></m3e-icon>
         <m3e-menu-trigger for="row-shortcut-menu">{t("library.addShortcut")}</m3e-menu-trigger>
       </m3e-menu-item>
     {/if}
-    <m3e-menu-item onclick={() => requestAction(c, "share")}><m3e-icon variant="rounded" slot="icon" name="group"></m3e-icon>{t("sharing.library.shareMenu")}</m3e-menu-item>
-    <m3e-menu-item onclick={() => requestAction(c, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
+    <m3e-menu-item disabled={hz} title={hz ? t("horizon.noSharing") : undefined} onclick={() => requestAction(c, "share")}><m3e-icon variant="rounded" slot="icon" name="group"></m3e-icon>{t("sharing.library.shareMenu")}</m3e-menu-item>
+    <m3e-menu-item disabled={hz} title={hz ? t("horizon.noExport") : undefined} onclick={() => requestAction(c, "export-mrpack")}><m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>{t("library.exportMrpack")}</m3e-menu-item>
     <m3e-menu-item onclick={() => requestAction(c, "delete")}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
   {/if}
 </m3e-menu>

@@ -41,6 +41,7 @@ fn loader_name(k: LoaderKind) -> Option<&'static str> {
         LoaderKind::Quilt => Some("Quilt"),
         LoaderKind::Forge => Some("Forge"),
         LoaderKind::NeoForge => Some("NeoForge"),
+        LoaderKind::Horizon => Some("Horizon"),
     }
 }
 
@@ -384,7 +385,7 @@ mod tests {
         FileRef {
             source, project_id: id.into(), version_id: version.into(), version_name: format!("{id} {version}"), filename: format!("{id}-{version}.jar"),
             url: Some("https://x".into()), sha1: None, size: None, required_deps: vec![], page: String::new(), published: String::new(),
-            game_versions: mc.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![],
+            game_versions: mc.iter().map(|s| s.to_string()).collect(), loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![], sha256: None, native: false,
         }
     }
     fn by_id<'a>(plan: &'a [PlanItem], id: &str) -> &'a PlanItem { plan.iter().find(|p| p.project_id == id || p.path.ends_with(id)).unwrap() }

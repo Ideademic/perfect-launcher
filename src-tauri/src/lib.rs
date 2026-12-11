@@ -1,4 +1,5 @@
 mod retarget;
+mod horizon_cmds;
 mod skins;
 mod shortcuts;
 mod crash_cmds;
@@ -313,7 +314,7 @@ fn content_api(s: &AppState) -> Content {
     let list = s.settings.lock().unwrap().sources.clone();
     let keys = s.source_keys(&list);
     Content::configured(s.http.clone(), &list, &keys, Some(s.paths.cache().join("sources")))
-        .with_versions(s.versions.clone())
+        .with_versions(s.versions.clone()).with_data(s.paths.root.clone())
 }
 
 #[tauri::command]
@@ -436,6 +437,7 @@ fn import_result(r: content::modpack::Imported) -> ImportResult {
 
 #[tauri::command]
 async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String, version: Option<String>) -> Res<ImportResult> {
+    if source == Source::Horizon { return Err("Horizon modpacks can't be installed by Perfect Launcher yet. Make a Horizon instance and add the mods it lists instead.".into()); }
     content::modpack::install_version_from(&content_api(&s), &s.paths, &source, &project, version.as_deref()).await.map(import_result).map_err(e)
 }
 
@@ -446,11 +448,15 @@ async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<I
 
 // ---------- export ----------
 
+/// Modrinth packs can't hold Horizon instances (and Horizon's own .hpack only lists registry mods).
+const HORIZON_NO_EXPORT: &str = "Horizon instances can't be exported yet: a Modrinth pack can't hold Horizon's game or its mods.";
+
 use content::export::{ExportOptions, ExportSelection, Exported};
 
 #[tauri::command]
 fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    if inst.loader.kind == LoaderKind::Horizon { return Err(HORIZON_NO_EXPORT.into()); }
     Ok(content::export::options(&content_api(&s), &s.paths, &inst))
 }
 
@@ -508,6 +514,10 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
         store::save_secret(&account)?;
         list.upsert(&account);
         let _ = list.save(&state.paths);
+    }
+    // Horizon starts its own game, straight from its Launch API.
+    if inst.loader.kind == LoaderKind::Horizon {
+        return horizon_cmds::launch(app, state, inst, account, quick_play, _starting).await;
     }
 
     let emit = {
@@ -747,6 +757,8 @@ pub fn run() {
             sharing_cmds::sharing_import_secret, sharing_cmds::sharing_add_friend, sharing_cmds::sharing_remove_friend,
             sharing_cmds::share_info, sharing_cmds::share_push, sharing_cmds::share_stop, sharing_cmds::share_accept, sharing_cmds::share_decline,
             sharing_cmds::share_update, sharing_cmds::share_dismiss,
+            horizon_cmds::horizon_builds, horizon_cmds::horizon_status, horizon_cmds::horizon_set_build, horizon_cmds::native_consent,
+            horizon_cmds::install_build_tools, horizon_cmds::native_build,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

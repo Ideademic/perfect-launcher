@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { tick } from "svelte";
-  import { api, openUrl, kindIcon, kindFolder, kindLabel, loaderLabel, type CategoryList, type FileRef, type Hit, type Kind, type SearchResults, type SearchSort, type VersionItem } from "../lib/api";
+  import { api, openUrl, kindIcon, kindFolder, kindLabel, loaderLabel, platformOf, type CategoryList, type FileRef, type Hit, type Kind, type Platform, type SearchResults, type SearchSort, type VersionItem } from "../lib/api";
   import { app, leaveInstanceMode, toast } from "../lib/state.svelte";
   import { browseUi, installInto, installPack, minecraftVersions, refsOf } from "../lib/browseActions.svelte";
   import { formatCompact, t } from "../lib/i18n/index.svelte";
@@ -47,7 +47,13 @@
   /** Installs go straight into the instance being filtered for (modpacks always make their own). */
   let direct = $derived(b.kind !== "modpack" && !!inst);
   let wide = $derived(width >= WIDE);
-  let filterCount = $derived(b.sources.length + Object.values(b.tags).reduce((n, v) => n + v.length, 0) + (inst ? 0 : (b.loader ? 1 : 0) + (b.minecraft ? 1 : 0)));
+  let filterCount = $derived(b.sources.length + Object.values(b.tags).reduce((n, v) => n + v.length, 0) + (inst || b.platform === "horizon" ? 0 : (b.loader ? 1 : 0) + (b.minecraft ? 1 : 0)));
+  /** Instance mode keeps the instance's game; otherwise the pill switches Java and Horizon content. */
+  function setPlatform(p: Platform) {
+    if (p === b.platform || (inst && platformOf(inst.loader.kind) !== p)) return;
+    b.platform = p; b.sources = []; b.tags = {}; b.loader = null; b.minecraft = null; b.page = 0;
+    if (p === "horizon" && b.kind === "modpack") b.kind = "mod";
+  }
 
   let installedSeq = 0;
   async function refreshInstalled() {
@@ -73,13 +79,13 @@
   let timer: ReturnType<typeof setTimeout>;
   let seq = 0;
   $effect(() => {
-    const hasLoader = b.kind === "mod" || b.kind === "modpack";
+    const hasLoader = (b.kind === "mod" || b.kind === "modpack") && b.platform === "java";
     // Only tags of sources that are searched, and only for this kind's sources.
     const tags = Object.fromEntries(Object.entries(b.tags).filter(([s, v]) => v.length && (b.sources.length === 0 || b.sources.includes(s as never))));
     const q = {
       text: b.text, kind: b.kind, offset: b.page * PAGE, limit: PAGE, sort: b.sort,
       minecraft: b.minecraft, loader: hasLoader ? b.loader : null,
-      sources: b.sources.length ? [...b.sources] : null, categories: tags,
+      sources: b.sources.length ? [...b.sources] : null, categories: tags, platform: b.platform,
     };
     clearTimeout(timer);
     const key = JSON.stringify(q);
@@ -130,7 +136,8 @@
 
   // Tags are per kind: another kind starts without any.
   function setKind(k: Kind) { if (k !== b.kind) b.tags = {}; b.kind = k; b.page = 0; }
-  const kinds = $derived((["mod", "modpack", "resourcepack", "shader", "datapack"] as const).filter((k) => !inst || k !== "modpack").map((k) => ({ value: k, label: kindLabel(k, true) })));
+  // Horizon modpacks can't be installed yet, so Horizon Content has no Modpacks.
+  const kinds = $derived((["mod", "modpack", "resourcepack", "shader", "datapack"] as const).filter((k) => (!inst && b.platform === "java") || k !== "modpack").map((k) => ({ value: k, label: kindLabel(k, true) })));
   const fmt = (n: number) => formatCompact(n);
 </script>
 
@@ -148,6 +155,13 @@
   <div class="browse" hidden={!!b.project}>
     <header data-tauri-drag-region>
       <m3e-heading variant="headline" size="large" emphasized>{t("nav.browse")}</m3e-heading>
+      <div class="platform" role="radiogroup" aria-label={t("horizon.contentFor")}>
+        {#each [["java", t("horizon.javaContent")], ["horizon", t("horizon.horizonContent")]] as [p, label] (p)}
+          <button role="radio" aria-checked={b.platform === p} class:on={b.platform === p} disabled={!!inst && platformOf(inst.loader.kind) !== p}
+                  title={inst && platformOf(inst.loader.kind) !== p ? t("horizon.lockedByInstance", { name: inst.name }) : undefined}
+                  onclick={() => setPlatform(p as Platform)}>{label}</button>
+        {/each}
+      </div>
       <div class="search">
         <m3e-icon variant="rounded" name="search"></m3e-icon>
         <input placeholder={t("browse.searchPlaceholder")} bind:value={b.text} oninput={() => (b.page = 0)} />
@@ -190,7 +204,7 @@
         <m3e-icon variant="rounded" name="info"></m3e-icon>
         <div>
           <strong>{t("browse.manualTitle", { count: browseUi.manual.length })}</strong> {t("browse.manualReason")}
-          {t("browse.manualHow", { count: browseUi.manual.length, folder: kindFolder(browseUi.manualKind) })}
+          {t("browse.manualHow", { count: browseUi.manual.length, folder: kindFolder(browseUi.manualKind, b.platform) })}
           <div class="links">{#each browseUi.manual as m}<m3e-button variant="text" size="small" onclick={() => openUrl(m.url)}>{m.name}</m3e-button>{/each}</div>
         </div>
         <m3e-icon-button onclick={() => (browseUi.manual = [])} aria-label={t("common.dismiss")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
@@ -199,6 +213,12 @@
 
     <div class="body" class:wide>
       <div class="results" bind:this={list}>
+        {#if b.platform === "horizon" && !inst}
+          <div class="hzinfo">
+            <m3e-icon variant="rounded" name="info"></m3e-icon>
+            <span>{b.kind === "resourcepack" ? t("horizon.browseResourcePacks") : t("horizon.browseIntro")}</span>
+          </div>
+        {/if}
         {#if results?.notices.length}
           <div class="notices">{#each results.notices as n}<div>{n}</div>{/each}</div>
         {/if}
@@ -215,9 +235,12 @@
           <div class="hit" role="link" tabindex="0" onclick={() => openProject(h)} onkeydown={(e) => e.key === "Enter" && e.target === e.currentTarget && openProject(h)}>
             {#if h.icon}<img src={h.icon} alt="" loading="lazy" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(b.kind)}></m3e-icon></span>{/if}
             <div class="text">
-              <div class="title"><span class="name">{h.title}</span><SourceBadges keys={[h.source, ...h.others.map((o) => o.source)]} /></div>
+              <div class="title"><span class="name">{h.title}</span><SourceBadges keys={[h.source, ...h.others.map((o) => o.source)]} />
+                {#if b.platform === "horizon" && b.kind === "resourcepack"}<span class="tag">{h.platform === "horizon" ? t("horizon.horizonPack") : t("horizon.javaPack")}</span>{/if}
+                {#if h.native}<span class="tag build" title={t("horizon.nativeHint")}><m3e-icon variant="rounded" name="build"></m3e-icon>{t("horizon.needsBuilding")}</span>{/if}
+              </div>
               <div class="summary">{h.summary}</div>
-              <div class="meta">{#if h.author}{t("browse.byAuthor", { author: h.author })} · {/if}<m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}</div>
+              <div class="meta">{#if h.author}{t("browse.byAuthor", { author: h.author })}{/if}{#if h.downloads || h.platform !== "horizon"}{#if h.author}{" · "}{/if}<m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}{/if}</div>
             </div>
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
             <div class="actions" onclick={(e) => e.stopPropagation()}>
@@ -274,6 +297,19 @@
   .browse[hidden] { display: none; }
   header { display: flex; align-items: center; gap: 16px; padding: 28px 28px 12px; }
   header m3e-heading { flex: none; }
+  /* Same height as the title: two choices, one on. */
+  .platform { flex: none; display: flex; height: 44px; padding: 4px; gap: 2px; border-radius: 22px; background: var(--md-sys-color-surface-container-high); }
+  .platform button {
+    font: inherit; font-size: 15px; font-weight: 500; border: 0; border-radius: 18px; padding: 0 16px; cursor: pointer;
+    background: transparent; color: var(--md-sys-color-on-surface-variant); transition: background 200ms, color 200ms;
+  }
+  .platform button.on { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+  .platform button:disabled:not(.on) { opacity: .45; cursor: default; }
+  .hzinfo { display: flex; gap: 10px; align-items: center; margin: 0 12px 8px; padding: 10px 16px; border-radius: 16px; font-size: 13px;
+    background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
+  .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px;
+    background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); --m3e-icon-size: 14px; }
+  .tag.build { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .search {
     flex: 1; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 20px; border-radius: 28px; min-width: 0;
     background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant);

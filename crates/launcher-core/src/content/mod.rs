@@ -22,36 +22,54 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Where content comes from: one of the two built-in sites, or a custom
+/// Where content comes from: one of the built-in sources (Modrinth and
+/// CurseForge for Java, Horizon's mod registry for Horizon), or a custom
 /// source (a git repository in Modrinth's format, see SOURCES.md) by its id.
 ///
-/// Serialized as a string: "modrinth", "curseforge" or "custom:<id>", so
-/// manifests from before custom sources load unchanged.
+/// Serialized as a string: "modrinth", "curseforge", "horizon" or
+/// "custom:<id>", so manifests from before custom sources load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Source { Modrinth, CurseForge, Custom(String) }
+pub enum Source { Modrinth, CurseForge, Custom(String), Horizon }
+
+/// Which game content is for: Minecraft: Java Edition, or Horizon (a separate
+/// game with its own mods). Java and Horizon content never mix, except that
+/// Java resource packs also work in Horizon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform { #[default] Java, Horizon }
+
+impl Platform {
+    /// The platform of an instance with this loader.
+    pub fn of(loader: LoaderKind) -> Platform { if loader == LoaderKind::Horizon { Platform::Horizon } else { Platform::Java } }
+}
 
 impl Source {
     /// "modrinth", "curseforge" or "custom:<id>".
     pub fn key(&self) -> String {
-        match self { Source::Modrinth => "modrinth".into(), Source::CurseForge => "curseforge".into(), Source::Custom(id) => format!("custom:{id}") }
+        match self { Source::Modrinth => "modrinth".into(), Source::CurseForge => "curseforge".into(), Source::Horizon => "horizon".into(), Source::Custom(id) => format!("custom:{id}") }
     }
     /// Read [`Source::key`].
     pub fn parse(s: &str) -> Option<Source> {
         match s {
             "modrinth" => Some(Source::Modrinth),
             "curseforge" => Some(Source::CurseForge),
+            "horizon" => Some(Source::Horizon),
             _ => s.strip_prefix("custom:").filter(|id| custom::valid_id(id)).map(|id| Source::Custom(id.to_string())),
         }
     }
     /// The source for a settings id ("modrinth", "curseforge" or a custom source's id).
     pub fn from_id(id: &str) -> Source {
-        match id { "modrinth" => Source::Modrinth, "curseforge" => Source::CurseForge, _ => Source::Custom(id.to_string()) }
+        match id { "modrinth" => Source::Modrinth, "curseforge" => Source::CurseForge, "horizon" => Source::Horizon, _ => Source::Custom(id.to_string()) }
     }
     /// The settings id: "modrinth", "curseforge" or the custom source's id.
     pub fn id(&self) -> &str {
-        match self { Source::Modrinth => "modrinth", Source::CurseForge => "curseforge", Source::Custom(id) => id }
+        match self { Source::Modrinth => "modrinth", Source::CurseForge => "curseforge", Source::Horizon => "horizon", Source::Custom(id) => id }
     }
     pub fn custom_id(&self) -> Option<&str> { match self { Source::Custom(id) => Some(id), _ => None } }
+    /// Whether the source can have content for `p` (custom sources can have both).
+    pub fn serves(&self, p: Platform) -> bool {
+        match self { Source::Modrinth | Source::CurseForge => p == Platform::Java, Source::Horizon => p == Platform::Horizon, Source::Custom(_) => true }
+    }
 }
 
 impl std::fmt::Display for Source {
@@ -78,9 +96,16 @@ impl Kind {
     pub fn folder(&self) -> &'static str {
         match self { Kind::Mod => "mods", Kind::ResourcePack => "resourcepacks", Kind::Shader => "shaderpacks", Kind::DataPack => "datapacks", Kind::Modpack => "" }
     }
+    /// The folder in an instance of `platform`: Horizon's mods go to `horizon-mods/`.
+    pub fn folder_for(&self, platform: Platform) -> &'static str {
+        if platform == Platform::Horizon && *self == Kind::Mod { crate::horizon::hmod::MODS_DIR } else { self.folder() }
+    }
+    /// The folder for this kind in `inst`.
+    pub fn folder_in(&self, inst: &Instance) -> &'static str { self.folder_for(Platform::of(inst.loader.kind)) }
     /// The kind of a file by its game-dir relative path (a mod when unsure).
     pub fn of_path(path: &str) -> Kind {
         match path.split('/').next() {
+            Some("horizon-mods") => Kind::Mod,
             Some("resourcepacks") => Kind::ResourcePack,
             Some("shaderpacks") => Kind::Shader,
             Some("datapacks") => Kind::DataPack,
@@ -109,6 +134,9 @@ pub struct SearchQuery {
     /// tags, and once any tag is picked only sources with tags are searched.
     #[serde(default)]
     pub categories: std::collections::BTreeMap<Source, Vec<String>>,
+    /// Java or Horizon content (Browse's "Java Content" / "Horizon Content").
+    #[serde(default)]
+    pub platform: Platform,
 }
 
 /// How a search is ordered on both sites.
@@ -118,13 +146,13 @@ pub enum Sort { Relevance, Downloads, Updated }
 impl SearchQuery {
     /// Everything of `kind` matching `text`, first page of 20.
     pub fn new(text: &str, kind: Kind) -> Self {
-        SearchQuery { text: text.into(), kind, minecraft: None, loader: None, offset: 0, limit: 20, sort: None, sources: None, categories: Default::default() }
+        SearchQuery { text: text.into(), kind, minecraft: None, loader: None, offset: 0, limit: 20, sort: None, sources: None, categories: Default::default(), platform: Platform::Java }
     }
 
     /// The sources this query searches, out of `order` (enabled, by priority).
     pub fn searched(&self, order: &[Source]) -> Vec<Source> {
         let tagged = self.categories.values().any(|v| !v.is_empty());
-        order.iter().filter(|s| self.sources.as_ref().is_none_or(|w| w.contains(s)))
+        order.iter().filter(|s| s.serves(self.platform)).filter(|s| self.sources.as_ref().is_none_or(|w| w.contains(s)))
             .filter(|s| !tagged || self.categories.get(s).is_some_and(|v| !v.is_empty()))
             .cloned().collect()
     }
@@ -155,6 +183,12 @@ pub struct Hit {
     /// The same project on the other platform(s), when search found it on both.
     #[serde(default)]
     pub others: Vec<HitRef>,
+    /// Java or Horizon content.
+    #[serde(default)]
+    pub platform: Platform,
+    /// A Horizon native mod: the game is built with it before it runs (a one-time build).
+    #[serde(default)]
+    pub native: bool,
 }
 
 /// Where else a search hit lives (see [`Hit::others`]).
@@ -219,6 +253,12 @@ pub struct FileRef {
     /// Required projects on other sources (custom sources can depend on Modrinth or CurseForge).
     #[serde(default)]
     pub external_deps: Vec<ProjectRef>,
+    /// Checked along with the others when given (Horizon's registry pins SHA-256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// A Horizon native mod (built into the game before it runs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
 }
 
 impl FileRef {
@@ -432,17 +472,20 @@ impl Manifest {
         let game = inst.game_dir(paths);
         let known: HashSet<&str> = self.items.iter().map(|i| i.path.as_str()).collect();
         let mut out = vec![];
+        let horizon = Platform::of(inst.loader.kind) == Platform::Horizon;
         for kind in [Kind::Mod, Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
-            let Ok(rd) = std::fs::read_dir(game.join(kind.folder())) else { continue };
+            let folder = kind.folder_in(inst);
+            let Ok(rd) = std::fs::read_dir(game.join(folder)) else { continue };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 if name.starts_with('.') { continue; }
                 let is_file = e.file_type().map(|t| t.is_file()).unwrap_or(false);
-                // Mods are jars; packs and shaders can be zips or folders.
-                if kind == Kind::Mod && !(is_file && (name.ends_with(".jar") || name.ends_with(".jar.disabled"))) { continue; }
+                // Mods are jars (Horizon's: .hmod files or mod folders); packs and shaders can be zips or folders.
+                if kind == Kind::Mod && !horizon && !(is_file && (name.ends_with(".jar") || name.ends_with(".jar.disabled"))) { continue; }
+                if kind == Kind::Mod && horizon && !((is_file && (name.ends_with(".hmod") || name.ends_with(".hmod.disabled"))) || e.path().join("horizon-mod.toml").is_file()) { continue; }
                 // Data packs are zips or folders.
                 if kind == Kind::DataPack && is_file && !(name.ends_with(".zip") || name.ends_with(".zip.disabled")) { continue; }
-                let rel = format!("{}/{name}", kind.folder());
+                let rel = format!("{folder}/{name}");
                 if !known.contains(rel.as_str()) { out.push(LocalFile { name, kind, path: rel }); }
             }
         }
@@ -470,6 +513,7 @@ impl Manifest {
             && let Some(other) = Self::load(paths, inst).partner(&new).filter(|o| !is_disabled(&o.path)).map(|o| o.path.clone()) {
                 Self::rename_enabled(paths, inst, &other, false)?;
             }
+        sync_horizon(paths, inst);
         Ok(new)
     }
 
@@ -497,6 +541,7 @@ impl Manifest {
         let before = m.items.len();
         m.items.retain(|i| i.path != path);
         if m.items.len() != before { m.save(paths, inst)?; }
+        sync_horizon(paths, inst);
         Ok(())
     }
 }
@@ -504,7 +549,16 @@ impl Manifest {
 /// A required project as "<source key>:<id>": `r` as it is when it already
 /// names a source, else on `source`.
 pub(crate) fn qualified(source: &Source, r: &str) -> String {
-    if r.starts_with("modrinth:") || r.starts_with("curseforge:") || r.starts_with("custom:") { r.to_string() } else { format!("{}:{r}", source.key()) }
+    if r.starts_with("modrinth:") || r.starts_with("curseforge:") || r.starts_with("custom:") || r.starts_with("horizon:") { r.to_string() } else { format!("{}:{r}", source.key()) }
+}
+
+/// In a Horizon instance, make `horizon-mods.txt` and `horizon-graphics.txt` follow the files
+/// (Horizon only loads mods turned on there). Best effort: the launch does it again.
+pub(crate) fn sync_horizon(paths: &Paths, inst: &Instance) {
+    if inst.loader.kind != LoaderKind::Horizon { return; }
+    let game = inst.game_dir(paths);
+    let _ = crate::horizon::hmod::sync_enabled(&game, &[]);
+    let _ = crate::horizon::hmod::sync_shader(&game);
 }
 
 impl Manifest {
@@ -523,7 +577,7 @@ impl Manifest {
 /// Only a direct child of a content folder may be renamed or deleted.
 fn check_content_path(path: &str) -> Result<()> {
     let ok = path.split_once('/').is_some_and(|(folder, name)| {
-        ["mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder)
+        ["mods", "horizon-mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder)
             && !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
     });
     if ok { Ok(()) } else { Err(Error::Other(format!("{path} isn't in a content folder."))) }
@@ -611,9 +665,15 @@ pub fn group_hits(hits: Vec<Hit>, order: &[Source]) -> Vec<Hit> {
     }).collect()
 }
 
-/// What versions must work with: a Minecraft version (any when None) and, for mods, a loader.
+/// What versions must work with: a Minecraft version (any when None), for mods a loader,
+/// and the game (Java or Horizon: their content never mixes, except Java resource packs in Horizon).
 #[derive(Debug, Clone, Copy)]
-pub struct Compat<'a> { pub minecraft: Option<&'a str>, pub loader: Option<LoaderKind> }
+pub struct Compat<'a> { pub minecraft: Option<&'a str>, pub loader: Option<LoaderKind>, pub platform: Platform }
+
+/// Whether content for `content` works in a game of `game` (Java resource packs also work in Horizon).
+pub fn platform_fits(content: Platform, game: Platform, kind: Kind) -> bool {
+    content == game || (game == Platform::Horizon && content == Platform::Java && kind == Kind::ResourcePack)
+}
 
 impl<'a> Compat<'a> {
     /// Resource packs, shaders and data packs don't depend on the mod loader, and modpacks
@@ -622,7 +682,7 @@ impl<'a> Compat<'a> {
         if kind == Kind::Modpack { return None; }
         let i = inst?;
         let loader = Some(i.loader.kind).filter(|k| kind == Kind::Mod && *k != LoaderKind::Vanilla);
-        Some(Compat { minecraft: Some(&i.minecraft), loader })
+        Some(Compat { minecraft: Some(&i.minecraft), loader, platform: Platform::of(i.loader.kind) })
     }
 }
 
@@ -678,6 +738,9 @@ pub struct Content {
     assets: custom::host::AssetMemo,
     /// Project versions fetched this run (see [`pager::VersionCache`]); None fetches every time.
     versions: Option<std::sync::Arc<pager::VersionCache>>,
+    /// The data folder (Horizon's signed lists, registry cache and builds); None in tests and examples.
+    pub data: Option<std::path::PathBuf>,
+    horizon: std::sync::Mutex<Option<std::sync::Arc<crate::horizon::registry::Cached>>>,
 }
 
 impl Content {
@@ -700,13 +763,50 @@ impl Content {
             custom,
             names: list.iter().map(|s| (s.source().key(), s.name.clone())).collect(),
             cache, snapshots: Default::default(), assets: Default::default(), versions: None,
+            data: None, horizon: Default::default(),
         }
+    }
+
+    /// Use the data folder at `root` for Horizon's lists, registry cache and builds.
+    pub fn with_data(mut self, root: std::path::PathBuf) -> Self { self.data = Some(root); self }
+
+    /// Horizon's mod registry (read again when the cached copy is old).
+    pub async fn horizon_registry(&self) -> Result<std::sync::Arc<crate::horizon::registry::Cached>> {
+        if let Some(c) = self.horizon.lock().unwrap().clone() { return Ok(c); }
+        self.load_horizon(false).await
+    }
+
+    /// Read Horizon's registry again now (Settings → Sources → Refresh).
+    pub async fn refresh_horizon(&self) -> Result<std::sync::Arc<crate::horizon::registry::Cached>> { self.load_horizon(true).await }
+
+    async fn load_horizon(&self, force: bool) -> Result<std::sync::Arc<crate::horizon::registry::Cached>> {
+        let paths = self.data.as_ref().map(Paths::new);
+        let store = paths.as_ref().map(crate::horizon::lists);
+        let cache = paths.as_ref().map(crate::horizon::cache_dir);
+        let c = std::sync::Arc::new(crate::horizon::registry::load(&self.http, store.as_ref(), cache.as_deref(), force).await?);
+        *self.horizon.lock().unwrap() = Some(c.clone());
+        Ok(c)
+    }
+
+    /// What Horizon content `inst`'s build loads (else the newest downloaded build's, else the current API).
+    pub fn horizon_support(&self, inst: Option<&Instance>) -> crate::horizon::registry::Support {
+        let Some(d) = &self.data else { return Default::default() };
+        let paths = Paths::new(d);
+        if let Some(i) = inst.filter(|i| i.loader.kind == LoaderKind::Horizon)
+            && let Some(r) = i.loader.version.as_deref().and_then(|v| crate::horizon::builds::read_record(&paths, v)) { return r.content(); }
+        crate::horizon::builds::installed(&paths).first().map(|r| r.content()).unwrap_or_default()
+    }
+
+    /// The Minecraft version Horizon builds are made for.
+    pub fn horizon_minecraft(&self) -> String {
+        self.data.as_ref().and_then(|d| crate::horizon::builds::installed(&Paths::new(d)).into_iter().next()).map(|r| r.minecraft)
+            .unwrap_or_else(|| crate::horizon::FALLBACK_MINECRAFT.into())
     }
 
     /// A source's display name.
     pub fn name_of(&self, s: &Source) -> String {
         self.names.get(&s.key()).cloned().unwrap_or_else(|| match s {
-            Source::Modrinth => "Modrinth".into(), Source::CurseForge => "CurseForge".into(), Source::Custom(id) => id.clone(),
+            Source::Modrinth => "Modrinth".into(), Source::CurseForge => "CurseForge".into(), Source::Horizon => "Horizon Mods".into(), Source::Custom(id) => id.clone(),
         })
     }
 
@@ -729,13 +829,17 @@ impl Content {
             Source::Modrinth => modrinth::search(&self.http, q).await,
             Source::CurseForge => self.cf()?.search(q).await,
             Source::Custom(id) => Ok(self.snapshot(id).await?.search(s, &self.custom_page(id), q)),
+            Source::Horizon => {
+                let reg = self.horizon_registry().await?;
+                Ok(reg.index.search(q, &self.horizon_support(None)))
+            }
         }
     }
 
-    pub async fn search(&self, q: &SearchQuery) -> SearchResults {
+    /// Search one platform's sources and fold their hits (see [`group_hits`]).
+    async fn search_side(&self, q: &SearchQuery, out: &mut SearchResults) -> Vec<Hit> {
         let searched = q.searched(&self.order);
         let results = futures::future::join_all(searched.iter().map(|s| self.search_one(s, q))).await;
-        let mut out = SearchResults::default();
         let mut lists = vec![];
         for (s, r) in searched.iter().zip(results) {
             match r {
@@ -749,22 +853,53 @@ impl Content {
             }
         }
         let max = lists.iter().map(Vec::len).max().unwrap_or(0);
-        for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { out.hits.push(h.clone()); } } }
-        out.hits = group_hits(out.hits, &self.order);
+        let mut hits = vec![];
+        for i in 0..max { for l in &lists { if let Some(h) = l.get(i) { hits.push(h.clone()); } } }
+        let hits = group_hits(hits, &self.order);
         // A project on several sources may have made only one source's page: look for it on the others.
-        out.hits = self.enrich(std::mem::take(&mut out.hits), q.kind).await;
+        if q.platform == Platform::Java { self.enrich(hits, q.kind).await } else { hits }
+    }
+
+    /// Search every enabled source of the query's platform at once and interleave results by
+    /// popularity, in priority order, so no source dominates the first page. Java and Horizon
+    /// projects are never folded together; in Horizon's resource packs, Java's come along
+    /// (they work in both), as separate entries.
+    pub async fn search(&self, q: &SearchQuery) -> SearchResults {
+        let mut out = SearchResults::default();
+        let own = self.search_side(q, &mut out).await;
+        let java = if q.platform == Platform::Horizon && q.kind == Kind::ResourcePack {
+            let mut jq = q.clone();
+            jq.platform = Platform::Java;
+            jq.loader = None;
+            if jq.minecraft.is_none() { jq.minecraft = Some(self.horizon_minecraft()); }
+            self.search_side(&jq, &mut out).await
+        } else { vec![] };
+        let max = own.len().max(java.len());
+        for i in 0..max {
+            if let Some(h) = own.get(i) { out.hits.push(h.clone()); }
+            if let Some(h) = java.get(i) { out.hits.push(h.clone()); }
+        }
         // Every source sorted by downloads: one list by downloads too (stable, so ties keep the interleave).
-        if q.sort() == Sort::Downloads { out.hits.sort_by_key(|h| std::cmp::Reverse(h.downloads)); }
+        // Not with Java's resource packs beside Horizon's: their numbers would bury Horizon's own.
+        if q.sort() == Sort::Downloads && java.is_empty() { out.hits.sort_by_key(|h| std::cmp::Reverse(h.downloads)); }
         out
     }
 
     /// Versions of a project, newest first, compatible with `inst` when given.
     pub async fn versions(&self, source: &Source, project: &str, inst: Option<&Instance>, kind: Kind) -> Result<Vec<FileRef>> {
         let compat = Compat::of(inst, kind);
+        // Java mods, shaders and data packs don't work in Horizon (resource packs do), nor Horizon's in Java.
+        if let Some(c) = compat && !source.serves(c.platform) && !(source.serves(Platform::Java) && platform_fits(Platform::Java, c.platform, kind)) {
+            return Ok(vec![]);
+        }
         match source {
             Source::Modrinth => pager::modrinth_versions(self, project, compat, kind).await,
             Source::CurseForge => self.cf()?.files(project, compat).await,
             Source::Custom(id) => self.snapshot(id).await?.versions(source, &self.custom_page(id), project, compat, kind),
+            Source::Horizon => {
+                let reg = self.horizon_registry().await?;
+                reg.index.versions(project, compat.and_then(|c| c.minecraft), &self.horizon_support(inst))
+            }
         }
     }
 
@@ -789,6 +924,7 @@ impl Content {
             Source::Modrinth => modrinth::version(&self.http, version).await?,
             Source::CurseForge => self.cf()?.file(project, version).await?,
             Source::Custom(id) => self.snapshot(id).await?.version(source, &self.custom_page(id), version)?,
+            Source::Horizon => self.horizon_registry().await?.index.version(project, version)?,
         };
         if f.project_id != project { return Err(Error::Other("That version belongs to a different project.".into())); }
         Ok(f)
@@ -891,8 +1027,34 @@ impl Content {
             };
             // The new version keeps the old one's lock, icon and whether it was disabled.
             let disabled = old.as_ref().is_some_and(|o| is_disabled(&o.path));
-            let rel = format!("{}/{}{}", kind_here.folder(), f.filename, if disabled { ".disabled" } else { "" });
+            let rel = format!("{}/{}{}", kind_here.folder_in(inst), f.filename, if disabled { ".disabled" } else { "" });
             let staged = match &f.url {
+                Some(url) if *source == Source::Horizon => {
+                    // Horizon's registry: downloaded and checked now (content.md, "Before installing a
+                    // file"), so a mod's own manifest can name its dependencies.
+                    let s = staging.join(format!("{}-{}", plans.len(), f.filename));
+                    let job = self.job(url, s.clone(), &f).await?;
+                    let reg = self.horizon_registry().await?;
+                    let checked = match download_all(&self.http, vec![job], 1, None).await {
+                        Ok(()) => reg.index.check_file(&pid, &f.version_id, &s),
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = checked { let _ = std::fs::remove_dir_all(&staging); return Err(e); }
+                    if kind_here == Kind::Mod && let Ok(m) = crate::horizon::hmod::read_manifest(&s) {
+                        let support = self.horizon_support(Some(inst));
+                        for r in m.requirements().into_iter().filter(|r| !r.optional) {
+                            match reg.index.resolve(&r.id, &r.version, Some(&inst.minecraft), &support) {
+                                Some(d) => queue.push(((r.id.clone(), r.id.clone(), true, Some(d.version_id)), Some(Kind::Mod))),
+                                None if !manifest.has(source, &r.id) => {
+                                    let _ = std::fs::remove_dir_all(&staging);
+                                    return Err(Error::Other(format!("{ptitle} needs {} {}, which Horizon's registry doesn't have for this build.", r.id, r.version)));
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    Some(s)
+                }
                 Some(url) => {
                     let s = staging.join(format!("{}-{}", plans.len(), f.filename));
                     jobs.push(self.job(url, s.clone(), &f).await?);
@@ -932,6 +1094,7 @@ impl Content {
             if let Ok(t) = self.title(&item.source, &item.project_id).await { item.title = t; }
         }
         manifest.save(paths, inst)?;
+        sync_horizon(paths, inst);
         // Dependencies on other sources, unless that project is installed already.
         let sources: std::collections::BTreeSet<Source> = external.iter().map(|r| r.source.clone()).collect();
         for src in sources {
@@ -1026,7 +1189,7 @@ impl Content {
     /// a custom source's key goes to its own host (see [`Content::authorize`]).
     pub(crate) async fn job(&self, url: &str, dest: std::path::PathBuf, f: &FileRef) -> Result<Job> {
         let (url, headers) = self.authorize(url, Some(&f.source)).await?;
-        let mut j = Job::new(url.clone(), dest).sha1(f.sha1.clone()).sha512(f.sha512.clone()).size(f.size);
+        let mut j = Job::new(url.clone(), dest).sha1(f.sha1.clone()).sha512(f.sha512.clone()).sha256(f.sha256.clone()).size(f.size);
         j.headers = headers;
         if f.source == Source::CurseForge && url.contains("forgecdn.net")
             && let Some(k) = &self.curseforge_key { j.headers.push(("x-api-key".into(), k.clone())); }
@@ -1037,7 +1200,7 @@ impl Content {
         match source {
             Source::Modrinth => modrinth::title(&self.http, project).await,
             Source::CurseForge => self.cf()?.title(project).await,
-            Source::Custom(_) => Ok(self.project_info(source, project).await?.title),
+            Source::Custom(_) | Source::Horizon => Ok(self.project_info(source, project).await?.title),
         }
     }
 
@@ -1047,6 +1210,7 @@ impl Content {
             Source::Modrinth => modrinth::info(&self.http, project).await,
             Source::CurseForge => self.cf()?.info(project).await,
             Source::Custom(id) => self.snapshot(id).await?.info(project),
+            Source::Horizon => self.horizon_registry().await?.index.info(project),
         }
     }
 
@@ -1122,6 +1286,7 @@ pub(crate) fn loader_slug(k: LoaderKind) -> Option<&'static str> {
         LoaderKind::Quilt => Some("quilt"),
         LoaderKind::Forge => Some("forge"),
         LoaderKind::NeoForge => Some("neoforge"),
+        LoaderKind::Horizon => Some("horizon"),
     }
 }
 
@@ -1132,7 +1297,7 @@ mod tests {
 
     fn hit(source: Source, id: &str, slug: &str, title: &str, author: &str, downloads: u64) -> Hit {
         Hit { source, id: id.into(), slug: slug.into(), title: title.into(), summary: String::new(), author: author.into(),
-              icon: None, downloads, url: format!("https://x/{slug}"), others: vec![] }
+              icon: None, downloads, url: format!("https://x/{slug}"), others: vec![], platform: crate::content::Platform::Java, native: false }
     }
     const MR: Source = Source::Modrinth;
     const CF: Source = Source::CurseForge;
@@ -1241,7 +1406,7 @@ mod tests {
     fn versions_sort_newest_first_across_platforms() {
         let f = |src, id: &str, date: &str| FileRef { source: src, project_id: "p".into(), version_id: id.into(), version_name: id.into(),
             filename: String::new(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
-            published: date.into(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
+            published: date.into(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![], sha256: None, native: false };
         let mut v = vec![
             f(MR, "old", "2024-01-02T10:00:00.123456Z"), f(CF, "none", ""),
             f(CF, "new", "2024-03-01T00:00:00Z"), f(MR, "mid", "2024-02-01T00:00:00+02:00"),

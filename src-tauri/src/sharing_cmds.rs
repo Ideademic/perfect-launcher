@@ -404,6 +404,9 @@ impl Drop for PushGuard<'_> {
 #[tauri::command]
 pub async fn share_push(app: AppHandle, sh: TState<'_, Sharing>, st: TState<'_, Arc<AppState>>, id: String, to: Vec<String>, folders: Vec<String>, symbol_png: Option<String>) -> Res<Pushed> {
     let inst = Instance::load(&st.paths, &id).map_err(e)?;
+    if inst.loader.kind == launcher_core::instance::LoaderKind::Horizon {
+        return Err("Horizon instances can't be shared yet: sharing sends Java packs.".into());
+    }
     let (net, keys) = match (sh.net(), sh.keys()) { (Some(n), Some(k)) => (n, k), _ => return Err("Set up sharing first: choose a username in Settings → Sharing.".into()) };
     {
         let mut p = sh.pushing.lock().unwrap();

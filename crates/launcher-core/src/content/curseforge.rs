@@ -25,7 +25,7 @@ pub(crate) fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack
 /// CurseForge's "Data Packs" class.
 pub const DATA_PACKS: u32 = 6945;
 pub fn loader_type(k: LoaderKind) -> Option<u32> {
-    match k { LoaderKind::Forge => Some(1), LoaderKind::Fabric => Some(4), LoaderKind::Quilt => Some(5), LoaderKind::NeoForge => Some(6), LoaderKind::Vanilla => None }
+    match k { LoaderKind::Forge => Some(1), LoaderKind::Fabric => Some(4), LoaderKind::Quilt => Some(5), LoaderKind::NeoForge => Some(6), LoaderKind::Vanilla | LoaderKind::Horizon => None }
 }
 
 #[derive(Deserialize)] pub(crate) struct Data<T> { pub data: T, #[serde(default)] pagination: Option<Pagination> }
@@ -182,7 +182,7 @@ pub(crate) fn hit(m: Mod) -> Hit {
         author: m.authors.first().map(|a| a.name.clone()).unwrap_or_default(),
         icon: m.logo.and_then(|l| l.thumbnail_url), downloads: m.download_count as u64,
         url: m.links.and_then(|l| l.website_url).unwrap_or_else(|| format!("https://www.curseforge.com/minecraft/mc-mods/{}", m.slug)),
-        others: vec![],
+        others: vec![], platform: crate::content::Platform::Java, native: false,
     }
 }
 
@@ -202,6 +202,6 @@ fn file_ref(f: File, page: &str) -> FileRef {
         filename: f.file_name, url: f.download_url.filter(|u| !u.is_empty()),
         sha1: f.hashes.iter().find(|h| h.algo == 1).map(|h| h.value.clone()), size: Some(f.file_length),
         required_deps: f.dependencies.iter().filter(|d| d.relation_type == 3).map(|d| d.mod_id.to_string()).collect(),
-        page: page.to_string(), sha512: None, external_deps: vec![],
+        page: page.to_string(), sha512: None, external_deps: vec![], sha256: None, native: false,
     }
 }

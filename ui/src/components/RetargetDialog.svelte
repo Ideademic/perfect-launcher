@@ -3,7 +3,7 @@
   // Change an instance's Minecraft version, loader and loader version, and
   // move its content along: pick a target, check what happens to each item, apply.
   import { onDestroy, onMount, untrack } from "svelte";
-  import { api, kindIcon, listen, loaderLabel, LOADER_ORDER, versionNote, openUrl, type LoaderVersionItem, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
+  import { api, kindIcon, listen, loaderLabel, JAVA_LOADERS, versionNote, openUrl, type LoaderVersionItem, type Instance, type LoaderKind, type RetargetAction, type RetargetItem,
     type RetargetPlan, type RetargetProgress, type RetargetResult, type VersionItem } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import { t } from "../lib/i18n/index.svelte";
@@ -26,7 +26,7 @@
   /** Offered versions per loader: stable ones, plus pre-releases when that's on (and always the instance's own). */
   let available = $derived(Object.fromEntries(Object.entries(all).map(([k, list]) => [k, list!.filter((v) => prereleases || !v.pre || (k === instance.loader.kind && v.version === instance.loader.version)).map((v) => v.version)])) as Partial<Record<LoaderKind, string[]>>);
   let loadingLoaders = $state(false);
-  const LOADERS = LOADER_ORDER;
+  const LOADERS = JAVA_LOADERS;
 
   onMount(async () => {
     minecraft = instance.minecraft;

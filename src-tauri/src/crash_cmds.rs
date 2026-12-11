@@ -112,6 +112,43 @@ pub async fn on_exit(state: &Arc<AppState>, id: &str, status: Option<std::proces
     Some(info)
 }
 
+/// When a Horizon game exits (docs/api/launch.md, "When it ends"): 0 is a quit, 2 a command
+/// line it refused (stderr names the option), 1 and 101 a crash whose report the last stderr
+/// line names. A Stop press isn't a crash.
+pub fn horizon_exit(state: &Arc<AppState>, id: &str, status: Option<std::process::ExitStatus>, game: &std::path::Path, stderr: &[String]) -> Option<CrashInfo> {
+    let stopped = state.crash.stopping.lock().unwrap().remove(id);
+    let code = status.and_then(|s| s.code());
+    let signal = status.as_ref().and_then(signal_of);
+    let last = stderr.iter().rev().find(|l| !l.trim().is_empty()).cloned();
+    let info = match code {
+        Some(0) => return None,
+        _ if stopped => return None,
+        Some(2) => CrashInfo {
+            file: None, kind: CrashKind::Launch,
+            summary: "Horizon refused how Perfect Launcher started it.".into(), suspects: vec![],
+            details: vec![last.unwrap_or_default(), "This is a problem in Perfect Launcher, not in your game: try another Horizon build, and please report it.".into()],
+        },
+        _ => {
+            let report = stderr.iter().rev().find_map(|l| launcher_core::horizon::prepare::crash_report_line(l)).map(std::path::PathBuf::from);
+            // Shown in the crash panel when it's one of the game folder's crash reports.
+            let file = report.as_ref().and_then(|p| p.strip_prefix(game).ok()).map(|r| r.to_string_lossy().replace('\\', "/"))
+                .filter(|r| crash::crash_file_path(game, r).is_some());
+            let mut details: Vec<String> = stderr.iter().rev().filter(|l| !l.trim().is_empty() && launcher_core::horizon::prepare::crash_report_line(l).is_none()).take(6).cloned().collect();
+            details.reverse();
+            if let Some(p) = &report && file.is_none() { details.push(format!("Horizon saved a crash report at {}.", p.display())); }
+            if let Some(d) = exit_detail(code, signal) { details.push(d); }
+            CrashInfo {
+                file, kind: CrashKind::Game,
+                summary: match code { Some(101) => "Horizon panicked and closed.".into(), Some(c) => format!("Horizon stopped on an error (exit code {c})."), None => "Horizon closed unexpectedly.".into() },
+                suspects: vec![], details,
+            }
+        }
+    };
+    let info = clean_info(state, info);
+    state.crash.last.lock().unwrap().insert(id.to_string(), info.clone());
+    Some(info)
+}
+
 /// What an exit code or signal says, when it says something.
 fn exit_detail(code: Option<i32>, signal: Option<i32>) -> Option<String> {
     match (code, signal) {

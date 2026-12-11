@@ -12,8 +12,21 @@ use tauri::{Emitter, State};
 #[tauri::command]
 pub async fn retarget_plan(s: State<'_, Arc<AppState>>, id: String, minecraft: String, loader: Loader) -> Res<Plan> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    horizon_switch(&inst, &loader)?;
     let global_java = s.settings.lock().unwrap().java_path.clone();
     Ok(retarget::plan(&content_api(&s), &s.paths, &inst, &Target { minecraft, loader }, global_java.as_deref()).await)
+}
+
+/// Horizon and Java are different games: an instance doesn't move between them
+/// (and a Horizon instance changes its build in its own settings).
+fn horizon_switch(inst: &Instance, loader: &Loader) -> Res<()> {
+    use launcher_core::instance::LoaderKind::Horizon;
+    match (inst.loader.kind == Horizon, loader.kind == Horizon) {
+        (false, true) => Err("A Java instance can't become a Horizon one: Horizon is a different game, and Java mods don't work in it. Make a new Horizon instance instead.".into()),
+        (true, false) => Err("A Horizon instance can't become a Java one: Horizon's mods don't work in Minecraft: Java Edition. Make a new instance instead.".into()),
+        (true, true) => Err("Change a Horizon instance's build in its settings.".into()),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -38,6 +51,7 @@ pub struct RetargetResult {
 pub async fn retarget_apply(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, minecraft: String, loader: Loader, options: Options) -> Res<RetargetResult> {
     if !options.copy { s.not_busy(&id, "changing its version")?; }
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    horizon_switch(&inst, &loader)?;
     let progress = move |stage: &str, done: usize, total: usize| {
         let _ = app.emit("retarget-progress", RetargetProgress { instance: id.clone(), stage: stage.into(), done, total });
     };

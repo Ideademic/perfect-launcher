@@ -127,6 +127,11 @@ fn plan_libraries(paths: &Paths, libs: &[Library], p: &Platform) -> LibPlan {
     plan
 }
 
+/// Download jobs for the libraries of `libs` this computer uses (Horizon's pinned version JSON).
+pub fn library_jobs(paths: &Paths, libs: &[Library]) -> Vec<Job> {
+    plan_libraries(paths, libs, &Platform::current()).jobs
+}
+
 fn has_arm64_natives(libs: &[Library], p: &Platform) -> bool {
     libs.iter().filter(|l| allowed(&l.rules, p, &Features::default()))
         .any(|l| l.name.contains("natives-macos-arm64") || l.name.contains("natives-osx-arm64"))

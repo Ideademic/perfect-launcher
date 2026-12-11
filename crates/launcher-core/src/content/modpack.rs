@@ -391,7 +391,7 @@ async fn identify_pack_files(c: &Content, files: &mut [PackFile]) {
                 Source::Modrinth => f.sha1.as_ref().and_then(|h| mr.as_ref()?.get(h)).map(|k| modrinth::Known {
                     project_id: k.project_id.clone(), version_id: k.version_id.clone(), version_name: k.version_name.clone(), title: k.title.clone(), requires: k.requires.clone(),
                 }),
-                Source::CurseForge => None,
+                Source::CurseForge | Source::Horizon => None,
                 Source::Custom(_) => snaps.iter().find(|(s, ..)| s == &src)
                     .and_then(|(_, s, ix)| s.known(ix, &[f.sha1.as_deref().unwrap_or(""), f.sha512.as_deref().unwrap_or("")].into_iter().filter(|h| !h.is_empty()).collect::<Vec<_>>())),
             };
@@ -727,6 +727,12 @@ async fn project_meta(c: &Content, source: &Source, project: &str) -> Result<(St
             let snap = c.snapshot(id).await?;
             let hit = snap.project_hit(source, &c.custom_page(id), project)
                 .ok_or_else(|| Error::Other(format!("{} doesn't have this modpack any more.", c.name_of(source))))?;
+            Ok((hit.title, hit.icon, hit.url))
+        }
+        Source::Horizon => {
+            let reg = c.horizon_registry().await?;
+            let p = reg.index.project(project).ok_or_else(|| Error::Other("Horizon's registry doesn't have this modpack any more.".into()))?;
+            let hit = reg.index.hit(p);
             Ok((hit.title, hit.icon, hit.url))
         }
     }
@@ -1259,7 +1265,7 @@ mod tests {
 
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
-            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
+            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![], sha256: None, native: false };
         let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Some(Site { source: &Source::Modrinth, project: "proj", current_id: Some("v1"), target: &target }), "1.0".into())
             .await.unwrap();
 
@@ -1316,7 +1322,7 @@ mod tests {
         let v2 = make_pack(dir.path(), "v2", "1.21.1", &base, &[("mods/b.jar", "missing", b"b two")], &[]);
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
-            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![] };
+            published: String::new(), game_versions: vec![], loaders: vec![], sha512: None, external_deps: vec![], sha256: None, native: false };
         let r = apply_update(&c, &paths, &inst, &v2, PackRecord::load(&paths, &inst), Some(Site { source: &Source::Modrinth, project: "proj", current_id: None, target: &target }), "1.0".into()).await;
         assert!(r.is_err());
         assert_eq!(std::fs::read(inst.game_dir(&paths).join("mods/b.jar")).unwrap(), b"b one");
@@ -1407,7 +1413,7 @@ mod tests {
         let inst = Instance::new(&paths, "P", "1.20.1", Loader { kind: LoaderKind::Forge, version: None });
         let f = |id: &str, loaders: &[&str]| FileRef { source: Source::Modrinth, project_id: "p".into(), version_id: id.into(), version_name: id.into(),
             filename: String::new(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(), published: String::new(),
-            game_versions: vec![], loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![] };
+            game_versions: vec![], loaders: loaders.iter().map(|s| s.to_string()).collect(), sha512: None, external_deps: vec![], sha256: None, native: false };
         let vs = [f("4", &["neoforge"]), f("3", &["forge"]), f("2", &["forge"]), f("1", &[])];
         assert_eq!(newest_compatible(&vs, &inst, Some("2")).map(|f| f.version_id.as_str()), Some("3"));
         assert!(newest_compatible(&vs, &inst, Some("3")).is_none());

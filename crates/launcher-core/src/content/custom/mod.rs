@@ -76,17 +76,17 @@ impl SourceConfig {
     }
 
     pub fn source(&self) -> Source { Source::from_id(&self.id) }
-    pub fn builtin(&self) -> bool { matches!(self.id.as_str(), "modrinth" | "curseforge") }
+    pub fn builtin(&self) -> bool { matches!(self.id.as_str(), "modrinth" | "curseforge" | "horizon") }
     pub fn location(&self) -> Result<Location> {
         let url = self.url.as_deref().ok_or_else(|| Error::Other(format!("{} has no address.", self.name)))?;
         Location::parse(url, self.git_ref.as_deref(), self.host)
     }
 }
 
-/// Modrinth and CurseForge, in their default order.
+/// Modrinth and CurseForge (Java content) and Horizon's mod registry (Horizon content), in their default order.
 pub fn builtins() -> Vec<SourceConfig> {
     let b = |id: &str, name: &str, color: &str| SourceConfig { id: id.into(), name: name.into(), color: color.into(), enabled: true, url: None, git_ref: None, host: None, renamed: false, recolored: false };
-    vec![b("modrinth", "Modrinth", "mint"), b("curseforge", "CurseForge", "apricot")]
+    vec![b("modrinth", "Modrinth", "mint"), b("curseforge", "CurseForge", "apricot"), b("horizon", "Horizon Mods", "lavender")]
 }
 
 /// A saved list made whole: built-ins present (appended if missing), ids
@@ -108,7 +108,7 @@ pub fn normalize(list: Vec<SourceConfig>) -> Vec<SourceConfig> {
 /// Custom source ids: 1 to 40 lowercase letters, digits and '-', and not a built-in's.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && !matches!(id, "modrinth" | "curseforge")
+        && !matches!(id, "modrinth" | "curseforge" | "horizon")
 }
 
 /// A new id from a source's name, unique among `taken`.

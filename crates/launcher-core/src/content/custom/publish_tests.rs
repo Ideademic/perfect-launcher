@@ -319,7 +319,7 @@ fn version_edit(project: &str, number: &str, url: &str, data: &[u8], deps: Vec<f
     Edit::Version { project_id: project.into(), original_id: None, version: VersionDoc { version: Version {
         version_number: number.into(), game_versions: vec!["1.21.5".into(), "1.21.4".into()], loaders: vec!["fabric".into()], version_type: "release".into(), dependencies: deps,
         files: vec![format::VersionFile { url: url.into(), filename: format!("glow-{number}.jar"), primary: false, size: data.len() as u64,
-            hashes: format::Hashes { sha1: Some(crate::skins::sha1_hex(data)), sha512: Some(hex::encode(sha2::Sha512::digest(data))) } }],
+            hashes: format::Hashes { sha1: Some(crate::skins::sha1_hex(data)), sha512: Some(hex::encode(sha2::Sha512::digest(data))), sha256: None } }],
         ..Default::default() }, extra: Map::new() } }
 }
 

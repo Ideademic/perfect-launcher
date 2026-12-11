@@ -6,7 +6,11 @@ import { t } from "./i18n/index.svelte";
 // The mock is only loaded in a plain browser, so the app never ships it in its startup code.
 const mock = () => import("./mock").then((m) => m.mock);
 
-export type LoaderKind = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
+/** "horizon" is Horizon (playhorizon.dev), a separate game run like a loader; its version is a Horizon build id. */
+export type LoaderKind = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "horizon";
+/** Which game content is for. Java and Horizon content never mix, except that Java resource packs also work in Horizon. */
+export type Platform = "java" | "horizon";
+export const platformOf = (l: LoaderKind): Platform => (l === "horizon" ? "horizon" : "java");
 export interface Loader { kind: LoaderKind; version: string | null }
 export interface Instance {
   id: string; name: string; minecraft: string; loader: Loader;
@@ -43,7 +47,9 @@ export interface DeviceCode { device_code: string; user_code: string; verificati
 export interface VersionItem { id: string; kind: string; release_time: string }
 export interface LoaderVersionItem { version: string; pre: boolean }
 /** The order loaders are offered in everywhere. */
-export const LOADER_ORDER: LoaderKind[] = ["vanilla", "fabric", "neoforge", "quilt", "forge"];
+export const LOADER_ORDER: LoaderKind[] = ["vanilla", "fabric", "neoforge", "quilt", "forge", "horizon"];
+/** The Java loaders (what Java content filters by). */
+export const JAVA_LOADERS: LoaderKind[] = LOADER_ORDER.filter((l) => l !== "horizon");
 /** "snapshot" covers snapshots, pre-releases, release candidates and April Fools versions. */
 export function versionNote(v: VersionItem): string {
   if (v.kind === "release") return "";
@@ -64,7 +70,8 @@ export interface CrashInfo { file: string | null; kind: "game" | "native" | "lau
 export interface CrashFile { path: string; text: string }
 
 /** "modrinth", "curseforge", or "custom:<id>" for a custom source (Settings → Sources). */
-export type Source = "modrinth" | "curseforge" | `custom:${string}`;
+/** "horizon" is Horizon's mod registry ("Horizon Mods"). */
+export type Source = "modrinth" | "curseforge" | "horizon" | `custom:${string}`;
 export type HostKind = "github" | "gitlab" | "gitea" | "plain";
 export interface SourceProblem { level: "error" | "warning"; file: string; message: string }
 /** What's cached about a custom source. Times are RFC 3339. */
@@ -75,6 +82,8 @@ export interface SourceInfo {
   /** Renamed / recolored in Settings: no longer follows source.json. */
   renamed?: boolean; recolored?: boolean;
   key: Source; builtin: boolean; has_key: boolean; host_label: string | null; page: string | null; status: SourceStatus | null;
+  /** Which games its content is for (a custom source can have both). */
+  platforms?: Platform[];
 }
 /** A custom source named by a pack (perfectlauncher.json): enough to add it. Never a key. */
 export interface PackSource { id: string; name: string; url: string; git_ref?: string | null; host?: HostKind | null; files: string[] }
@@ -83,14 +92,17 @@ export interface Pending { path: string; urls: string[]; sha1: string | null; sh
 export type Kind = "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
 /** Material Symbol for a kind of content, when it has no icon of its own. */
 export const kindIcon = (k: string) => (k === "mod" ? "extension" : k === "shader" ? "wb_sunny" : k === "datapack" ? "dataset" : k === "modpack" ? "deployed_code" : "palette");
-/** The game-dir folder a kind of content goes in. */
-export const kindFolder = (k: string) => (k === "resourcepack" ? "resourcepacks" : k === "shader" ? "shaderpacks" : k === "datapack" ? "datapacks" : "mods");
+/** The game-dir folder a kind of content goes in (Horizon's mods: horizon-mods). */
+export const kindFolder = (k: string, platform: Platform = "java") =>
+  (k === "resourcepack" ? "resourcepacks" : k === "shader" ? "shaderpacks" : k === "datapack" ? "datapacks" : platform === "horizon" ? "horizon-mods" : "mods");
 export type SearchSort = "relevance" | "downloads" | "updated";
 /** `sources`: only these sources' results (null: all enabled). `categories`: tags per Source key; a source's
  *  results must have all of its tags, and once any tag is picked only sources with tags are searched. */
 export interface SearchQuery {
   text: string; kind: Kind; minecraft: string | null; loader: LoaderKind | null; offset: number; limit: number; sort?: SearchSort;
   sources?: Source[] | null; categories?: Partial<Record<Source, string[]>>;
+  /** Java or Horizon content (Browse's pill). */
+  platform?: Platform;
 }
 /** A tag to filter by. `id` is what search takes; `group` heads tags of one kind ("features", a parent category). */
 export interface Category { id: string; name: string; group: string | null }
@@ -118,12 +130,17 @@ export interface AddResult { added: string[]; problems: string[] }
 /** The same project on another platform. */
 export interface HitRef { source: Source; id: string; slug: string; url: string; downloads: number }
 /** `others` is non-empty when the project is on both platforms; `downloads` is then the sum. */
-export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string; others: HitRef[] }
+export interface Hit { source: Source; id: string; slug: string; title: string; summary: string; author: string; icon: string | null; downloads: number; url: string; others: HitRef[];
+  /** Java or Horizon content. */
+  platform?: Platform;
+  /** A Horizon native mod: the game is built with it before it runs (one time, takes a while). */
+  native?: boolean }
 export interface ProjectRef { source: Source; id: string }
 export interface FileRef {
   source: Source; project_id: string; version_id: string; version_name: string; filename: string;
   url: string | null; sha1: string | null; size: number | null; required_deps: string[]; page: string;
   published: string; game_versions: string[]; loaders: string[]; sha512?: string | null; external_deps?: ProjectRef[];
+  sha256?: string | null; native?: boolean;
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
 /** Which page of a project's versions to show (`sources` empty: every one in `refs`). */
@@ -245,9 +262,11 @@ export interface ProjectDoc {
   loaders: string[]; game_versions: string[]; icon_url: string | null; downloads: number; author: string;
   source_url: string | null; wiki_url: string | null; issues_url: string | null; discord_url?: string | null;
   client_side?: string | null; server_side?: string | null; license?: LicenseDoc | null; published: string; updated: string;
+  /** "horizon" for Horizon projects; missing or "java": Java Edition. */
+  platform?: string | null;
   [k: string]: unknown;
 }
-export interface VersionFileDoc { url: string; filename: string; primary: boolean; size: number; hashes: { sha1: string | null; sha512: string | null } }
+export interface VersionFileDoc { url: string; filename: string; primary: boolean; size: number; hashes: { sha1: string | null; sha512: string | null; sha256?: string | null } }
 /** `source`: "modrinth", "curseforge" or null for this source. */
 export interface DependencyDoc { project_id: string | null; version_id: string | null; file_name: string | null; dependency_type: string; source: string | null }
 export interface VersionDoc {
@@ -278,6 +297,8 @@ export interface FileInfo {
   path: string; filename: string; size: number; sha1: string; sha512: string; project_type: string | null; mod_id: string | null;
   name: string | null; version_number: string | null; description: string | null; loaders: string[]; game_versions: string[];
   requirement: string | null; depends: string[]; suggested: SuggestedDep[]; pack_files: number | null; icon: string | null; notes: string[];
+  /** Horizon content: `platform` "horizon", `native` for native mods, checked by `sha256`. */
+  sha256?: string; platform?: string | null; native?: boolean;
 }
 export interface FileCheck { project: string; filename: string; ok: boolean; error: string | null }
 /** The source as Perfect Launcher reads it ("Preview as a friend"). */
@@ -285,6 +306,24 @@ export interface SourcePreview { name: string; description: string; projects: nu
 export interface UploadProgress { name: string; done: number; total: number }
 /** The error a save gives when the source changed on GitHub since it was loaded. */
 export const SOURCE_CHANGED = "SOURCE_CHANGED";
+
+// ---------- Horizon (src-tauri/src/horizon_cmds.rs; engine in launcher_core::horizon) ----------
+/** A Horizon game build. `online`: Horizon still offers it for this computer; `downloaded`: kept on this computer. */
+export interface HorizonBuild { id: string; title: string; date: string; downloaded: boolean; online: boolean }
+export interface HorizonBuildList { minecraft: string; builds: HorizonBuild[]; platform_supported: boolean; notices: string[] }
+export interface NativeMod { id: string; title: string; path: string; horizon: string; mixins: string; sha256: string }
+export interface Prerequisites { ok: boolean; missing: string[]; advice: string; action: "xcode-select" | null; sandboxed: boolean }
+/** An instance's enabled native mods: `built` when a build with exactly them exists; `refusal` says why they can't build together. */
+export interface NativeStatus { mods: NativeMod[]; built: boolean; refusal: string | null; prerequisites: Prerequisites; consented: boolean; disk: number }
+export interface HorizonStatus { build: string; title: string; downloaded: boolean; newer: HorizonBuild | null; native: NativeStatus }
+/** "nightly-2026-11-22-f1bb66f" → "Nightly 2026-11-22 · f1bb66f". */
+export function buildLabel(id: string | null): string {
+  const m = /^nightly-(\d{4}-\d{2}-\d{2})-([0-9a-f]+)$/.exec(id ?? "");
+  return m ? `Nightly ${m[1]} · ${m[2]}` : id ?? "";
+}
+/** The launch error asking for a native mod build first ("NEEDS_NATIVE_BUILD:<instance>"). */
+export const parseNeedsNativeBuild = (err: unknown): string | null => /^NEEDS_NATIVE_BUILD:(.+)$/.exec(String(err))?.[1] ?? null;
+export const NEEDS_NATIVE_CONSENT = "NEEDS_NATIVE_CONSENT";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -336,7 +375,7 @@ export async function pickJavaPath(): Promise<string | null> {
 export async function pickVersionFiles(): Promise<string[]> {
   if (!inTauri) return (await import("./mockSourceTool")).pickMockFiles(".jar,.zip,.mrpack");
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const r = await open({ multiple: true, directory: false, filters: [{ name: t("fileDialog.versionFiles"), extensions: ["jar", "zip", "mrpack"] }] });
+  const r = await open({ multiple: true, directory: false, filters: [{ name: t("fileDialog.versionFiles"), extensions: ["jar", "zip", "mrpack", "hmod", "hshader"] }] });
   return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
 }
 /** Ask for a modpack file to import. Null if cancelled. */
@@ -575,6 +614,19 @@ export const api = {
   shareUpdate: (id: string) => invoke<PackUpdateResult>("share_update", { id }),
   /** "Don't update and don't ask again" until a newer version comes. */
   shareDismiss: (id: string) => invoke<void>("share_dismiss", { id }),
+
+  // ---------- Horizon ----------
+  /** Builds Horizon offers for this computer, plus every one already downloaded. */
+  horizonBuilds: () => invoke<HorizonBuildList>("horizon_builds"),
+  /** A Horizon instance's build, a newer one when there is, and its native mods. */
+  horizonStatus: (id: string) => invoke<HorizonStatus>("horizon_status", { id }),
+  horizonSetBuild: (id: string, build: string) => invoke<Instance>("horizon_set_build", { id, build }),
+  /** Remember (or forget) that downloading a Rust toolchain for native mods is fine. */
+  nativeConsent: (yes: boolean) => invoke<void>("native_consent", { yes }),
+  /** macOS: start Apple's Command Line Tools installer. */
+  installBuildTools: () => invoke<void>("install_build_tools"),
+  /** Build an instance's native mods; progress as launch-progress stage "native". Rejects with NEEDS_NATIVE_CONSENT or a sentence. */
+  nativeBuild: (id: string) => invoke<void>("native_build", { id }),
 };
 
 // ---------- sharing types (mirror src-tauri/src/sharing_cmds.rs and launcher_core::share) ----------
@@ -608,10 +660,11 @@ export function parseNeedsJava(instance: string, err: unknown): NeedsJava | null
 
 /** A project's page on its site. */
 export const projectUrl = (source: Source, id: string) =>
-  source === "modrinth" ? `https://modrinth.com/project/${id}` : source === "curseforge" ? `https://www.curseforge.com/projects/${id}` : "";
+  source === "modrinth" ? `https://modrinth.com/project/${id}` : source === "curseforge" ? `https://www.curseforge.com/projects/${id}`
+  : source === "horizon" ? `https://playhorizon.dev/mods/${id}` : "";
 
 export const loaderLabel: Record<LoaderKind, string> = {
-  get vanilla() { return t("common.vanilla"); }, fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge",
+  get vanilla() { return t("common.vanilla"); }, fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", horizon: "Horizon",
 };
 /** "Resource pack" / "Resource packs" for a content kind, in the active language. */
 export const kindLabel = (k: Kind, plural = false) => (plural ? t(`kinds.${k}`) : t(`kind.${k}`));

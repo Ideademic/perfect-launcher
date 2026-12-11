@@ -5,7 +5,7 @@
 use crate::{content_api, e, store, AppState, Res};
 use launcher_core::content::custom::{self, host::HostKind, SourceConfig, SourceStatus};
 use launcher_core::content::modpack::{self, Pending, PendingList};
-use launcher_core::content::{Manifest, Source};
+use launcher_core::content::{Manifest, Platform, Source};
 use launcher_core::instance::Instance;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -60,16 +60,39 @@ pub struct SourceInfo {
     host_label: Option<String>,
     /// The repository's page.
     page: Option<String>,
-    /// What's cached about a custom source (last refresh, errors, problems).
+    /// What's cached about a custom source (last refresh, errors, problems), or Horizon's registry.
     status: Option<SourceStatus>,
+    /// Which games its content is for: ["java"], ["horizon"] or both (a custom source with both kinds of projects).
+    platforms: Vec<Platform>,
+}
+
+/// Horizon's registry as Settings shows it: when it was read, how many projects, why it failed.
+fn horizon_status(s: &AppState) -> Option<SourceStatus> {
+    let f = launcher_core::horizon::cache_dir(&s.paths).join("index.json");
+    let c: launcher_core::horizon::registry::Cached = serde_json::from_slice(&std::fs::read(f).ok()?).ok()?;
+    Some(SourceStatus {
+        description: if c.origin == "signed" { "Checked against Horizon's signed registry list.".into() } else { "Read from GitHub Pages (Horizon's signed list couldn't be reached).".into() },
+        refreshed: c.checked, checked: c.checked, error: c.error, projects: c.index.projects.len(), problems: vec![],
+    })
 }
 
 fn info(s: &AppState, c: &SourceConfig, keys: &HashMap<String, String>) -> SourceInfo {
     let loc = (!c.builtin()).then(|| c.location().ok()).flatten();
-    let status = (!c.builtin()).then(|| custom::load_snapshot(&s.paths.cache().join("sources"), &c.id).map(|snap| SourceStatus::of(&snap))).flatten();
+    let snap = (!c.builtin()).then(|| custom::load_snapshot(&s.paths.cache().join("sources"), &c.id)).flatten();
+    let status = if c.id == "horizon" { horizon_status(s) } else { snap.as_ref().map(SourceStatus::of) };
+    let platforms = match c.id.as_str() {
+        "modrinth" | "curseforge" => vec![Platform::Java],
+        "horizon" => vec![Platform::Horizon],
+        _ => {
+            let has = |p: Platform| snap.as_ref().is_some_and(|sn| sn.projects.values().any(|e| custom::format::platform_of(e.project.platform.as_deref()) == p));
+            let mut v: Vec<Platform> = [Platform::Java, Platform::Horizon].into_iter().filter(|p| has(*p)).collect();
+            if v.is_empty() { v.push(Platform::Java); }
+            v
+        }
+    };
     SourceInfo {
         config: c.clone(), key: c.source().key(), builtin: c.builtin(), has_key: keys.contains_key(&c.id),
-        host_label: loc.as_ref().map(|l| l.kind.label().to_string()), page: loc.map(|l| l.page()), status,
+        host_label: loc.as_ref().map(|l| l.kind.label().to_string()), page: loc.map(|l| l.page()), status, platforms,
     }
 }
 
@@ -163,7 +186,7 @@ pub fn set_source_key(s: State<'_, Arc<AppState>>, id: String, api_key: Option<S
 /// Read a custom source again now.
 #[tauri::command]
 pub async fn refresh_source(s: State<'_, Arc<AppState>>, id: String) -> Res<SourceInfo> {
-    let r = content_api(&s).refresh_source(&id).await;
+    let r = if id == "horizon" { content_api(&s).refresh_horizon().await.map(|_| ()) } else { content_api(&s).refresh_source(&id).await.map(|_| ()) };
     follow_snapshots(&s);
     let sources = s.settings.lock().unwrap().sources.clone();
     let c = sources.iter().find(|c| c.id == id).ok_or("That source isn't in the list any more.")?;

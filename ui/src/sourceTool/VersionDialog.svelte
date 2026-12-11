@@ -36,7 +36,8 @@
   let unlisten: (() => void) | null = null;
 
   const type = $derived(dp.project.project_type);
-  const loaderChoices = $derived(type === "resourcepack" ? ["minecraft"] : type === "shader" ? ["iris", "optifine", "canvas"] : type === "datapack" ? ["datapack"] : ["fabric", "quilt", "forge", "neoforge"]);
+  const horizon = $derived(dp.project.platform === "horizon");
+  const loaderChoices = $derived(horizon ? ["horizon"] : type === "resourcepack" ? ["minecraft"] : type === "shader" ? ["iris", "optifine", "canvas"] : type === "datapack" ? ["datapack"] : ["fabric", "quilt", "forge", "neoforge"]);
   const newItems = $derived(items.filter((i) => i.kind === "new"));
   const needsRelease = $derived(newItems.some((i) => i.kind === "new" && !i.asset));
   const release = $derived(created ?? (releaseChoice === "new" ? null : releases?.find((r) => r.id === releaseChoice) ?? null));
@@ -65,6 +66,7 @@
       for (const info of infos) items.push({ kind: "new", path: info.path, info, replace: false, asset: null });
       if (first && !v0) prefill(infos[0]);
       for (const i of infos) {
+        if ((i.platform === "horizon") !== horizon) notes.push(t(i.platform === "horizon" ? "sourceTool.version.horizonFile" : "sourceTool.version.javaFile", { file: i.filename }));
         if (i.project_type && i.project_type !== type) notes.push(t("sourceTool.version.typeMismatch", { file: i.filename, type: t(`kind.${i.project_type as "mod"}`) }));
         notes.push(...i.notes.map((n) => `${i.filename}: ${n}`));
       }
@@ -133,10 +135,12 @@
       }
       const files: VersionFileDoc[] = items.map((i, n) => i.kind === "existing" ? { ...($state.snapshot(i.file) as VersionFileDoc), primary: n === primary } : {
         url: i.asset!.browser_download_url, filename: i.info?.filename ?? i.asset!.name, primary: n === primary, size: i.info?.size ?? i.asset!.size,
-        hashes: { sha1: i.info?.sha1 ?? null, sha512: i.info?.sha512 ?? null },
+        hashes: { sha1: i.info?.sha1 ?? null, sha512: i.info?.sha512 ?? null, ...(i.info?.sha256 ? { sha256: i.info.sha256 } : {}) },
       });
       const base: VersionDoc = v0 ? ($state.snapshot(v0) as VersionDoc) : { id: "", project_id: dp.project.id, name: "", version_number: "", changelog: "", game_versions: [], loaders: [], version_type: "release", date_published: "", dependencies: [], files: [] };
-      const doc: VersionDoc = { ...base, version_number: number.trim(), name: name.trim(), changelog, version_type: vtype, loaders: $state.snapshot(loaders), game_versions: $state.snapshot(mc), dependencies: $state.snapshot(deps), files };
+      // Native Horizon mods are marked on the version (Browse shows "Needs building").
+      const native = items.some((i) => i.kind === "new" && i.info?.native) || !!base.native;
+      const doc: VersionDoc = { ...base, ...(native ? { native: true } : {}), version_number: number.trim(), name: name.trim(), changelog, version_type: vtype, loaders: $state.snapshot(loaders), game_versions: $state.snapshot(mc), dependencies: $state.snapshot(deps), files };
       const r = await save({ kind: "version", project_id: dp.project.id, version: doc, original_id: v0?.id ?? null });
       if (r) onclose();
     } catch (e) { error = String(e); progress = null; }

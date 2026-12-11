@@ -1,6 +1,6 @@
 // Content sources (Settings → Sources): names, colors and priority order for badges,
 // grouping and "install from" choices everywhere. Loaded once at start and after changes.
-import { api, type ImportResult, type PackSource, type Pending, type Source, type SourceInfo } from "./api";
+import { api, type ImportResult, type PackSource, type Pending, type Platform, type Source, type SourceInfo } from "./api";
 
 export const sources = $state({
   list: [] as SourceInfo[],
@@ -31,6 +31,7 @@ export const ON_PALETTE = "#1f1d22";
 const BUILTIN: Record<string, { name: string; color: string }> = {
   modrinth: { name: "Modrinth", color: "mint" },
   curseforge: { name: "CurseForge", color: "apricot" },
+  horizon: { name: "Horizon Mods", color: "lavender" },
 };
 
 export const sourceInfo = (key: Source | string | null | undefined) => sources.list.find((s) => s.key === key) ?? null;
@@ -49,10 +50,17 @@ export function sourceRank(key: Source | string): number {
 export const byPriority = <T extends string>(keys: T[]) => [...new Set(keys)].sort((a, b) => sourceRank(a) - sourceRank(b));
 /** Enabled sources, in priority order. */
 export const enabledSources = () => sources.list.filter((s) => s.enabled);
+/** The games a source has content for (Modrinth and CurseForge: Java; Horizon Mods: Horizon; custom: what it lists). */
+export const platformsOf = (s: SourceInfo): Platform[] =>
+  s.platforms ?? (s.key === "horizon" ? ["horizon"] : ["java"]);
+/** Enabled sources searched for `platform`'s content of `kind` (Java resource packs also show in Horizon). */
+export const sourcesFor = (platform: Platform, kind: string) =>
+  enabledSources().filter((s) => platformsOf(s).includes(platform) || (platform === "horizon" && kind === "resourcepack" && platformsOf(s).includes("java")));
 
 /** A project's page on its source (a custom source's own page when it has none per project). */
 export function projectPage(source: Source, id: string): string {
   if (source === "modrinth") return `https://modrinth.com/project/${id}`;
   if (source === "curseforge") return `https://www.curseforge.com/projects/${id}`;
+  if (source === "horizon") return `https://playhorizon.dev/mods/${id}`;
   return sourceInfo(source)?.page ?? "";
 }

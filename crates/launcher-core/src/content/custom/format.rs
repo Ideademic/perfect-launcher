@@ -63,6 +63,9 @@ pub struct IndexHit {
     /// re-reads a project only when this differs from what it has.
     #[serde(default)]
     pub date_modified: String,
+    /// "java" (the default) or "horizon": which game the project is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 /// `projects/<id>.json`, shaped like Modrinth's Project.
@@ -111,6 +114,14 @@ pub struct Project {
     pub published: String,
     #[serde(default)]
     pub updated: String,
+    /// "java" (the default) or "horizon": which game the project is for (SOURCES.md, "Horizon content").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
+/// The platform a project's `platform` field names (Java when left out).
+pub fn platform_of(p: Option<&str>) -> crate::content::Platform {
+    if p == Some("horizon") { crate::content::Platform::Horizon } else { crate::content::Platform::Java }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -145,6 +156,9 @@ pub struct Version {
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
     pub files: Vec<VersionFile>,
+    /// Horizon projects: a native mod (Rust source the game is built with).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -182,6 +196,9 @@ pub struct Hashes {
     pub sha1: Option<String>,
     #[serde(default)]
     pub sha512: Option<String>,
+    /// Optional; Horizon projects may give it (Horizon's own registry pins SHA-256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// Where a dependency lives.
@@ -202,7 +219,7 @@ impl Dependency {
 
 /// Project types this launcher understands.
 pub const PROJECT_TYPES: [&str; 6] = ["mod", "modpack", "resourcepack", "shader", "datapack", "plugin"];
-const LOADERS: [&str; 12] = ["fabric", "quilt", "forge", "neoforge", "minecraft", "datapack", "iris", "optifine", "canvas", "vanilla", "liteloader", "rift"];
+const LOADERS: [&str; 13] = ["fabric", "quilt", "forge", "neoforge", "minecraft", "datapack", "iris", "optifine", "canvas", "vanilla", "liteloader", "rift", "horizon"];
 
 /// Project and version ids: letters, digits, '-', '_' and '.', up to 64.
 pub fn valid_project_id(id: &str) -> bool {
@@ -271,6 +288,14 @@ pub fn check_project(hit: &IndexHit, project: &Project, versions: &[Version], sa
     if project.id != hit.project_id { p.push(Problem::error(&pf, format!("\"id\" is \"{}\" but index.json lists it as \"{}\".", project.id, hit.project_id))); }
     if project.slug != hit.slug { p.push(Problem::warning(&pf, format!("\"slug\" \"{}\" differs from index.json's \"{}\".", project.slug, hit.slug))); }
     if project.project_type != hit.project_type { p.push(Problem::error(&pf, format!("\"project_type\" \"{}\" differs from index.json's \"{}\".", project.project_type, hit.project_type))); }
+    if let Some(pl) = project.platform.as_deref() && !matches!(pl, "java" | "horizon") {
+        p.push(Problem::error(&pf, format!("\"platform\" \"{pl}\" must be \"java\" or \"horizon\".")));
+    }
+    if hit.platform.as_deref().unwrap_or("java") != project.platform.as_deref().unwrap_or("java") {
+        p.push(Problem::error(&pf, format!("\"platform\" differs from index.json's for {}.", hit.project_id)));
+    }
+    let horizon = project.platform.as_deref() == Some("horizon");
+    if horizon && project.project_type == "plugin" { p.push(Problem::error(&pf, "Horizon projects can't be plugins.")); }
     if let Some(i) = project.icon_url.as_deref().filter(|i| !i.is_empty())
         && !(i.starts_with("https://") || i.starts_with("data:image/")) && !super::super::modpack::safe_rel(i) {
             p.push(Problem::warning(&pf, format!("icon_url \"{i}\" should be https://, data:image/… or a path in the repository.")));
@@ -291,7 +316,10 @@ pub fn check_project(hit: &IndexHit, project: &Project, versions: &[Version], sa
         for l in &v.loaders {
             if !LOADERS.contains(&l.as_str()) { p.push(Problem::warning(&vf, at(format!("loader \"{l}\" isn't one the launcher knows.")))); }
         }
-        if hit.project_type == "mod" && v.loaders.is_empty() { p.push(Problem::warning(&vf, at("no loaders: it shows for every mod loader.".into()))); }
+        if hit.project_type == "mod" && v.loaders.is_empty() && !horizon { p.push(Problem::warning(&vf, at("no loaders: it shows for every mod loader.".into()))); }
+        if horizon && !v.loaders.iter().any(|l| l == "horizon") { p.push(Problem::warning(&vf, at("a Horizon project's versions should list the loader \"horizon\".".into()))); }
+        if !horizon && v.loaders.iter().any(|l| l == "horizon") { p.push(Problem::warning(&vf, at("lists the loader \"horizon\" but the project isn't marked \"platform\": \"horizon\".".into()))); }
+        if v.native && !horizon { p.push(Problem::warning(&vf, at("\"native\" only means something for Horizon mods.".into()))); }
         if v.files.is_empty() { p.push(Problem::error(&vf, at("no files.".into()))); }
         if v.files.len() > 1 && v.files.iter().filter(|f| f.primary).count() != 1 {
             p.push(Problem::warning(&vf, at("several files but not exactly one \"primary\": the first one is used.".into())));
@@ -302,15 +330,21 @@ pub fn check_project(hit: &IndexHit, project: &Project, versions: &[Version], sa
             if f.filename.is_empty() || f.filename.contains(['/', '\\']) || f.filename.starts_with('.') {
                 p.push(Problem::error(&vf, at(format!("filename \"{}\" must be a plain file name.", f.filename))));
             }
+            if horizon && hit.project_type == "mod" && !f.filename.ends_with(".hmod") {
+                p.push(Problem::warning(&vf, at(format!("{}: Horizon mods should be .hmod files.", f.filename))));
+            }
+            if let Some(h) = f.hashes.sha256.as_deref().filter(|h| !h.is_empty()) && !hex_of(h, 64) {
+                p.push(Problem::error(&vf, at(format!("{}: sha256 must be 64 hex digits.", f.filename))));
+            }
             let sha1 = f.hashes.sha1.as_deref().filter(|h| !h.is_empty());
             let sha512 = f.hashes.sha512.as_deref().filter(|h| !h.is_empty());
             if let Some(h) = sha1 && !hex_of(h, 40) { p.push(Problem::error(&vf, at(format!("{}: sha1 must be 40 hex digits.", f.filename)))); }
             if let Some(h) = sha512 && !hex_of(h, 128) { p.push(Problem::error(&vf, at(format!("{}: sha512 must be 128 hex digits.", f.filename)))); }
-            if sha1.is_none() && sha512.is_none() {
+            if sha1.is_none() && sha512.is_none() && f.hashes.sha256.as_deref().is_none_or(str::is_empty) {
                 p.push(Problem::warning(&vf, at(format!("{}: no hashes, so the download can't be verified and the file can't be recognised later.", f.filename))));
             }
             if f.size == 0 { p.push(Problem::warning(&vf, at(format!("{}: size is missing.", f.filename)))); }
-            if hit.project_type == "modpack" && !f.filename.ends_with(".mrpack") {
+            if hit.project_type == "modpack" && !horizon && !f.filename.ends_with(".mrpack") {
                 p.push(Problem::warning(&vf, at(format!("{}: modpack files should be .mrpack files.", f.filename))));
             }
         }
@@ -379,7 +413,7 @@ mod tests {
             id: "v1".into(), project_id: "a".into(), version_number: "1.0".into(), version_type: "release".into(), date_published: "2025-01-01T00:00:00Z".into(),
             game_versions: vec!["1.21.4".into()], loaders: vec!["fabric".into()],
             files: vec![VersionFile { url: "https://github.com/me/x/releases/download/t/a.jar".into(), filename: "a.jar".into(), primary: true, size: 3,
-                hashes: Hashes { sha1: Some("a".repeat(40)), sha512: None } }],
+                hashes: Hashes { sha1: Some("a".repeat(40)), sha512: None, sha256: None } }],
             dependencies: vec![Dependency { project_id: Some("P7dR8mSH".into()), source: Some("modrinth".into()), dependency_type: "required".into(), ..Default::default() }],
             ..Default::default()
         };
