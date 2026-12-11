@@ -1,7 +1,7 @@
 // Mock of Horizon (see mock.ts): builds (one only downloaded, no longer offered), a Horizon instance's
 // status, and the native mod build prompt (prerequisites, consent, progress).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { HorizonBuild, HorizonStatus } from "./api";
+import type { HorizonBuild, HorizonStatus, HorizonStorage, RustNeed } from "./api";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const label_has_mb = (label: string) => / MB$/.test(label);
@@ -28,6 +28,14 @@ export const horizonContent = [
 export function horizonHandlers(ctx: { instances: () => any[]; content: Record<string, any[]>; emit: (e: string, p: unknown) => void }): Record<string, (a: any) => unknown> {
   let consented = false;
   let tools = false;
+  let rustConsented = false;
+  // What a Mac with Homebrew's newer Rust is asked before the first build.
+  const rustNeed: RustNeed = { version: "1.99.1", target: "aarch64-apple-darwin", download_bytes: 146_893_695, disk_bytes: 464_816_517, mingw: false,
+    found: [{ version: "1.100.1", origin: "homebrew", path: "/opt/homebrew/Cellar/rust/1.100.1" }] };
+  const storage = (): HorizonStorage => {
+    const s = tools ? { tool: 64_463_270, rust: 608_425_995, caches: 316_597_423, builds: built.size * 246_427_665 } : { tool: 0, rust: 0, caches: 0, builds: 0 };
+    return { ...s, rust_version: tools ? "1.99.1" : null, rust_from: null, total: s.tool + s.rust + s.caches + s.builds };
+  };
   const built = new Map<string, number>();
   const building = new Set<string>();
   const stopped = new Set<string>();
@@ -43,7 +51,7 @@ export function horizonHandlers(ctx: { instances: () => any[]; content: Record<s
       native: {
         mods, built: mods.length > 0 && built.has(build), left_out: [], consented,
         prerequisites: { ok: true, missing: [], advice: "", action: null, sandboxed: false },
-        disk: tools ? 1.24e9 + built.size * 2.4e8 : 0, estimate_secs: tools ? 30 : 120, last_secs: built.get(build) ?? null,
+        disk: storage().total, estimate_secs: tools ? 30 : 120, last_secs: built.get(build) ?? null,
         tools, rust: tools, building: building.has(id),
       },
     };
@@ -70,6 +78,7 @@ export function horizonHandlers(ctx: { instances: () => any[]; content: Record<s
       const build = ctx.instances().find((i) => i.id === id).loader.version;
       if (built.has(build) && !force) return { key: "k", base: build, tag: "native-f1bb66f-b7f1a99a4755", mods: ["minimap"], left_out: [], secs: built.get(build), tool: "0.2.109", built: new Date().toISOString() };
       if (!consented) throw "NEEDS_NATIVE_CONSENT";
+      if (!tools && !rustConsented) throw `NEEDS_RUST:${JSON.stringify(rustNeed)}`;
       building.add(id);
       stopped.delete(id);
       try {
@@ -86,6 +95,14 @@ export function horizonHandlers(ctx: { instances: () => any[]; content: Record<s
       return { key: "k", base: build, tag: "native-f1bb66f-b7f1a99a4755", mods: ["minimap"], left_out: [], secs: 24, tool: "0.2.109", built: new Date().toISOString() };
     },
     native_stop: ({ id }) => { stopped.add(id); },
+    rust_consent: ({ yes }) => { rustConsented = yes; },
+    horizon_storage: async () => { await wait(150); return storage(); },
+    horizon_storage_remove: async () => {
+      if (building.size) throw "Wait for the native build to finish (or stop it) before removing Horizon's build tools.";
+      await wait(600);
+      tools = false; rustConsented = false; built.clear();
+      return storage();
+    },
     /** For launch_instance: a Horizon instance with native mods turned on needs its build first. */
     __needs_build: ({ id }) => {
       const inst = ctx.instances().find((i) => i.id === id);

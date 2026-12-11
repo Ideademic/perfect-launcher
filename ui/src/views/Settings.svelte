@@ -8,6 +8,7 @@
   import MemorySlider from "../components/MemorySlider.svelte";
   import WindowSize from "../components/WindowSize.svelte";
   import SourcesSettings from "../components/SourcesSettings.svelte";
+  import HorizonToolsStorage from "../components/HorizonToolsStorage.svelte";
   import { archLabel, showInFiles, thisComputer } from "../lib/platform";
   import { updater, checkForUpdates, updateAndRestart, loadVersion } from "../lib/updates.svelte";
   import { t, LOCALES, LANGUAGE_NAMES, nativeName, setLanguage, systemLocale } from "../lib/i18n/index.svelte";
@@ -161,6 +162,10 @@
           <span class="tool"><span>{t("settings.sourceTool")}</span><span class="note">{t("settings.sourceToolHint")}</span></span>
           <m3e-button variant="outlined" size="small" onclick={() => api.openSourceTool().catch((e) => toast(String(e), true))}>{t("common.open")}</m3e-button>
         </div>
+      </section>
+      <section>
+        <h3>{t("horizon.toolsTitle")}</h3>
+        <HorizonToolsStorage />
       </section>
     {/if}
   </div>

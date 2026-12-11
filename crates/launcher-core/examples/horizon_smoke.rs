@@ -3,16 +3,20 @@
 //! vanilla's files, prepare the resources, check them, and install a few
 //! things from Horizon's registry into a throwaway instance.
 //!
-//!   cargo run -p launcher-core --example horizon_smoke -- [build id] [--no-prepare] [--native <mod id>]
+//!   cargo run -p launcher-core --example horizon_smoke -- [build id] [--no-prepare] [--native <mod id>] [--yes-download-rust]
+//!   cargo run -p launcher-core --example horizon_smoke -- --rust      what Rust this computer has for native mods, then stop
+//!   cargo run -p launcher-core --example horizon_smoke -- --remove-tools   remove Horizon's build tools and what they made
 //!
 //! `--native <mod id>` also installs that native mod from Horizon's registry and builds it
 //! end to end through Perfect Launcher's path (Horizon's build tools, headless), then checks
-//! the built game answers `--launch-api`. No game window, no account.
+//! the built game answers `--launch-api`. No game window, no account. Without
+//! `--yes-download-rust` the build stops when Rust would have to be downloaded (the consent
+//! the app asks for); with it, the consent is given and the build runs again.
 //!
 //! Everything goes into ./smoke-data/horizon.
 
 use launcher_core::content::{Content, Kind, Manifest, Platform, SearchQuery, Source};
-use launcher_core::horizon::{builds, hmod, native, prepare, tool};
+use launcher_core::horizon::{builds, hmod, native, prepare, rust, tool};
 use launcher_core::http::Http;
 use launcher_core::instance::{Instance, Loader, LoaderKind};
 use launcher_core::paths::Paths;
@@ -24,9 +28,35 @@ async fn main() -> launcher_core::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let no_prepare = args.iter().any(|a| a == "--no-prepare");
     let native_mod = args.iter().position(|a| a == "--native").and_then(|i| args.get(i + 1)).cloned();
+    let yes_rust = args.iter().any(|a| a == "--yes-download-rust");
     let wanted = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && (*i == 0 || args[i - 1] != "--native")).map(|(_, a)| a.clone());
     let paths = Paths::new(std::env::current_dir().unwrap().join("smoke-data/horizon"));
     let http = Http::new();
+
+    if args.iter().any(|a| a == "--rust") {
+        let log = |l: String| eprintln!("  | {l}");
+        let t = tool::ensure(&http, &paths, &log).await?;
+        let version = rust::pinned_version(&http, &t).await?;
+        let target = native::host_target().unwrap_or_default();
+        println!("horizon-launcher {} pins Rust {version} ({target})", t.version);
+        let env = rust::Env::current();
+        println!("looking in: RUSTUP_HOME={:?} CARGO_HOME={:?} HOME={:?}", env.rustup_home, env.cargo_home, env.home);
+        let d = rust::detect(&env, &version, target);
+        match &d.exact { Some(f) => println!("exact match: Rust {} ({}) at {}", f.version, f.origin, f.path.display()), None => println!("no exact match") }
+        for o in &d.others { println!("found, wrong version: Rust {} ({}) at {}", o.version, o.origin, o.path.display()); }
+        println!("consent step would say: {}", rust::Need::new(&version, target, d.others.clone()).sentence());
+        println!("download consented: {}", rust::consented(&paths, &version));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--remove-tools") {
+        let before = rust::storage(&paths);
+        println!("before: {before:?}");
+        let t = Instant::now();
+        let after = rust::remove_all(&paths, &|l| eprintln!("  | {l}")).await?;
+        println!("after ({:?}): {after:?}", t.elapsed());
+        println!("freed {:.1} MB", (before.total - after.total) as f64 / 1e6);
+        return Ok(());
+    }
 
     let t = Instant::now();
     let list = builds::list(&http, &paths).await;
@@ -110,7 +140,18 @@ async fn main() -> launcher_core::Result<()> {
         let log = |l: String| eprintln!("  | {l}");
         let progress = |p: native::Progress| eprintln!("  > {:>5} {:<8} {}", p.fraction.map(|f| format!("{:.0}%", f * 100.0)).unwrap_or_default(), p.step, p.label);
         let started = |pid: u32| eprintln!("  build tools running as pid {pid}");
-        let built = native::build(&http, &paths, &rec, &inst.game_dir(&paths), &plan, &native::Reporter { log: &log, progress: &progress, started: &started }).await?;
+        let reporter = native::Reporter { log: &log, progress: &progress, started: &started };
+        let built = match native::build(&http, &paths, &rec, &inst.game_dir(&paths), &plan, &reporter).await {
+            Err(launcher_core::Error::Other(e)) if e.starts_with(rust::NEEDS_RUST) => {
+                let need: rust::Need = serde_json::from_str(&e[rust::NEEDS_RUST.len()..]).expect("NEEDS_RUST is JSON");
+                println!("the build stopped for consent after {:?}: {}", t.elapsed(), need.sentence());
+                if !yes_rust { println!("not downloading Rust (pass --yes-download-rust to agree)"); return Ok(()); }
+                println!("agreeing to download Rust {}", need.version);
+                rust::set_consent(&paths, &need.version, true)?;
+                native::build(&http, &paths, &rec, &inst.game_dir(&paths), &plan, &reporter).await?
+            }
+            r => r?,
+        };
         println!("built {} ({}) in {:?} (its own count: {} s), mods {:?}, left out {:?}", built.tag, built.key, t.elapsed(), built.secs, built.mods, built.left_out);
         println!("tool: {:?}", tool::installed(&paths).map(|t| (t.version, t.origin)));
         let program = native::program(&paths, &built.key);
@@ -120,8 +161,9 @@ async fn main() -> launcher_core::Result<()> {
             builds::BuildRecord::options(&api));
         assert!(native::plan(&paths, &inst, &rec).unwrap().cached, "the plan finds the build now");
         let du = |p: &std::path::Path| std::process::Command::new("du").arg("-sh").arg(p).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        println!("disk (native::disk_use): {:.1} MB", native::disk_use(&paths) as f64 / 1e6);
-        for p in [native::root(&paths), tool::dir(&paths), tool::data_home(&paths), tool::data_home(&paths).join("rust"), tool::data_home(&paths).join("native")] { println!("  {}", du(&p)); }
+        println!("storage: {:?}", rust::storage(&paths));
+        println!("rust source: {:?}", rust::adopted(&paths));
+        for p in [native::root(&paths), tool::dir(&paths), tool::data_home(&paths), rust::root(&paths), tool::data_home(&paths).join("native")] { println!("  {}", du(&p)); }
     }
     Ok(())
 }

@@ -8,7 +8,7 @@
 
 use crate::{crash_cmds, e, window, AppState, GameExit, GameLog, LaunchProgress, Res, Starting};
 use launcher_core::auth::Account;
-use launcher_core::horizon::{self, builds, hmod, native, prepare};
+use launcher_core::horizon::{self, builds, hmod, native, prepare, rust};
 use launcher_core::instance::Instance;
 use launcher_core::{install, java, launch};
 use serde::Serialize;
@@ -50,7 +50,7 @@ pub struct NativeStatus {
     pub estimate_secs: u64,
     /// How long the ready build took, in seconds.
     pub last_secs: Option<u64>,
-    /// Horizon's build tools are downloaded already (so is Rust, when `rust`).
+    /// Horizon's build tools are downloaded already; their Rust is ready (Horizon's own or the person's laid out).
     pub tools: bool,
     pub rust: bool,
     /// A build of this instance is under way.
@@ -68,7 +68,7 @@ fn native_status(s: &AppState, inst: &Instance) -> NativeStatus {
     let mods = native::enabled_mods(&s.paths, inst);
     let mut out = NativeStatus {
         disk: native::disk_use(&s.paths), estimate_secs: native::estimate_secs(&s.paths),
-        tools: horizon::tool::installed(&s.paths).is_some(), rust: horizon::tool::data_home(&s.paths).join("rust").is_dir(),
+        tools: horizon::tool::installed(&s.paths).is_some(), rust: native::rust_ready(&s.paths),
         building: BUILDING.lock().unwrap().contains_key(&inst.id), ..Default::default()
     };
     if mods.is_empty() { return out; }
@@ -111,6 +111,34 @@ pub fn native_consent(s: State<'_, Arc<AppState>>, id: String, yes: bool) -> Res
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
     let shas: Vec<String> = native::enabled_mods(&s.paths, &inst).into_iter().map(|m| m.sha256).collect();
     native::set_consent(&s.paths, &shas, yes).map_err(e)
+}
+
+/// The person agreed (or no longer agrees) to Horizon's build tools downloading Rust `version`
+/// (asked for by a build failing with `NEEDS_RUST:<json>`).
+#[tauri::command]
+pub fn rust_consent(s: State<'_, Arc<AppState>>, version: String, yes: bool) -> Res<()> {
+    if !rust::valid_version(&version) { return Err("That isn't a Rust version.".into()); }
+    rust::set_consent(&s.paths, &version, yes).map_err(e)
+}
+
+/// Disk used by Horizon's build tools, their Rust, caches and native builds (Settings → Advanced,
+/// a Horizon instance's Settings tab).
+#[tauri::command]
+pub async fn horizon_storage(s: State<'_, Arc<AppState>>) -> Res<rust::Storage> {
+    let paths = s.paths.clone();
+    tokio::task::spawn_blocking(move || rust::storage(&paths)).await.map_err(e)
+}
+
+/// Remove Horizon's build tools and everything they made, and the native builds (never the
+/// person's own Rust). Refused while a native build runs or a Horizon game runs or starts.
+#[tauri::command]
+pub async fn horizon_storage_remove(s: State<'_, Arc<AppState>>) -> Res<rust::Storage> {
+    if !BUILDING.lock().unwrap().is_empty() { return Err("Wait for the native build to finish (or stop it) before removing Horizon's build tools.".into()); }
+    let busy: Vec<String> = s.running.lock().unwrap().keys().cloned().chain(s.starting.lock().unwrap().iter().cloned()).collect();
+    if busy.iter().any(|id| Instance::load(&s.paths, id).is_ok_and(|i| i.loader.kind == launcher_core::instance::LoaderKind::Horizon)) {
+        return Err("Quit Horizon first: its build tools can't be removed while a Horizon game is running or starting.".into());
+    }
+    rust::remove_all(&s.paths, &|line| eprintln!("[Horizon build tools] {line}")).await.map_err(e)
 }
 
 /// Start Apple's installer for the Command Line Tools (macOS asks the person itself).

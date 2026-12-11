@@ -338,6 +338,21 @@ export function buildLabel(id: string | null): string {
 /** The launch error asking for a native mod build first ("NEEDS_NATIVE_BUILD:<instance>"). */
 export const parseNeedsNativeBuild = (err: unknown): string | null => /^NEEDS_NATIVE_BUILD:(.+)$/.exec(String(err))?.[1] ?? null;
 export const NEEDS_NATIVE_CONSENT = "NEEDS_NATIVE_CONSENT";
+/** A Rust found on this computer (`origin`: "rustup", "homebrew", "system" or "other"; `path`: its sysroot). */
+export interface RustFound { version: string; origin: string; path: string }
+/** What a native build needs before Horizon's build tools may download Rust (`NEEDS_RUST:<json>`): the pinned version, its
+ *  download size (`mingw`: with Windows' MinGW), the unpacked size where measured, and the Rusts found here that can't be used. */
+export interface RustNeed { version: string; target: string; download_bytes: number; disk_bytes: number | null; mingw: boolean; found: RustFound[] }
+export const parseNeedsRust = (err: unknown): RustNeed | null => {
+  const s = String(err);
+  if (!s.startsWith("NEEDS_RUST:")) return null;
+  try { return JSON.parse(s.slice("NEEDS_RUST:".length)) as RustNeed; } catch { return null; }
+};
+/** Disk used by what Perfect Launcher made for native builds, in bytes. `rust` is 0 when it uses the person's own Rust
+ *  (`rust_from`) without copying it. */
+export interface HorizonStorage {
+  tool: number; rust: number; rust_version: string | null; rust_from: RustFound | null; caches: number; builds: number; total: number;
+}
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -644,10 +659,16 @@ export const api = {
   /** macOS: start Apple's Command Line Tools installer. */
   installBuildTools: () => invoke<void>("install_build_tools"),
   /** Build an instance's native mods with Horizon's build tools (`force`: again, even when built); progress as launch-progress
-   *  stage "native" (per mille) and `native-progress`. Rejects with NEEDS_NATIVE_CONSENT, NEEDS_JAVA:… or a sentence. */
+   *  stage "native" (per mille) and `native-progress`. Rejects with NEEDS_NATIVE_CONSENT, NEEDS_RUST:…, NEEDS_JAVA:… or a sentence. */
   nativeBuild: (id: string, force = false) => invoke<NativeBuilt>("native_build", { id, force }),
   /** Stop an instance's native build. */
   nativeStop: (id: string) => invoke<void>("native_stop", { id }),
+  /** The person agrees (or no longer agrees) to Horizon's build tools downloading Rust `version` (after NEEDS_RUST). */
+  rustConsent: (version: string, yes: boolean) => invoke<void>("rust_consent", { version, yes }),
+  /** Disk used by Horizon's build tools, their Rust, caches and native builds. */
+  horizonStorage: () => invoke<HorizonStorage>("horizon_storage"),
+  /** Remove all of it (never the person's own Rust); refused while a native build or a Horizon game runs. */
+  horizonStorageRemove: () => invoke<HorizonStorage>("horizon_storage_remove"),
 };
 
 // ---------- sharing types (mirror src-tauri/src/sharing_cmds.rs and launcher_core::share) ----------

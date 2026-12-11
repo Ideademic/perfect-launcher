@@ -169,8 +169,16 @@ pub fn all_built(paths: &Paths) -> Vec<Built> {
 /// How long the next build will take, about: as long as the last one here once Rust is
 /// downloaded, else the first build's time (downloads included).
 pub fn estimate_secs(paths: &Paths) -> u64 {
-    if !tool::data_home(paths).join("rust").is_dir() { return FIRST_BUILD_SECS; }
+    if !rust_ready(paths) { return FIRST_BUILD_SECS; }
     all_built(paths).first().map(|b| b.secs.clamp(10, 3600)).unwrap_or(LATER_BUILD_SECS)
+}
+
+/// Whether the Rust of the newest build tools here is ready (Horizon's own or the person's laid out),
+/// as far as can be told without the network.
+pub fn rust_ready(paths: &Paths) -> bool {
+    let Some(t) = tool::installed(paths) else { return false };
+    let Ok(v) = std::fs::read_to_string(t.path.with_file_name("rust-version")) else { return false };
+    host_target().is_some_and(|target| super::rust::complete(paths, v.trim(), target))
 }
 
 // ---------- can this computer build? ----------
@@ -314,6 +322,20 @@ pub async fn build(http: &Http, paths: &Paths, build: &BuildRecord, game_dir: &P
     (r.progress)(Progress { fraction: Some(0.0), step: "tools".into(), label: "Getting Horizon's build tools".into() });
     let t = tool::ensure(http, paths, &log).await?;
     tool::setup(&t, paths).await?;
+    // Rust: Horizon's own copy, else the person's exact version laid out as it, else only with their yes.
+    let target = host_target().unwrap_or_default();
+    let version = super::rust::pinned_version(http, &t).await?;
+    let ready = super::rust::prepare(paths, &super::rust::Env::current(), &version, target, &log)?;
+    let may_download = matches!(ready, super::rust::Ready::Missing(_));
+    match ready {
+        super::rust::Ready::Missing(need) if !super::rust::consented(paths, &version) => {
+            log(need.sentence());
+            return Err(Error::Other(need.error()));
+        }
+        super::rust::Ready::Missing(_) => log(format!("Horizon's build tools download Rust {version} (you agreed)")),
+        super::rust::Ready::Own => log(format!("Rust {version}: Horizon's own copy")),
+        super::rust::Ready::Adopted(a) => log(format!("Rust {version}: yours from {} ({}), no download", a.source.path.display(), a.method)),
+    }
     let base = tool::install_base(paths, build)?;
     let staged: Vec<(String, PathBuf)> = plan.mods.iter().map(|m| (m.id.clone(), game_dir.join(&m.path))).collect();
     tool::stage_mods(paths, &staged)?;
@@ -321,7 +343,6 @@ pub async fn build(http: &Http, paths: &Paths, build: &BuildRecord, game_dir: &P
     // Where the SDK slices come from: Horizon's list host, else GitHub when the list doesn't name
     // ours. The tool learns a build's SDK id from the list host first (it keeps it), so a build
     // it doesn't know yet starts there and goes to GitHub when the slices are missing.
-    let target = host_target().unwrap_or_default();
     let mut lacks = false;
     if let Some(commit) = build.commit.as_deref()
         && let Ok(list) = super::lists(paths).refresh(http, super::dist::Kind::Releases).await
@@ -334,7 +355,7 @@ pub async fn build(http: &Http, paths: &Paths, build: &BuildRecord, game_dir: &P
     let (stdout, left_out) = loop {
         log(format!("horizon-launcher {} ({})", args.join(" "), t.version));
         if github { log(format!("Horizon's list doesn't name the {target} mod tools of this build: reading them from {}", tool::GITHUB_SDK_BASE)); }
-        let run = run_tool(&t, paths, &args, github.then_some(tool::GITHUB_SDK_BASE), r, &log).await?;
+        let run = run_tool(&t, paths, &args, github.then_some(tool::GITHUB_SDK_BASE), may_download, r, &log).await?;
         if run.status.success() { break (run.stdout, run.left_out); }
         let why = tool::parse_error(&run.tail).unwrap_or_else(|| format!("it ended with {}", run.status));
         #[cfg(unix)]
@@ -342,6 +363,8 @@ pub async fn build(http: &Http, paths: &Paths, build: &BuildRecord, game_dir: &P
         if !github && why.contains("missing SDK assets") { github = true; continue; }
         return Err(Error::Other(format!("The native mods couldn't be built: {why}")));
     };
+    // Horizon links libLLVM with a symbolic link its own storage then refuses: a clone instead.
+    super::rust::fix_tool_links(&super::rust::dir(paths, &version, target), target);
     let tag = tool::parse_built(&stdout).ok_or_else(|| Error::Other("Horizon's build tools ended without naming the game they built.".into()))?;
     let made = tool::data_home(paths).join("versions").join(&tag);
     let record: serde_json::Value = std::fs::read(made.join("native-mods.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -375,7 +398,8 @@ pub async fn build(http: &Http, paths: &Paths, build: &BuildRecord, game_dir: &P
 struct Run { status: std::process::ExitStatus, stdout: String, tail: Vec<String>, left_out: Vec<String> }
 
 /// One run of the build tools, its standard error read line by line as progress.
-async fn run_tool(t: &tool::Tool, paths: &Paths, args: &[String], sdk_base: Option<&str>, r: &Reporter<'_>, log: &(dyn Fn(String) + Sync)) -> Result<Run> {
+/// `may_download`: the person agreed to Horizon downloading Rust; without it, a Rust download stops the build.
+async fn run_tool(t: &tool::Tool, paths: &Paths, args: &[String], sdk_base: Option<&str>, may_download: bool, r: &Reporter<'_>, log: &(dyn Fn(String) + Sync)) -> Result<Run> {
     let mut cmd = tool::command(t, paths);
     cmd.args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     if let Some(b) = sdk_base { cmd.env("HORIZON_SDK_BASE", b); }
@@ -402,6 +426,11 @@ async fn run_tool(t: &tool::Tool, paths: &Paths, args: &[String], sdk_base: Opti
             for piece in line.split('\r').map(str::trim).filter(|p| !p.is_empty()) {
                 let step = tool::parse_step(piece);
                 if let tool::Step::LeftOut(s) = &step { left_out.push(s.clone()); }
+                if matches!(step, tool::Step::Rust(_)) && !may_download {
+                    if let Some(pid) = child.id() { stop(pid); }
+                    let _ = child.wait().await;
+                    return Err(Error::Other("Horizon's build tools started downloading Rust without your yes, so the build was stopped.".into()));
+                }
                 if !matches!(step, tool::Step::Other(_)) { (r.progress)(progress_of(&step, piece)); }
                 log(piece.to_string());
                 tail.push(piece.to_string());
@@ -453,24 +482,8 @@ pub fn prune(paths: &Paths, keep: &[String]) -> usize {
     n
 }
 
-/// Disk used by native builds, Horizon's build tools and their toolchain, in bytes (files
-/// linked twice counted once).
-pub fn disk_use(paths: &Paths) -> u64 {
-    let mut seen = std::collections::HashSet::new();
-    fn size(p: &Path, seen: &mut std::collections::HashSet<(u64, u64)>) -> u64 {
-        let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
-        if m.file_type().is_symlink() { return 0; }
-        if m.is_dir() { return std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| size(&e.path(), seen)).sum(); }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if m.nlink() > 1 && !seen.insert((m.dev(), m.ino())) { return 0; }
-        }
-        let _ = &seen;
-        m.len()
-    }
-    [root(paths), tool::dir(paths), tool::data_home(paths), tool::game_home(paths)].iter().map(|p| size(p, &mut seen)).sum()
-}
+/// Disk used by native builds, Horizon's build tools and what they made ([`super::rust::storage`]'s total).
+pub fn disk_use(paths: &Paths) -> u64 { super::rust::storage(paths).total }
 
 #[cfg(test)]
 mod tests {

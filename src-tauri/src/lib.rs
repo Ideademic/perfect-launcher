@@ -771,7 +771,8 @@ pub fn run() {
             sharing_cmds::share_info, sharing_cmds::share_push, sharing_cmds::share_stop, sharing_cmds::share_accept, sharing_cmds::share_decline,
             sharing_cmds::share_update, sharing_cmds::share_dismiss,
             horizon_cmds::horizon_builds, horizon_cmds::horizon_status, horizon_cmds::horizon_set_build, horizon_cmds::native_consent,
-            horizon_cmds::install_build_tools, horizon_cmds::native_build, horizon_cmds::native_stop,
+            horizon_cmds::install_build_tools, horizon_cmds::native_build, horizon_cmds::native_stop, horizon_cmds::rust_consent,
+            horizon_cmds::horizon_storage, horizon_cmds::horizon_storage_remove,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Perfect Launcher");

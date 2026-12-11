@@ -3,7 +3,8 @@
   import { api, buildLabel, type HorizonBuildList, type HorizonStatus, type Instance } from "../../lib/api";
   import { app, refreshInstances, toast } from "../../lib/state.svelte";
   import Field from "../../components/Field.svelte";
-  import { formatBytes, formatDuration, t } from "../../lib/i18n/index.svelte";
+  import HorizonToolsStorage from "../../components/HorizonToolsStorage.svelte";
+  import { formatDuration, t } from "../../lib/i18n/index.svelte";
 
   let { instance }: { instance: Instance } = $props();
   let status = $state<HorizonStatus | null>(null);
@@ -62,7 +63,6 @@
       <ul>{#each n.mods as m (m.path)}<li>{m.title}</li>{/each}</ul>
       <p class="hint">
         {n.built ? (n.last_secs ? t("horizon.nativeBuiltTook", { time: dur(n.last_secs) }) : t("horizon.nativeBuilt")) : t("horizon.nativeNotBuilt")}
-        {#if n.disk}{" "}{t("horizon.nativeDisk", { size: formatBytes(n.disk) })}{/if}
       </p>
       {#if n.built && n.left_out.length}<p class="hint warn">{t("horizon.nativeLeftOut", { mods: n.left_out.join(", ") })}</p>{/if}
       {#if !n.prerequisites.ok}<p class="hint">{n.prerequisites.advice}</p>{/if}
@@ -77,6 +77,10 @@
       </div>
     </div>
   {/if}
+  <div class="native">
+    <div class="vlabel">{t("horizon.toolsTitle")}</div>
+    <div class="stretch"><HorizonToolsStorage compact /></div>
+  </div>
 </div>
 
 <style>
@@ -84,6 +88,7 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
   .vlabel { font-size: 13px; font-weight: 500; color: var(--md-sys-color-on-surface-variant); }
   .native { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .stretch { align-self: stretch; }
   ul { margin: 0; padding-left: 20px; font-size: 14px; }
   .hint { margin: 0; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
   .warn { color: var(--md-sys-color-error); }

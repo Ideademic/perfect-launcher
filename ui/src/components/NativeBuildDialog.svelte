@@ -2,8 +2,9 @@
   // Horizon native mods are compiled into a game of their own before it runs, by Horizon's own build tools
   // (run headless by Perfect Launcher). This asks first (the mods run with the person's rights), shows what
   // the computer needs, how long it takes and what it downloads, builds with Horizon's progress (and Stop),
-  // then starts the game.
-  import { api, listen, NEEDS_NATIVE_CONSENT, parseNeedsJava, type HorizonStatus, type NativeProgress } from "../lib/api";
+  // then starts the game. When the exact Rust Horizon needs isn't on this computer, the build stops with NEEDS_RUST
+  // and this asks before Horizon's build tools download it.
+  import { api, listen, NEEDS_NATIVE_CONSENT, parseNeedsJava, parseNeedsRust, type HorizonStatus, type NativeProgress, type RustFound, type RustNeed } from "../lib/api";
   import { app, launch, toast } from "../lib/state.svelte";
   import Modal from "./Modal.svelte";
   import { formatBytes, formatDuration, t } from "../lib/i18n/index.svelte";
@@ -15,12 +16,19 @@
   let building = $state(false);
   let stopping = $state(false);
   let error = $state("");
+  /** Asking before Rust is downloaded. */
+  let rust = $state<RustNeed | null>(null);
   let step = $state<NativeProgress | null>(null);
   let started = $state(0);
   let now = $state(Date.now());
   const close = () => { if (!building) app.nativeBuild = null; };
   const dur = (secs: number) => (secs < 90 ? t("horizon.seconds", { n: String(Math.max(1, Math.round(secs))) }) : formatDuration(secs));
   const pct = $derived(step?.fraction != null ? Math.round(step.fraction * 100) : null);
+  const origin = (f: RustFound) =>
+    f.origin === "rustup" ? t("horizon.rustOriginRustup") : f.origin === "homebrew" ? t("horizon.rustOriginHomebrew") : f.origin === "system" ? t("horizon.rustOriginSystem") : f.path;
+  const rustSize = (n: RustNeed) => n.mingw ? t("horizon.rustSizeMingw", { download: formatBytes(n.download_bytes) })
+    : n.disk_bytes ? t("horizon.rustSizeDisk", { download: formatBytes(n.download_bytes), disk: formatBytes(n.disk_bytes) })
+    : t("horizon.rustSizeDownload", { download: formatBytes(n.download_bytes) });
 
   async function load() {
     try {
@@ -55,6 +63,8 @@
       else toast(t("horizon.rebuilt"));
       return;
     } catch (e) {
+      const need = parseNeedsRust(e);
+      if (need) { rust = need; app.progress[instance] = undefined; building = false; stopping = false; return; }
       const java = parseNeedsJava(instance, e);
       if (java) { building = false; app.progress[instance] = undefined; app.nativeBuild = null; app.needsJava = java; return; }
       error = String(e) === NEEDS_NATIVE_CONSENT ? t("horizon.consentNeeded") : String(e);
@@ -63,6 +73,13 @@
     building = false;
     stopping = false;
     load();
+  }
+  /** The person agreed to the download: remember it, then build (Horizon's build tools download Rust first). */
+  async function downloadRust() {
+    if (!rust) return;
+    try { await api.rustConsent(rust.version, true); } catch (e) { error = String(e); return; }
+    rust = null;
+    build();
   }
   async function stop() {
     stopping = true;
@@ -75,7 +92,7 @@
 </script>
 
 <Modal title={rebuild ? t("horizon.rebuildTitle") : t("horizon.nativeTitle")} onclose={close} busy={building} width={540}
-  onsubmit={() => status && status.native.prerequisites.ok && consent && !building && build()}>
+  onsubmit={() => (rust ? downloadRust() : status && status.native.prerequisites.ok && consent && !building && build())}>
   {#if !status}
     {#if error}<p class="error">{error}</p>{:else}<div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>{/if}
   {:else}
@@ -111,6 +128,17 @@
         </div>
       </div>
     {/if}
+    {#if rust}
+      {@const need = rust}
+      <div class="missing">
+        <m3e-icon variant="rounded" name="download"></m3e-icon>
+        <div>
+          <p>{t("horizon.rustNeeds", { version: need.version, size: rustSize(need) })}
+            {#if need.found.length}{" "}{t("horizon.rustWrong", { version: need.version, found: need.found.map((f) => t("horizon.rustFound", { version: f.version, origin: origin(f) })).join(", ") })}{/if}</p>
+          <p class="muted">{t("horizon.rustWhere")}</p>
+        </div>
+      </div>
+    {/if}
     {#if error}<p class="error">{error}</p>{/if}
   {/if}
   {#snippet actions()}
@@ -119,7 +147,10 @@
     {:else}
       <m3e-button variant="text" onclick={close}>{t("common.cancel")}</m3e-button>
     {/if}
-    {#if status?.native.prerequisites.ok}
+    {#if rust && !building}
+      <m3e-button variant="filled" onclick={downloadRust}>
+        <m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{t("horizon.rustDownload", { version: rust.version })}</m3e-button>
+    {:else if status?.native.prerequisites.ok}
       <m3e-button variant="filled" disabled={building || !consent} onclick={build}>
         <m3e-icon variant="rounded" slot="icon" name="build"></m3e-icon>{rebuild ? t("horizon.rebuild") : t("horizon.buildAndPlay")}</m3e-button>
     {:else if status?.native.prerequisites.action === "xcode-select"}

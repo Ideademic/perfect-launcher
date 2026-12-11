@@ -14,7 +14,8 @@
 //! horizon/server-jars/<mc>.jar   the vanilla server jar the first prepare reads
 //! horizon/native/builds/<key>/   finished native mod builds (see `native`)
 //! horizon/launcher/<version>/     Horizon's launcher, only ever run headless for `native-build` (see `tool`)
-//! horizon/hl-data/, hl-home/      that tool's data and game folders
+//! horizon/hl-data/, hl-home/      that tool's data and game folders (hl-data/rust: its one Rust, see `rust`)
+//! horizon/rust-source.json       where that Rust came from, when it's the person's own
 //! cache/horizon/                 the registry index
 //! ```
 
@@ -24,6 +25,7 @@ pub mod hmod;
 pub mod native;
 pub mod prepare;
 pub mod registry;
+pub mod rust;
 pub mod tool;
 
 use crate::paths::Paths;
