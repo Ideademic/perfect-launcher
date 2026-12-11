@@ -102,7 +102,7 @@ Forge, NeoForge, Quilt, Java, Microsoft, Xbox, Flatpak, Finder), file names and 
 
 ## Choosing the language
 
-Settings → Look → Language: "System (…)" (the default, `settings.language = null`) or one of the four.
+Settings → General → Language: "System (…)" (the default, `settings.language = null`) or one of the four.
 The choice is saved in `settings.json` (`Settings.language`, `Option<String>` in `src-tauri/src/store.rs`).
 
 "System" walks the OS's preferred languages **in order** and takes the first one we speak:
@@ -128,7 +128,7 @@ WKWebView's `navigator.languages` only lists languages the app bundle declares. 
   singular), `t()` fallback.
 - `pnpm --dir ui exec svelte-check --tsconfig ./tsconfig.app.json`: missing keys in a translation and
   wrong params at call sites are type errors.
-- By eye: `pnpm --dir ui dev`, open Settings → Language, and pick each language; it switches at once.
+- By eye: `pnpm --dir ui dev`, open Settings → General → Language, and pick each language; it switches at once.
   The mock keeps the choice until reload. To test "System", change the browser's language list.
   Spanish and Portuguese run 20–30% longer than English: check the nav rail, toolbars, chips, menus
   and dialogs, at the default window size (1100×720) and the minimum (820×560). Fix overflow with
@@ -194,6 +194,10 @@ Minecraft's own translations (`es_mx`, `es_es`, `pt_br` in the game) decide the 
 | Dependency / library (mod) | Dependencia / biblioteca | Dependencia / biblioteca | Dependência / biblioteca |
 | Log                | Registro                     | Registro                     | Log                         |
 | Memory             | Memoria                      | Memoria                      | Memória                     |
+| Share (v.) / Sharing | Compartir                  | Compartir                    | Compartilhar                |
+| Friend key (npub)  | Clave de amigo               | Clave de amigo               | Chave de amigo              |
+| Push (an update)   | Enviar (una actualización)   | Enviar (una actualización)   | Enviar (uma atualização)    |
+| Relay (Nostr)      | Relay                        | Relay                        | Relay                       |
 
 ## Style
 
