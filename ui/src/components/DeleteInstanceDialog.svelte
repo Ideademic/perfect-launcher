@@ -15,12 +15,16 @@
 
   async function remove() {
     if (busy) return;
+    // Read everything now: once the dialog closes and the list refreshes, `instance` is gone.
+    const { id, name } = instance;
+    const keptBackups = backups.count > 0 && !withBackups;
+    const trashBackups = withBackups;
     onclose();
     try {
-      await api.deleteInstance(instance.id, withBackups);
-      if (app.selected === instance.id) app.selected = null;
+      await api.deleteInstance(id, trashBackups);
+      if (app.selected === id) app.selected = null;
       await refreshInstances();
-      toast(`${movedToTrash()}: ${instance.name}${backups.count && !withBackups ? t("deleteInstance.backupsKeptSuffix") : ""}`);
+      toast(`${movedToTrash()}: ${name}${keptBackups ? t("deleteInstance.backupsKeptSuffix") : ""}`);
     } catch (e) { toast(String(e), true); }
   }
   const mb = (b: number) => formatBytes(b, { minKb: true });

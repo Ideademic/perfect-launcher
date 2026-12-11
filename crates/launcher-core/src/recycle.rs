@@ -18,7 +18,17 @@ pub fn remove(path: &Path) -> Result<()> {
 
 // Tests must never fill the real Trash.
 #[cfg(not(test))]
-fn put(path: &Path) -> std::result::Result<(), String> { trash::delete(path).map_err(|e| e.to_string()) }
+fn put(path: &Path) -> std::result::Result<(), String> {
+    let mut ctx = trash::TrashContext::default();
+    // The trash crate's macOS default scripts Finder (for "Put Back"), which makes macOS
+    // ask to let Perfect Launcher control Finder. NSFileManager moves it without asking.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete(path).map_err(|e| e.to_string())
+}
 
 #[cfg(test)]
 fn put(path: &Path) -> std::result::Result<(), String> {
