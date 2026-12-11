@@ -34,7 +34,7 @@ Every launcher has a catch. One only talks to Modrinth, another only to CurseFor
 
 Download the latest build from [Releases](https://github.com/LazerThings/perfect-launcher/releases/latest):
 
-- **macOS 11+:** the `.dmg`. Drag Perfect Launcher to Applications.
+- **macOS 11+:** the `_aarch64.dmg` on Apple Silicon (M1 or newer), the `_x64.dmg` on an Intel Mac. Drag Perfect Launcher to Applications.
 - **Windows 10 and 11 (64-bit):** the `-setup.exe`. It installs for your user only, no admin prompt. If SmartScreen warns about an unknown publisher, choose **More info → Run anyway**.
 - **Linux (64-bit):** the `.AppImage` (make it executable and run it; it updates itself), the `.flatpak` (`flatpak install Perfect-Launcher.flatpak`; updates through Flatpak), or the `.deb` for Debian and Ubuntu. Signing in uses your desktop's keyring (GNOME Keyring or KWallet).
 
@@ -49,8 +49,8 @@ pnpm install && pnpm --dir ui install
 pnpm tauri dev                    # run in development
 pnpm tauri build --bundles app    # build the .app
 
-# Releases: push a tag like v0.2.0, or run the Release workflow by hand with a version.
-# GitHub Actions builds the macOS .dmg and the Windows installer and publishes one Release.
+# Releases: run the Release workflow from main (gh workflow run release.yml -f version=0.2.0).
+# GitHub Actions builds both macOS .dmg files, the Windows installer and the Linux packages, and publishes one Release.
 ```
 
 Perfect Launcher ships with its own Azure client ID. Forks should register their own and set `PERFECT_LAUNCHER_CLIENT_ID` at build time. A CurseForge API key goes in **Settings → Sources**.

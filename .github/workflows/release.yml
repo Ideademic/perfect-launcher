@@ -1,8 +1,11 @@
 name: Release
 
-# Two ways to publish a GitHub Release with the macOS .dmg and the Windows installer:
-# - push a tag like v0.2.0 (a tag with a "-", like v0.2.0-beta.1, becomes a pre-release), or
-# - run this workflow by hand (Actions → Release → Run workflow) with a version: it creates the tag for you.
+# Two ways to publish a GitHub Release:
+# - run this workflow by hand from main (Actions → Release → Run workflow, or
+#   `gh workflow run release.yml -f version=1.2.3`): it creates the tag. Prefer this: only runs on
+#   main may save the Rust build cache, and every later release (and tag run) can reuse it, or
+# - push a tag like v0.2.0 (a tag with a "-", like v0.2.0-beta.1, becomes a pre-release); it can
+#   read main's cache but not save one.
 on:
   push:
     tags: ["v*"]
@@ -53,7 +56,7 @@ jobs:
           case "$TAG" in *-*) flags="--prerelease" ;; esac
           [ "$PRERELEASE" = "true" ] && flags="--prerelease"
           printf '%s\n\n%s\n\n%s\n' \
-            '**macOS:** download the `.dmg` and drag Perfect Launcher into Applications. First launch: open it, then System Settings → Privacy & Security → Open Anyway.' \
+            '**macOS:** download `_aarch64.dmg` on Apple Silicon (M1 or newer) or `_x64.dmg` on an Intel Mac, and drag Perfect Launcher into Applications. First launch: open it, then System Settings → Privacy & Security → Open Anyway.' \
             '**Windows 10 and 11 (64-bit):** download the `-setup.exe` and run it. If SmartScreen warns, choose More info → Run anyway.' \
             '**Linux (64-bit):** the `.AppImage` (make it executable; it updates itself), `Perfect-Launcher.flatpak` (`flatpak install Perfect-Launcher.flatpak`), or the `.deb`.' > notes.md
           if ! gh release view "$TAG" >/dev/null 2>&1; then
@@ -67,9 +70,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Apple Silicon and Intel build at the same time on two runners (a universal app
+          # compiles both one after the other). Two .dmg files; the updater picks the right one.
           - os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin
+            targets: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+          - os: macos-latest
+            targets: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
           - os: windows-latest
             targets: x86_64-pc-windows-msvc
             args: --target x86_64-pc-windows-msvc --bundles nsis
@@ -101,7 +109,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.targets }}
+      # Compiled dependencies, per target. Saved only from main (a tag's cache can't be read by
+      # the next tag); release runs started from main save it, tag runs only read it.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.targets }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile && pnpm --dir ui install --frozen-lockfile
       # The app's version comes from the tag (v1.2.3 -> 1.2.3; semver pre-releases like 1.2.3-beta.1 work),
       # so the build, its file names and the updater's latest.json all agree with the release.
@@ -153,11 +166,9 @@ jobs:
         with:
           releaseId: ${{ needs.release.outputs.id }}
           args: ${{ matrix.args }}
-          # Upload latest.json for the in-app updater; the jobs merge into the same file
-          # (the universal macOS build fills darwin-aarch64 and darwin-x86_64; Windows uses the NSIS installer;
-          # Linux uses the AppImage).
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
+          # latest.json for the in-app updater is written once by the publish job from the uploaded
+          # .sig files: jobs finishing at the same moment would otherwise overwrite each other's entries.
+          includeUpdaterJson: false
 
   # A Flatpak bundle (install with: flatpak install Perfect-Launcher.flatpak). It updates through
   # Flatpak, not the in-app updater, so it isn't in latest.json.
@@ -185,7 +196,7 @@ jobs:
         with:
           bundle: Perfect-Launcher.flatpak
           manifest-path: flatpak/com.ideademic.PerfectLauncher.yml
-          cache-key: flatpak-builder-${{ github.sha }}
+          cache-key: flatpak-builder-${{ hashFiles('flatpak/com.ideademic.PerfectLauncher.yml') }}
           upload-artifact: true
 
   publish:
@@ -202,4 +213,28 @@ jobs:
           TAG: ${{ needs.release.outputs.tag }}
         run: |
           gh release upload "$TAG" Perfect-Launcher.flatpak --repo "$GITHUB_REPOSITORY" --clobber
+          # latest.json: every updater bundle and its signature (the .sig files tauri-action uploaded).
+          mkdir sigs && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sig' --dir sigs
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' > assets.txt
+          node -e '
+            const fs = require("fs");
+            const tag = process.env.TAG, repo = process.env.GITHUB_REPOSITORY;
+            const names = fs.readFileSync("assets.txt", "utf8").split("\n").filter(Boolean);
+            const url = (n) => `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(n)}`;
+            const entry = (re) => {
+              const n = names.find((x) => re.test(x) && names.includes(x + ".sig"));
+              return n && { url: url(n), signature: fs.readFileSync(`sigs/${n}.sig`, "utf8").trim() };
+            };
+            const want = {
+              "darwin-aarch64": /_aarch64\.app\.tar\.gz$/, "darwin-aarch64-app": /_aarch64\.app\.tar\.gz$/,
+              "darwin-x86_64": /_x64\.app\.tar\.gz$/, "darwin-x86_64-app": /_x64\.app\.tar\.gz$/,
+              "windows-x86_64": /_x64-setup\.exe$/, "windows-x86_64-nsis": /_x64-setup\.exe$/,
+              "linux-x86_64": /\.AppImage$/, "linux-x86_64-appimage": /\.AppImage$/, "linux-x86_64-deb": /\.deb$/,
+            };
+            const platforms = {};
+            for (const [k, re] of Object.entries(want)) { const e = entry(re); if (!e) { console.error(`No updater bundle for ${k}`); process.exit(1); } platforms[k] = e; }
+            fs.writeFileSync("latest.json", JSON.stringify({ version: tag.replace(/^v/, ""), notes: "", pub_date: new Date().toISOString(), platforms }, null, 2));
+            console.log(Object.keys(platforms).join(", "));
+          '
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
