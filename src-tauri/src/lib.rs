@@ -437,6 +437,7 @@ fn import_result(r: content::modpack::Imported) -> ImportResult {
 
 #[tauri::command]
 async fn install_modpack(s: State<'_, Arc<AppState>>, source: Source, project: String, version: Option<String>) -> Res<ImportResult> {
+    if source == Source::Horizon { return Err("Horizon modpacks can't be installed by Perfect Launcher yet. Make a Horizon instance and add the mods it lists instead.".into()); }
     content::modpack::install_version_from(&content_api(&s), &s.paths, &source, &project, version.as_deref()).await.map(import_result).map_err(e)
 }
 
@@ -447,11 +448,15 @@ async fn import_modpack_file(s: State<'_, Arc<AppState>>, path: String) -> Res<I
 
 // ---------- export ----------
 
+/// Modrinth packs can't hold Horizon instances (and Horizon's own .hpack only lists registry mods).
+const HORIZON_NO_EXPORT: &str = "Horizon instances can't be exported yet: a Modrinth pack can't hold Horizon's game or its mods.";
+
 use content::export::{ExportOptions, ExportSelection, Exported};
 
 #[tauri::command]
 fn export_options(s: State<'_, Arc<AppState>>, id: String) -> Res<ExportOptions> {
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    if inst.loader.kind == LoaderKind::Horizon { return Err(HORIZON_NO_EXPORT.into()); }
     Ok(content::export::options(&content_api(&s), &s.paths, &inst))
 }
 

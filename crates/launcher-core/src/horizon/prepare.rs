@@ -49,6 +49,61 @@ pub async fn ensure_server_jar(http: &crate::http::Http, paths: &Paths, version:
     Ok(dest)
 }
 
+#[derive(Deserialize, Default)]
+struct LockMinecraft { #[serde(default)] manifest_sha1: String, #[serde(default)] accepted_manifest_sha1: Vec<String>, #[serde(default)] accepted_asset_index_sha1: Vec<String> }
+#[derive(Deserialize, Default)]
+struct Lock { #[serde(default)] minecraft: LockMinecraft }
+
+/// Point `inputs` at the vanilla files the build pins (its `research-lock.json`). Mojang
+/// republishes version JSONs (new translations) and the launcher keeps the newest, which a
+/// build made earlier refuses: then the pinned version JSON is downloaded beside the build's
+/// resources, and when its asset index differs from ours, that index too, in a folder whose
+/// `objects/` is our shared store (missing objects downloaded into it).
+pub async fn pin_vanilla(http: &crate::http::Http, paths: &Paths, build: &BuildRecord, inputs: &mut Inputs) -> Result<()> {
+    let lock: Lock = std::fs::read(build.dir(paths).join("research-lock.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let pin = lock.minecraft.manifest_sha1.to_ascii_lowercase();
+    if pin.len() != 40 { return Ok(()); }
+    let ours = crate::download::sha1_file(&inputs.version_json).unwrap_or_default().to_ascii_lowercase();
+    if ours == pin || lock.minecraft.accepted_manifest_sha1.iter().any(|a| a.eq_ignore_ascii_case(&ours)) { return Ok(()); }
+    let dir = super::root(paths).join("vanilla").join(&build.minecraft);
+    let json = dir.join(format!("{pin}.json"));
+    let job = crate::download::Job::new(format!("https://piston-meta.mojang.com/v1/packages/{pin}/{}.json", build.minecraft), json.clone()).sha1(Some(pin.clone()));
+    crate::download::download_all(http, vec![job], 1, None).await?;
+    inputs.version_json = json.clone();
+    let v: crate::meta::VersionJson = serde_json::from_slice(&std::fs::read(&json).map_err(|e| Error::Other(e.to_string()))?).map_err(|e| Error::Other(e.to_string()))?;
+    // Its libraries can be other builds than the newer JSON's (same shared folder, so both stay).
+    crate::download::download_all(http, crate::install::library_jobs(paths, &v.libraries), 8, None).await?;
+    let Some(ai) = v.asset_index.as_ref() else { return Ok(()) };
+    let ours = crate::download::sha1_file(&paths.asset_index(&ai.id)).unwrap_or_default();
+    let want = ai.sha1.clone().unwrap_or_default();
+    if ours.eq_ignore_ascii_case(&want) || lock.minecraft.accepted_asset_index_sha1.iter().any(|a| a.eq_ignore_ascii_case(&ours)) { return Ok(()); }
+    let assets = super::root(paths).join("vanilla").join("assets");
+    let index = assets.join("indexes").join(format!("{}.json", ai.id));
+    crate::download::download_all(http, vec![crate::download::Job::new(ai.url.clone(), index.clone()).sha1(ai.sha1.clone())], 1, None).await?;
+    #[derive(Deserialize)] struct Obj { hash: String, size: u64 }
+    #[derive(Deserialize)] struct Ix { objects: std::collections::HashMap<String, Obj> }
+    let ix: Ix = serde_json::from_slice(&std::fs::read(&index).map_err(|e| Error::Other(e.to_string()))?).map_err(|e| Error::Other(e.to_string()))?;
+    let jobs: Vec<crate::download::Job> = ix.objects.values().filter(|o| o.hash.len() == 40).map(|o| {
+        crate::download::Job::new(format!("https://resources.download.minecraft.net/{}/{}", &o.hash[..2], o.hash), paths.asset_object(&o.hash)).sha1(Some(o.hash.clone())).size(Some(o.size))
+    }).collect();
+    crate::download::download_all(http, jobs, 16, None).await?;
+    let link = assets.join("objects");
+    if !link.exists() {
+        let target = paths.assets().join("objects");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).map_err(|e| Error::Other(format!("Couldn't link {}: {e}", link.display())))?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let ok = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(&link).arg(&target)
+                .creation_flags(crate::platform::CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
+            if !ok { return Err(Error::Other(format!("Couldn't link {} to the shared assets.", link.display()))); }
+        }
+    }
+    inputs.assets = assets;
+    Ok(())
+}
+
 /// A Java's home folder from its `java` program (`<home>/bin/java`).
 pub fn java_home(java: &Path) -> PathBuf {
     java.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| java.to_path_buf())

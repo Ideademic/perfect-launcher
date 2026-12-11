@@ -57,7 +57,11 @@ async fn main() -> launcher_core::Result<()> {
             }
         };
         println!("java {}", java.display());
-        let inputs = prepare::Inputs::of(&paths, &rec.minecraft, prepare::java_home(&java));
+        let mut inputs = prepare::Inputs::of(&paths, &rec.minecraft, prepare::java_home(&java));
+        inputs.server_jar = server;
+        let t = Instant::now();
+        prepare::pin_vanilla(&http, &paths, &rec, &mut inputs).await?;
+        println!("vanilla inputs: {} / {} ({:?})", inputs.version_json.display(), inputs.assets.display(), t.elapsed());
         let t = Instant::now();
         prepare::prepare(&paths, &rec, &inputs, |f| eprint!("\r{:>5.1}%", f * 100.0), |l| eprintln!("\n  {l}")).await?;
         println!("\nprepared in {:?}", t.elapsed());

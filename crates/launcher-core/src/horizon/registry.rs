@@ -195,9 +195,9 @@ impl Index {
         if self.revoked_reason(&p.id, Some(&v.file.sha256)).is_some() { return false; }
         if v.file.size > MAX_FILE || !allowed_url(&v.file.url, &p.id, &v.version, &v.file.name) { return false; }
         match p.kind.as_str() {
-            "mod" => support.mod_api.iter().any(|a| *a == v.api),
+            "mod" => support.mod_api.contains(&v.api),
             "native-mod" => support.native && native_pins(&v.api).is_some(),
-            "shader" => v.api.is_empty() || support.shader_api.iter().any(|a| *a == v.api),
+            "shader" => v.api.is_empty() || support.shader_api.contains(&v.api),
             _ => true,
         }
     }

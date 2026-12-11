@@ -174,10 +174,11 @@ pub(crate) async fn launch(app: tauri::AppHandle, state: Arc<AppState>, mut inst
         };
         let mut inputs = prepare::Inputs::of(&state.paths, &build.minecraft, prepare::java_home(&java_bin));
         inputs.server_jar = server;
+        prepare::pin_vanilla(&state.http, &state.paths, &build, &mut inputs).await.map_err(e)?;
         log(format!("Preparing Horizon's resources from Minecraft {} (the first time takes a few minutes)", build.minecraft));
         let em = emit.clone();
         let lg = log.clone();
-        prepare::prepare(&state.paths, &build, &inputs, move |f| em("prepare", (f * 1000.0) as u64, 1000), move |l| lg(l)).await.map_err(e)?;
+        prepare::prepare(&state.paths, &build, &inputs, move |f| em("prepare", (f * 1000.0) as u64, 1000), lg).await.map_err(e)?;
     }
 
     // Content switches follow the files; revoked files are turned off, with a notice.
