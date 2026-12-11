@@ -1,18 +1,20 @@
 <script lang="ts">
   // Browse's filters (shown on the right, or in a dialog when the window is narrow). Everything defaults to
   // "everything"; in instance mode the game version and loader are the instance's.
-  import { loaderLabel, LOADER_ORDER, versionNote, type CategoryList, type Category, type LoaderKind, type Source, type VersionItem } from "../../lib/api";
+  import { loaderLabel, JAVA_LOADERS, versionNote, type CategoryList, type Category, type LoaderKind, type Source, type VersionItem } from "../../lib/api";
   import { app } from "../../lib/state.svelte";
   import { t } from "../../lib/i18n/index.svelte";
-  import { enabledSources, sourceColor, sourceName, ON_PALETTE } from "../../lib/sources.svelte";
+  import { sourcesFor, sourceColor, sourceName, ON_PALETTE } from "../../lib/sources.svelte";
 
   let { cats, versions, locked }: { cats: CategoryList | null; versions: VersionItem[]; locked: string | null } = $props();
   const b = app.browse;
 
   let snapshots = $state(false);
-  const hasLoader = $derived(b.kind === "mod" || b.kind === "modpack");
+  const horizon = $derived(b.platform === "horizon");
+  const hasLoader = $derived((b.kind === "mod" || b.kind === "modpack") && !horizon);
+  const searchable = $derived(sourcesFor(b.platform, b.kind));
   const shownVersions = $derived(versions.filter((v) => v.kind === "release" || snapshots || v.id === b.minecraft));
-  const all = $derived(enabledSources().map((s) => s.key));
+  const all = $derived(searchable.map((s) => s.key));
   const on = (s: Source) => b.sources.length === 0 || b.sources.includes(s);
 
   function toggleSource(s: Source) {
@@ -56,7 +58,7 @@
   {#if all.length > 1}
     <section>
       <h4>{t("browse.sources")}</h4>
-      {#each enabledSources() as s (s.key)}
+      {#each searchable as s (s.key)}
         <label class="check">
           <input type="checkbox" checked={on(s.key)} onchange={() => toggleSource(s.key)} />
           <span class="dot" style:background={sourceColor(s.key)}></span>{s.name}
@@ -71,13 +73,19 @@
       {#if locked}<p class="hint">{t("browse.setBy", { name: locked })}</p>{/if}
       <div class="chips">
         <button class="chip" class:on={!b.loader} disabled={!!locked} onclick={() => setLoader(null)}>{t("browse.anyLoader")}</button>
-        {#each LOADER_ORDER.filter((l) => l !== "vanilla") as l}
+        {#each JAVA_LOADERS.filter((l) => l !== "vanilla") as l}
           <button class="chip" class:on={b.loader === l} disabled={!!locked} onclick={() => setLoader(l)}>{loaderLabel[l]}</button>
         {/each}
       </div>
     </section>
   {/if}
 
+  {#if horizon}
+    <section>
+      <h4>{t("browse.gameVersion")}</h4>
+      <p class="hint">{t("horizon.versionFixed")}</p>
+    </section>
+  {:else}
   <section>
     <h4>{t("browse.gameVersion")}</h4>
     {#if locked}<p class="hint">{t("browse.setBy", { name: locked })}</p>{/if}
@@ -89,12 +97,13 @@
       <label class="check small"><input type="checkbox" bind:checked={snapshots} />{t("newInstance.snapshots")}</label>
     {/if}
   </section>
+  {/if}
 
   {#if cats?.sources.length}
     <section>
       <h4>{t("browse.tags")}</h4>
       <p class="hint">{t("browse.tagsHint")}</p>
-      {#each cats.sources.filter((s) => on(s.source)) as sc (sc.source)}
+      {#each cats.sources.filter((s) => all.includes(s.source) && on(s.source)) as sc (sc.source)}
         <div class="tagsource">
           <div class="srcname"><span class="pill" style:background={sourceColor(sc.source)} style:color={ON_PALETTE}>{sourceName(sc.source)}</span></div>
           {#each groups(sc.categories) as [g, list] (g)}

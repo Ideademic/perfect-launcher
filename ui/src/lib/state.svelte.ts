@@ -1,5 +1,5 @@
 import { formatDuration, setLanguage, t } from "./i18n/index.svelte";
-import { api, listen, parseNeedsJava, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
+import { api, listen, parseNeedsJava, parseNeedsNativeBuild, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
   view: "library" as "library" | "browse" | "skins" | "settings",
@@ -32,7 +32,11 @@ export const app = $state({
     sources: [] as import("./api").Source[], loader: null as import("./api").LoaderKind | null, minecraft: null as string | null,
     tags: {} as Record<string, string[]>, instance: null as string | null,
     project: null as import("./api").Hit | null,
+    /** "Java Content" or "Horizon Content" (the pill beside Browse's title). */
+    platform: "java" as import("./api").Platform,
   },
+  /** The native mod build dialog, for an instance (opened when Play needs a build first). */
+  nativeBuild: null as string | null,
   /** The Library row files are being dragged over. */
   dropTarget: null as string | null,
   /** Updates available per instance, for the Library's badges. */
@@ -72,6 +76,8 @@ export function browseFor(id: string, kind: import("./api").Kind | null = null) 
   if (k !== b.kind) { b.kind = k; b.tags = {}; }
   b.minecraft = inst.minecraft;
   b.loader = inst.loader.kind === "vanilla" ? null : inst.loader.kind;
+  const platform = inst.loader.kind === "horizon" ? "horizon" : "java";
+  if (platform !== b.platform) { b.platform = platform; b.tags = {}; b.sources = []; }
   b.page = 0; b.project = null;
   app.view = "browse";
 }
@@ -131,6 +137,7 @@ export async function launch(id: string, quickPlay: QuickPlay | null = null, ask
     app.progress[id] = undefined;
     const need = parseNeedsJava(id, e);
     if (need) app.needsJava = need;
+    else if (parseNeedsNativeBuild(e)) app.nativeBuild = id;
     else toast(String(e), true);
   }
 }
@@ -225,4 +232,4 @@ export function timeAgo(iso: string | null): string {
 /** "Downloading libraries" for a launch stage (the stage id itself when unknown). */
 export const stageLabel = (stage: string): string =>
   stage in STAGES ? t(`stage.${stage as keyof typeof STAGES}`) : stage;
-const STAGES = { metadata: 1, java: 1, loader: 1, libraries: 1, assets: 1, natives: 1, done: 1 } as const;
+const STAGES = { metadata: 1, java: 1, loader: 1, libraries: 1, assets: 1, natives: 1, done: 1, horizon: 1, prepare: 1, native: 1 } as const;

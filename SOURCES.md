@@ -130,7 +130,7 @@ An array, newest first or in any order (the launcher sorts by `date_published`):
 
 - `version_type` is `release`, `beta` or `alpha`.
 - `date_published` is an RFC 3339 date.
-- `loaders` uses Modrinth's names: `fabric quilt forge neoforge` for mods, `minecraft` for resource packs, `iris optifine canvas` for shaders, `datapack` for data packs.
+- `loaders` uses Modrinth's names: `fabric quilt forge neoforge` for mods, `minecraft` for resource packs, `iris optifine canvas` for shaders, `datapack` for data packs, and `horizon` for [Horizon content](#horizon-content).
 - File `url`s are **absolute** (`https://`) and can point anywhere: GitHub Releases, a CDN, or the repository itself.
 - `filename` is a plain file name.
 - With several files, mark exactly one `primary`.
@@ -142,6 +142,19 @@ An array, newest first or in any order (the launcher sorts by `date_published`):
 - `"source": "modrinth"` or `"source": "curseforge"` points at those sites. CurseForge ids are numbers as strings.
 - The prefixed forms `"project_id": "modrinth:P7dR8mSH"` and `"curseforge:306612"` mean the same.
 - `dependency_type` is `required`, `optional`, `incompatible` or `embedded`. Required dependencies are installed with the project, from wherever they live.
+
+## Horizon content
+
+[Horizon](https://playhorizon.dev) is a separate game that plays Minecraft worlds and servers; its mods aren't Java mods. Perfect Launcher keeps the two apart: Browse has **Java Content** and **Horizon Content**, and Horizon instances only take Horizon content (plus Java resource packs, which Horizon reads too). A source can list both kinds of project.
+
+- Mark a Horizon project with `"platform": "horizon"` in **both** `index.json` and `projects/<id>.json`. Leaving it out (or `"java"`) means Java Edition. The two must agree.
+- Versions list the loader `"horizon"` and the Minecraft version Horizon plays (`"26.3"`).
+- Mods are `.hmod` files (a zip with `horizon-mod.toml` at its root), shaders `.hshader` files, resource packs ordinary `.zip` packs. Horizon projects can't be plugins, and Horizon modpacks can't be installed yet.
+- A **native mod** (one with a `[native]` table in `horizon-mod.toml`, compiled into the game) sets `"native": true` on its versions. Browse then shows "Needs building", and the launcher builds the game with it before it runs.
+- Files may also give `"sha256"` in `hashes` (64 hex digits), which is what Horizon's own registry uses.
+- Perfect Source Tool reads `horizon-mod.toml` from a dropped `.hmod` and fills these in; the project's **Game** field sets `platform`.
+
+The built-in **Horizon Mods** source is Horizon's own signed registry. It can be turned off or reordered in Settings → Sources like the others.
 
 ## Modpack sources
 

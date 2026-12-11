@@ -8,6 +8,7 @@
   import MemorySlider from "../../components/MemorySlider.svelte";
   import WindowSize from "../../components/WindowSize.svelte";
   import { formatGb, t } from "../../lib/i18n/index.svelte";
+  import HorizonSettings from "./HorizonSettings.svelte";
 
   let { instance, onpickicon, onchangeversion }: { instance: Instance; onpickicon: () => void; onchangeversion: () => void } = $props();
 
@@ -53,6 +54,9 @@
 </script>
 
 <div class="form">
+  {#if instance.loader.kind === "horizon"}
+  <HorizonSettings {instance} />
+  {:else}
   <div class="row version">
     <div>
       <div class="vlabel">{t("common.version")}</div>
@@ -60,27 +64,33 @@
     </div>
     <m3e-button variant="tonal" size="small" onclick={onchangeversion}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("instanceSettings.changeVersion")}</m3e-button>
   </div>
+  {/if}
   <Field label={t("common.name")}><input bind:value={name} oninput={changed} onblur={flush} /></Field>
   <div class="row"><span>{t("instanceSettings.icon")}</span>
     <m3e-button variant="tonal" size="small" onclick={onpickicon}><m3e-icon variant="rounded" slot="icon" name="interests"></m3e-icon>{t("instance.changeIcon")}</m3e-button></div>
 
+  <!-- Horizon isn't a Java program: Java only prepares its resources, so memory and Java arguments don't apply. -->
+  {#if instance.loader.kind !== "horizon"}
   <label class="row"><span>{t("instanceSettings.defaultMemory", { amount: formatGb(app.settings?.memory_mb ?? 4096, 1) })}</span>
     <input type="checkbox" class="switch" checked={memory === null}
            onchange={(e) => { memory = (e.target as HTMLInputElement).checked ? null : (app.settings?.memory_mb ?? 4096); changed(); }} /></label>
   {#if memory !== null}
     <MemorySlider value={memory} onchange={(v) => { memory = v; changed(); }} />
   {/if}
+  {/if}
 
   <JavaPicker value={java} onchange={(v) => { java = v; changed(); }}
               automatic={app.settings?.java_path ? t("instanceSettings.sameAsSettings") : t("instanceSettings.automaticRecommended")}
-              hint={t("instanceSettings.javaHint")} />
+              hint={instance.loader.kind === "horizon" ? t("horizon.javaHint") : t("instanceSettings.javaHint")} />
 
   <WindowSize value={resolution} onchange={(v) => { resolution = v; changed(); }}
               defaultLabel={app.settings?.resolution ? t("instanceSettings.sameAsSettingsSize", { width: String(app.settings.resolution[0]), height: String(app.settings.resolution[1]) }) : t("instanceSettings.sameAsSettingsDefault")} />
 
+  {#if instance.loader.kind !== "horizon"}
   <Field label={t("settings.extraJavaArgs")} hint={t("instanceSettings.extraJavaArgsHint")}>
     <input bind:value={jvm} oninput={changed} onblur={flush} placeholder="-XX:+UseZGC" />
   </Field>
+  {/if}
 
   <div class="actions">
     <m3e-button variant="text" disabled={busy} onclick={askDelete}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("instanceSettings.deleteInstance")}</m3e-button>

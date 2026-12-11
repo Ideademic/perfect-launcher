@@ -3,7 +3,7 @@
   // loader, sources) and expandable changelogs. Used by the versions dialog and the project page's Versions tab.
   // Big projects (JEI: thousands of versions) are paged by the engine, which keeps what it fetched, so paging
   // and filter changes are cheap; only one page of rows is ever rendered.
-  import { api, loaderLabel, LOADER_ORDER, openUrl, type FileRef, type Hit, type Kind, type LoaderKind, type Source, type VersionItem, type VersionPage } from "../lib/api";
+  import { api, loaderLabel, JAVA_LOADERS, openUrl, type FileRef, type Hit, type Kind, type LoaderKind, type Source, type VersionItem, type VersionPage } from "../lib/api";
   import { minecraftVersions, refsOf } from "../lib/browseActions.svelte";
   import { t, formatDate } from "../lib/i18n/index.svelte";
   import { byPriority, sourceColor, sourceName } from "../lib/sources.svelte";
@@ -49,7 +49,7 @@
 
   // Releases (only ones the project has, once that's known), plus the chosen version when it's a snapshot.
   const mcOptions = $derived(mcVersions.filter((v) => (v.kind === "release" && (!options || options.game_versions.has(v.id))) || v.id === mc));
-  const loaderOptions = $derived(LOADER_ORDER.filter((l) => l !== "vanilla" && (!options || options.loaders.has(l) || l === ld)));
+  const loaderOptions = $derived(JAVA_LOADERS.filter((l) => l !== "vanilla" && (!options || options.loaders.has(l) || l === ld)));
   const filtered = $derived(!!(mc || (hasLoader && ld) || srcs.length));
   const pages = $derived(list ? Math.max(1, Math.ceil(list.total / list.per_page)) : 1);
   const srcOn = (s: Source) => srcs.length === 0 || srcs.includes(s);

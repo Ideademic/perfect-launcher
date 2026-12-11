@@ -37,7 +37,7 @@
     if (await newInstanceWith(hit, kind, target)) onclose();
     busy = null;
   }
-  const loaderText = (l: LoaderKind, mc: string) => (l === "vanilla" ? t("install.vanillaTarget", { minecraft: mc }) : t("install.loaderTarget", { minecraft: mc, loader: loaderLabel[l] }));
+  const loaderText = (l: LoaderKind, mc: string) => (l === "vanilla" ? t("install.vanillaTarget", { minecraft: mc }) : l === "horizon" ? t("horizon.target", { minecraft: mc }) : t("install.loaderTarget", { minecraft: mc, loader: loaderLabel[l] }));
 </script>
 
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
@@ -52,7 +52,10 @@
     <m3e-icon-button onclick={onclose} aria-label={t("common.close")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
   </div>
 
-  {#if data?.notices.length}<div class="notices">{#each data.notices as n}<div>{n}</div>{/each}</div>{/if}
+  {#if data?.notices.length || hit.native}<div class="notices">
+    {#if hit.native}<div>{t("horizon.installNative")}</div>{/if}
+    {#each data?.notices ?? [] as n}<div>{n}</div>{/each}
+  </div>{/if}
 
   <div class="list">
     {#if error}

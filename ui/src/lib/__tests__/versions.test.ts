@@ -23,6 +23,6 @@ describe("versionNote", () => {
 
 describe("LOADER_ORDER", () => {
   it("is Vanilla, Fabric, NeoForge, Quilt, Forge", () => {
-    expect(LOADER_ORDER).toEqual(["vanilla", "fabric", "neoforge", "quilt", "forge"]);
+    expect(LOADER_ORDER).toEqual(["vanilla", "fabric", "neoforge", "quilt", "forge", "horizon"]);
   });
 });

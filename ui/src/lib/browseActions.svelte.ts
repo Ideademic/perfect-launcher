@@ -4,7 +4,7 @@ import { api, loaderLabel, LOADER_ORDER, type FileRef, type Hit, type Kind, type
 import { app, launch, refreshInstances, toast } from "./state.svelte";
 import { packReady } from "./instanceActions";
 import { randomIcon } from "./icons";
-import { newestTarget } from "./browse";
+import { isHorizonFile, newestTarget } from "./browse";
 import { reviewImport, sourceRank } from "./sources.svelte";
 import { t } from "./i18n/index.svelte";
 
@@ -70,9 +70,11 @@ export async function installPack(h: Hit, file: FileRef | null = null): Promise<
 
 /** What "New instance with this" would make for `file` (a specific version) or the newest of `versions`. */
 export async function newInstanceTarget(kind: Kind, file: FileRef | null, versions: FileRef[]): Promise<{ minecraft: string; loader: LoaderKind; file: FileRef } | null> {
-  if (kind === "modpack" || kind === "shader") return null;
+  if (kind === "modpack") return null;
   const releases = (await minecraftVersions()).filter((v) => v.kind === "release").map((v) => v.id);
   if (!file) return newestTarget(versions, kind, releases);
+  if (isHorizonFile(file)) return { minecraft: file.game_versions[0] ?? releases[0], loader: "horizon", file };
+  if (kind === "shader") return null;
   const minecraft = releases.find((r) => file.game_versions.includes(r)) ?? file.game_versions[0];
   if (!minecraft) return null;
   const loader = kind === "mod" ? LOADER_ORDER.find((l) => l !== "vanilla" && file.loaders.some((x) => x.toLowerCase() === l)) : "vanilla";
@@ -84,7 +86,12 @@ export async function newInstanceWith(h: Hit, kind: Kind, target: { minecraft: s
   const { minecraft, loader, file } = target;
   try {
     let version: string | null = null;
-    if (loader !== "vanilla") {
+    if (loader === "horizon") {
+      // The newest Horizon build for this computer.
+      const list = await api.horizonBuilds();
+      version = list.builds[0]?.id ?? null;
+      if (!version) throw t("horizon.noBuilds");
+    } else if (loader !== "vanilla") {
       const lv = await api.loaderVersions(loader, minecraft);
       version = (lv.find((v) => !v.pre) ?? lv[0])?.version ?? null;
       if (!version) throw t("newInstance.unsupported", { loader: loaderLabel[loader], minecraft });

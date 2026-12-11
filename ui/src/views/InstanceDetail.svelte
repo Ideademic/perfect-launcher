@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, loaderLabel, openPath, type Instance } from "../lib/api";
+  import { api, buildLabel, loaderLabel, openPath, type Instance } from "../lib/api";
   import { app, toast, launch, refreshInstances, stopGame, playtime, receivedShare } from "../lib/state.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import IconPicker from "../components/IconPicker.svelte";
@@ -48,12 +48,14 @@
     const a = app.instanceAction;
     if (!a || a.id !== instance.id) return;
     app.instanceAction = null;
-    if (a.action === "retarget") retargeting = true;
-    else if (a.action === "export-mrpack") exporting = true;
+    // Horizon: the build is picked in Settings; export says why it can't yet.
+    if (a.action === "retarget") { if (horizon) setTab("settings"); else retargeting = true; }
+    else if (a.action === "export-mrpack") { if (horizon) toast(t("horizon.noExport"), true); else exporting = true; }
     else if (a.action === "share") setTab("sharing");
     else if (a.action === "delete") deleting = true;
     else if (a.action === "icon") pickingIcon = true;
   });
+  const horizon = $derived(instance.loader.kind === "horizon");
   let shortcutDests = $state<{ id: string; label: string }[]>([]);
   shortcutOptions().then((o) => (shortcutDests = o.destinations));
 </script>
@@ -69,7 +71,7 @@
       <h2>{instance.name}</h2>
       <div class="chips">
         <span class="chip">{instance.minecraft}</span>
-        <span class="chip">{loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${instance.loader.version}` : ""}</span>
+        <span class="chip">{loaderLabel[instance.loader.kind]}{instance.loader.version ? ` ${horizon ? buildLabel(instance.loader.version) : instance.loader.version}` : ""}</span>
         {#if played}<span class="chip" title={instance.last_session_secs ? t("instance.lastSession", { duration: t("time.minutes", { m: Math.max(1, Math.round(instance.last_session_secs / 60)) }) }) : undefined}>{played}</span>{/if}
       </div>
     </div>
@@ -96,7 +98,7 @@
     </m3e-icon-button>
     <m3e-menu id="instance-menu">
       <m3e-menu-item onclick={duplicate}><m3e-icon variant="rounded" slot="icon" name="content_copy"></m3e-icon>{t("common.duplicate")}</m3e-menu-item>
-      <m3e-menu-item onclick={() => (retargeting = true)}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{t("library.changeVersion")}</m3e-menu-item>
+      <m3e-menu-item onclick={() => (horizon ? setTab("settings") : (retargeting = true))}><m3e-icon variant="rounded" slot="icon" name="swap_vert"></m3e-icon>{horizon ? t("horizon.changeBuild") : t("library.changeVersion")}</m3e-menu-item>
       <m3e-menu-item onclick={() => (deleting = true)}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("library.deleteMenu")}</m3e-menu-item>
       {#if shortcutDests.length}
         <m3e-menu-item>
@@ -129,6 +131,8 @@
       <ScreenshotsTab {instance} />
     {:else if tab === "logs"}
       <LogTab {instance} />
+    {:else if tab === "sharing" && horizon}
+      <p class="notice"><m3e-icon variant="rounded" name="info"></m3e-icon>{t("horizon.noSharing")}</p>
     {:else if tab === "sharing"}
       {#await loadSharingTab()}
         <div class="loading"><m3e-loading-indicator></m3e-loading-indicator></div>
@@ -180,6 +184,7 @@
   .chip { font-size: 12px; font-weight: 500; white-space: nowrap; padding: 4px 10px; border-radius: 8px; background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
   .loading { display: grid; place-items: center; padding: 32px; }
+  .notice { display: flex; gap: 10px; align-items: center; margin: 0; padding: 14px 18px; border-radius: 20px; font-size: 14px; background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface-variant); }
   :global(.switch:checked) { background: var(--md-sys-color-primary); border-color: var(--md-sys-color-primary); }
   :global(.switch:checked)::after { left: 22px; width: 24px; height: 24px; background: var(--md-sys-color-on-primary); }
 </style>

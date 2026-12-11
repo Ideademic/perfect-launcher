@@ -61,6 +61,7 @@
       if (!p.title.trim() && f.name) p.title = f.name;
       if (f.mod_id && !slugTouched) { p.slug = slugify(f.mod_id); slugTouched = true; }
       if (f.project_type) p.project_type = f.project_type;
+      if (f.platform === "horizon") p.platform = "horizon";
       if (!p.description.trim() && f.description) p.description = f.description.split("\n")[0].slice(0, 200);
       if (f.icon && !icon) {
         const png = await toPng(f.icon).catch(() => null);
@@ -166,9 +167,17 @@
         <Field label={t("sourceTool.project.title")}><input bind:value={p.title} placeholder="Glow" /></Field>
         <Field label={t("sourceTool.project.slug")} hint={t("sourceTool.project.slugHint")}><input bind:value={p.slug} oninput={() => (slugTouched = true)} spellcheck="false" /></Field>
       </div>
-      <Field label={t("sourceTool.project.type")}>
-        <select bind:value={p.project_type}>{#each types as k}<option value={k}>{typeLabel(k)}</option>{/each}</select>
-      </Field>
+      <div class="st-two">
+        <Field label={t("sourceTool.project.type")}>
+          <select bind:value={p.project_type}>{#each types as k}<option value={k}>{typeLabel(k)}</option>{/each}</select>
+        </Field>
+        <Field label={t("sourceTool.project.game")} hint={t("sourceTool.project.gameHint")}>
+          <select value={p.platform === "horizon" ? "horizon" : "java"} onchange={(e) => (p.platform = (e.target as HTMLSelectElement).value === "horizon" ? "horizon" : null)}>
+            <option value="java">{t("sourceTool.project.gameJava")}</option>
+            <option value="horizon">{t("sourceTool.project.gameHorizon")}</option>
+          </select>
+        </Field>
+      </div>
       <Field label={t("sourceTool.project.tagline")} hint={t("sourceTool.project.taglineHint")}><input bind:value={p.description} maxlength="256" /></Field>
       <div class="body-head">
         <span class="lbl">{t("sourceTool.project.body")}</span>

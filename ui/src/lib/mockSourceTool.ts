@@ -246,8 +246,24 @@ async function inspect(path: string): Promise<FileInfo> {
   const buf = await file.arrayBuffer();
   const info: FileInfo = { path, filename: name, size: file.size, sha1: await hex("SHA-1", buf), sha512: await hex("SHA-512", buf), project_type: null, mod_id: null, name: null,
     version_number: null, description: null, loaders: [], game_versions: [], requirement: null, depends: [], suggested: [], pack_files: null, icon: null, notes: [] };
+  info.sha256 = await hex("SHA-256", buf);
+  // Horizon: an .hshader is a shader; an .hmod's horizon-mod.toml says the rest (like fileinfo.rs).
+  if (/\.hshader$/i.test(name)) {
+    Object.assign(info, { project_type: "shader", platform: "horizon", loaders: ["horizon"], game_versions: ["26.3"] });
+    info.notes.push("A Horizon shader: check the Minecraft version it's for.");
+    return info;
+  }
   const zip = await readZip(buf);
   if (!zip) { info.notes.push(`${name} isn't a zip or jar file, so nothing could be read from inside it.`); return info; }
+  const hmod = zip.get("horizon-mod.toml");
+  if (hmod) {
+    const toml = new TextDecoder().decode(await hmod());
+    const get = (k: string) => new RegExp(`^\\s*${k}\\s*=\\s*"([^"]*)"`, "m").exec(toml)?.[1] ?? null;
+    const native = /^\s*\[native\]/m.test(toml);
+    Object.assign(info, { project_type: "mod", platform: "horizon", native, loaders: ["horizon"], mod_id: get("id"), name: get("name"), version_number: get("version"), game_versions: ["26.3"] });
+    if (native) info.notes.push("A native mod: Horizon is built with it on each player's computer the first time.");
+    return info;
+  }
   const text = async (n: string) => { const r = zip.get(n); return r ? new TextDecoder().decode(await r()) : null; };
   const json = async (n: string) => { const t = await text(n); if (t == null) return null; try { return JSON.parse(t); } catch { try { return JSON.parse(t.replace(/[\n\r\t]/g, " ")); } catch { return null; } } };
   let match: ((v: string) => boolean) | null = null;

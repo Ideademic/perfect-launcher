@@ -1,7 +1,7 @@
 <script lang="ts">
   import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
   import { onMount } from "svelte";
-  import { api, loaderLabel, LOADER_ORDER, versionNote, type LoaderKind, type LoaderVersionItem, type VersionItem } from "../lib/api";
+  import { api, buildLabel, loaderLabel, LOADER_ORDER, versionNote, type HorizonBuildList, type LoaderKind, type LoaderVersionItem, type VersionItem } from "../lib/api";
   import { randomIcon } from "../lib/icons";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
@@ -23,6 +23,18 @@
   let nameTouched = $state(false);
   let loadingLoaders = $state(false);
   let busy = $state(false);
+  // Horizon: Minecraft is fixed to the build's version; its "loader versions" are Horizon builds.
+  const horizon = $derived(kind === "horizon");
+  let builds = $state<HorizonBuildList | null>(null);
+  let buildsError = $state("");
+  let build = $state("");
+  $effect(() => {
+    if (!horizon || builds) return;
+    loadingLoaders = true;
+    api.horizonBuilds().then((l) => { builds = l; build = l.builds[0]?.id ?? ""; })
+      .catch((e) => (buildsError = String(e))).finally(() => (loadingLoaders = false));
+  });
+  const hzMinecraft = $derived(builds?.minecraft ?? "26.3");
 
   let shown = $derived(versions.filter((v) => v.kind === "release" || snapshots || v.id === minecraft));
   // Turning snapshots off while one is picked goes back to the newest release.
@@ -37,9 +49,9 @@
 
   $effect(() => {
     const mc = minecraft, k = kind;
-    if (!nameTouched) name = k === "vanilla" ? `Minecraft ${mc}` : `${loaderLabel[k]} ${mc}`;
+    if (!nameTouched) name = k === "vanilla" ? `Minecraft ${mc}` : k === "horizon" ? `Horizon ${hzMinecraft}` : `${loaderLabel[k]} ${mc}`;
     allLoaderVersions = []; loaderVersion = "";
-    if (!mc || k === "vanilla") return;
+    if (!mc || k === "vanilla" || k === "horizon") return;
     loadingLoaders = true;
     api.loaderVersions(k, mc).then((v) => {
       if (mc !== minecraft || k !== kind) return;
@@ -49,13 +61,18 @@
 
   // Keep the chosen loader version while it's still offered; otherwise the newest one shown.
   $effect(() => { const list = loaderVersions; if (!list.some((v) => v.version === loaderVersion)) loaderVersion = list[0]?.version ?? ""; });
-  let unsupported = $derived(kind !== "vanilla" && !loadingLoaders && loaderVersions.length === 0 && !!minecraft);
-  let canCreate = $derived(!busy && !!minecraft && !unsupported && (kind === "vanilla" || !!loaderVersion));
+  let unsupported = $derived(kind !== "vanilla" && !horizon && !loadingLoaders && loaderVersions.length === 0 && !!minecraft);
+  let canCreate = $derived(horizon ? !busy && !!build : !busy && !!minecraft && !unsupported && (kind === "vanilla" || !!loaderVersion));
+  /** Why there's no Horizon build to pick (none for this computer, or the list couldn't load). */
+  const noBuilds = $derived(buildsError || (builds && !builds.builds.length
+    ? [builds.platform_supported ? t("horizon.noBuilds") : t("horizon.notForThisComputer"), ...builds.notices].join(" ") : ""));
 
   async function create() {
     busy = true;
     try {
-      const inst = await api.createInstance(name.trim() || `Minecraft ${minecraft}`, minecraft, { kind, version: kind === "vanilla" ? null : loaderVersion }, randomIcon());
+      const inst = horizon
+        ? await api.createInstance(name.trim() || `Horizon ${hzMinecraft}`, hzMinecraft, { kind, version: build }, randomIcon())
+        : await api.createInstance(name.trim() || `Minecraft ${minecraft}`, minecraft, { kind, version: kind === "vanilla" ? null : loaderVersion }, randomIcon());
       await refreshInstances();
       app.selected = inst.id;
       onclose();
@@ -76,6 +93,22 @@
     <Choice bind:value={kind} label={t("common.loader")} options={LOADER_ORDER.map((k) => ({ value: k, label: loaderLabel[k] }))} />
   </Field>
 
+  {#if horizon}
+  <p class="about">{t("horizon.about", { minecraft: hzMinecraft })}</p>
+  <div class="two">
+    <Field label={t("common.minecraftVersion")} hint={t("horizon.minecraftLocked")}>
+      <select disabled><option>{hzMinecraft}</option></select>
+    </Field>
+    <Field label={t("horizon.build")} hint={noBuilds || undefined}>
+      <select bind:value={build} disabled={loadingLoaders || !builds?.builds.length}>
+        {#if loadingLoaders}<option>{t("common.loading")}</option>{/if}
+        {#each builds?.builds ?? [] as b, i (b.id)}
+          <option value={b.id}>{buildLabel(b.id)}{i === 0 && b.online ? t("newInstance.latest") : ""}{b.downloaded ? t("horizon.downloadedNote") : ""}</option>
+        {/each}
+      </select>
+    </Field>
+  </div>
+  {:else}
   <div class="two">
     <Field label={t("common.minecraftVersion")}>
       <select bind:value={minecraft}>
@@ -98,6 +131,7 @@
       <label class="row"><span>{t("newInstance.loaderPre", { loader: loaderLabel[kind] })}</span><input type="checkbox" class="switch" bind:checked={prereleases} /></label>
     {/if}
   </div>
+  {/if}
 
   <Field label={t("common.name")}>
     <input bind:value={name} oninput={() => (nameTouched = true)} />
@@ -119,6 +153,7 @@
     animation: rise 400ms cubic-bezier(.2, 1.3, .4, 1);
   }
   h2 { margin: 0; font-size: 24px; font-weight: 500; }
+  .about { margin: 0; font-size: 14px; color: var(--md-sys-color-on-surface-variant); }
   .toggles { display: flex; flex-direction: column; gap: 10px; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

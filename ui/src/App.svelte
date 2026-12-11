@@ -15,6 +15,8 @@
   // Sharing's dialogs load when first shown.
   const loadSharingSetup = () => import("./components/SharingSetupDialog.svelte");
   const loadShareUpdate = () => import("./components/ShareUpdateDialog.svelte");
+  // Horizon's native mod build prompt.
+  const loadNativeBuild = () => import("./components/NativeBuildDialog.svelte");
   import AccountMenu from "./components/AccountMenu.svelte";
   import SignInDialog from "./components/SignInDialog.svelte";
   import AccountsDialog from "./components/AccountsDialog.svelte";
@@ -167,6 +169,12 @@
   {/if}
   {#if app.needsJava}
     <JavaPrompt need={app.needsJava} />
+  {/if}
+  {#if app.nativeBuild}
+    {@const nb = app.nativeBuild}
+    {#await loadNativeBuild() then { default: NativeBuildDialog }}
+      {#key nb}<NativeBuildDialog id={nb} />{/key}
+    {/await}
   {/if}
   {#if dropping}
     <div class="drop" class:slim={!!app.dropTarget}>
