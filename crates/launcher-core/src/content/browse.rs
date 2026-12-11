@@ -1,7 +1,7 @@
 //! Browse: tags per source, finding search hits' counterparts on the other
 //! sources, project pages, changelogs, and which instances a project fits.
 
-use super::{curseforge, loader_slug, modrinth, prefixed, same_project, sort_newest_first, Compat, Content, FileRef, Hit, HitRef, Kind, Manifest, ProjectRef, Source, VersionList};
+use super::{curseforge, loader_slug, prefixed, same_project, sort_newest_first, Compat, Content, FileRef, Hit, HitRef, Kind, Manifest, ProjectRef, Source, VersionList};
 use crate::http::Http;
 use crate::instance::{Instance, LoaderKind};
 use crate::paths::Paths;
@@ -298,7 +298,7 @@ impl Content {
 
     async fn versions_with(&self, source: &Source, project: &str, compat: Option<Compat<'_>>, kind: Kind) -> Result<Vec<FileRef>> {
         match source {
-            Source::Modrinth => modrinth::versions(&self.http, project, compat, kind).await,
+            Source::Modrinth => super::pager::modrinth_versions(self, project, compat, kind).await,
             Source::CurseForge => self.cf()?.files(project, compat).await,
             Source::Custom(id) => self.snapshot(id).await?.versions(source, &self.custom_page(id), project, compat, kind),
         }
@@ -355,8 +355,23 @@ impl Content {
                 .map(|it| InstalledRef { source: it.source.clone(), version_id: it.version_id.clone(), version_name: it.version_name.clone() });
             InstanceFit { instance: i.id.clone(), file: best_for(&list.versions, &i.minecraft, i.loader.kind, kind, &self.order).cloned(), installed }
         }).collect();
-        Compatibility { instances, versions: list.versions, notices: list.notices }
+        // Only what "new instance with this" needs: huge projects have thousands of versions.
+        Compatibility { instances, versions: newest_per_target(list.versions), notices: list.notices }
     }
+}
+
+/// The newest version (of `versions`, newest first) for every (Minecraft version, loader)
+/// pair any of them names, in order: what the UI picks "new instance with this" from
+/// (`newestTarget`) gets the same answer as from the whole list.
+pub fn newest_per_target(versions: Vec<FileRef>) -> Vec<FileRef> {
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    versions.into_iter().filter(|f| {
+        let loaders: Vec<String> = if f.loaders.is_empty() { vec![String::new()] } else { f.loaders.iter().map(|l| l.to_lowercase()).collect() };
+        let gvs: Vec<&str> = if f.game_versions.is_empty() { vec![""] } else { f.game_versions.iter().map(String::as_str).collect() };
+        let mut new = false;
+        for g in &gvs { for l in &loaders { new |= seen.insert((g.to_string(), l.clone())); } }
+        new
+    }).collect()
 }
 
 /// Whether version `f` works in an instance of `minecraft` with `loader`:
@@ -654,6 +669,19 @@ mod tests {
         assert_eq!(best_for(&vs, "1.21.4", LoaderKind::Fabric, Kind::Mod, &[CF, MR]).unwrap().version_id, "cf-new");
         assert!(best_for(&vs, "1.19.2", LoaderKind::Fabric, Kind::Mod, &order).is_none());
         assert!(best_for(&vs, "1.21.4", LoaderKind::NeoForge, Kind::Mod, &order).is_none());
+    }
+
+    #[test]
+    fn newest_per_target_keeps_one_per_pair() {
+        let vs = vec![
+            file(MR, "a", "2025-03-01T00:00:00Z", &["1.21.4"], &["fabric"]),
+            file(MR, "b", "2025-02-01T00:00:00Z", &["1.21.4"], &["fabric"]),
+            file(MR, "c", "2025-01-15T00:00:00Z", &["1.21.4", "1.21.3"], &["fabric", "forge"]),
+            file(CF, "d", "2025-01-01T00:00:00Z", &["1.21.3"], &["Forge"]),
+            file(CF, "e", "2024-12-01T00:00:00Z", &[], &[]),
+        ];
+        let kept: Vec<String> = newest_per_target(vs).into_iter().map(|f| f.version_id).collect();
+        assert_eq!(kept, ["a", "c", "e"]);
     }
 
     #[test]

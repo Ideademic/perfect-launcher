@@ -12,13 +12,16 @@ const rank = (s: string) => { const i = ORDER.indexOf(s); return i < 0 ? 99 : i;
 
 type Ref = { source: string; id: string; downloads: number; tags?: string[] };
 /** A project: its main entry, the same project elsewhere, Minecraft versions (newest first), loaders and tags. */
-interface P { source: string; id: string; title: string; author: string; summary: string; downloads: number; others?: Ref[]; mc: string[]; loaders: string[]; tags: string[]; icon?: string }
+interface P { source: string; id: string; title: string; author: string; summary: string; downloads: number; others?: Ref[]; mc: string[]; loaders: string[]; tags: string[]; icon?: string;
+  /** Builds per Minecraft version (3 when unset); JEI has thousands of versions, like the real one. */
+  builds?: number }
 const ALL_MC = ["1.21.4", "1.21.1", "1.20.1"];
+const MANY_MC = ["1.21.4", "1.21.1", "1.20.4", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.15.2", "1.14.4", "1.12.2"];
 const mods: P[] = [
   { source: "modrinth", id: "AANobbMI", title: "Sodium", author: "jellysquid3", summary: "The fastest and most compatible rendering optimization mod for Minecraft.", downloads: 98e6,
     others: [{ source: "curseforge", id: "394468", downloads: 41e6, tags: ["423"] }, { source: "custom:friends-mods", id: "sodium", downloads: 12 }], mc: ALL_MC, loaders: ["fabric", "neoforge", "quilt"], tags: ["optimization"] },
   { source: "custom:friends-mods", id: "glow", title: "Glow Mod", author: "friend", summary: "Glowing blocks for our server. From Friends' Mods, a private GitHub source.", downloads: 41, mc: ["1.21.4"], loaders: ["fabric"], tags: ["decoration", "server"] },
-  { source: "curseforge", id: "238222", title: "Just Enough Items (JEI)", author: "mezz", summary: "View Items and Recipes", downloads: 410e6, others: [{ source: "modrinth", id: "u6dRKJwZ", downloads: 12e6, tags: ["utility"] }], mc: ALL_MC, loaders: ["forge", "neoforge", "fabric"], tags: ["423", "421"] },
+  { source: "curseforge", id: "238222", title: "Just Enough Items (JEI)", author: "mezz", summary: "View Items and Recipes", downloads: 410e6, others: [{ source: "modrinth", id: "u6dRKJwZ", downloads: 12e6, tags: ["utility"] }], mc: MANY_MC, loaders: ["forge", "neoforge", "fabric"], tags: ["423", "421"], builds: 80 },
   { source: "modrinth", id: "YL57xq9U", title: "Iris Shaders", author: "coderbot", summary: "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs", downloads: 61e6, mc: ALL_MC, loaders: ["fabric", "quilt", "neoforge"], tags: ["optimization", "decoration"] },
   { source: "curseforge", id: "324717", title: "Jade 🔍", author: "Snownee", summary: "Shows information about what you are looking at. (Hwyla/Waila fork)", downloads: 220e6, mc: ["1.21.1", "1.20.1"], loaders: ["forge", "neoforge", "fabric"], tags: ["423"] },
   { source: "modrinth", id: "gvQqBUqZ", title: "Lithium", author: "jellysquid3", summary: "No-compromises game logic optimization mod.", downloads: 52e6, others: [{ source: "curseforge", id: "360438", downloads: 30e6, tags: ["425"] }], mc: ALL_MC, loaders: ["fabric", "neoforge"], tags: ["optimization"] },
@@ -83,7 +86,7 @@ function versionsOf(p: P, source: string, id: string, kind: Kind): FileRef[] {
   let n = 0;
   const cf = source === "curseforge";
   for (const [i, mc] of p.mc.entries()) {
-    for (let build = 2; build >= 0; build--) {
+    for (let build = (p.builds ?? 3) - 1; build >= 0; build--) {
       const groups = kind === "mod" || kind === "modpack" ? (cf ? p.loaders.map((l) => [l]) : [p.loaders]) : [[]];
       for (const loaders of groups) {
         const v = `${3 - i}.${build}.${cf ? 1 : 0}`;
@@ -92,7 +95,7 @@ function versionsOf(p: P, source: string, id: string, kind: Kind): FileRef[] {
           source: source as FileRef["source"], project_id: id, version_id: `${source}-${id}-${mc}-${build}-${loaders.join("+")}`, version_name: name,
           filename: `${p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${v}.${kind === "mod" ? "jar" : kind === "modpack" ? (cf ? "zip" : "mrpack") : "zip"}`,
           url: cf && n === 2 ? null : "#", sha1: null, size: 1e6, required_deps: [], page: "#",
-          published: new Date(now - 86400e3 * (n * 11 + (cf ? 3 : 0) + rank(source))).toISOString(), game_versions: [mc], loaders,
+          published: new Date(now - 86400e3 * (n * (p.builds ? 0.7 : 11) + (cf ? 3 : 0) + rank(source))).toISOString(), game_versions: [mc], loaders,
         });
         n++;
       }
@@ -168,6 +171,19 @@ export function browseHandlers(ctx: { instances: () => any[]; content: Record<st
       const versions = allVersions(kind, refs).filter((f) => (!mc || f.game_versions.includes(mc))
         && (!l || kind === "resourcepack" || kind === "shader" || kind === "datapack" || fitsInstance(f, f.game_versions[0], l, "mod")));
       return { versions, notices: [] };
+    },
+    content_versions_page: async ({ query }) => {
+      const { refs, kind, minecraft: mc, loader, sources, page, per_page } = query;
+      await wait(250);
+      const every = allVersions(kind, refs);
+      const l: LoaderKind | null = kind === "mod" || kind === "modpack" ? loader : null;
+      const matching = every.filter((f) => (!sources?.length || sources.includes(f.source))
+        && (!mc || f.game_versions.includes(mc)) && (!l || l === "vanilla" || f.loaders.includes(l) || (l === "quilt" && f.loaders.includes("fabric"))));
+      return {
+        versions: structuredClone(matching.slice(page * per_page, (page + 1) * per_page)), page, per_page,
+        total: matching.length, total_exact: true, has_more: (page + 1) * per_page < matching.length, notices: [],
+        game_versions: [...new Set(every.flatMap((f) => f.game_versions))], loaders: [...new Set(every.flatMap((f) => f.loaders))], options_complete: true,
+      };
     },
     version_changelog: async ({ source, version }) => {
       await wait(300);

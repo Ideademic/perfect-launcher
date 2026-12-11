@@ -22,9 +22,27 @@ let instances: any[] = [
   { id: "forge-plain", name: "Forge 1.20.1", minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, memory_mb: null, java_path: null, jvm_args: [], icon: null, created: new Date(now - 86400e3 * 2).toISOString(), last_played: null, source: null, resolution: null, playtime_secs: 900, last_session_secs: 900, pinned: false, symbol_icon: null, picture_icon: null },
 ];
 let accounts = { active: "a1", accounts: [{ uuid: "a1", name: "Steve", skin_url: mockSkinFor("a1") as string | null }] };
-const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "lithium-fabric-0.14.3.jar", kind: "mod", path: "mods/lithium-fabric-0.14.3.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }] };
+const localFiles: Record<string, any[]> = { survival: [{ name: "my-tweaks-1.0.jar", kind: "mod", path: "mods/my-tweaks-1.0.jar" }, { name: "lithium-fabric-0.14.3.jar", kind: "mod", path: "mods/lithium-fabric-0.14.3.jar" }, { name: "Faithful 32x", kind: "resourcepack", path: "resourcepacks/Faithful 32x" }],
+  "create-pack": [{ name: "cabab-tweaks.jar", kind: "mod", path: "mods/cabab-tweaks.jar" }, { name: "my-shortcuts.jar", kind: "mod", path: "mods/my-shortcuts.jar" }, { name: "Better Leaves.zip", kind: "resourcepack", path: "resourcepacks/Better Leaves.zip" }] };
+/** Mock of pack.json + pack-edit.json: what the create-pack instance's pack installed (by project, plus one file it didn't
+ *  identify), and whether the person unlocked it for editing (see `modpack::pack_content_paths`). */
+const packFiles: Record<string, { projects: string[]; files: string[]; unlocked: boolean }> = {
+  "create-pack": { projects: ["328085", "245755", "283644", "238222", "407206", "226447"], files: ["mods/cabab-tweaks.jar"], unlocked: false },
+};
+function packPaths(id: string): string[] {
+  const p = packFiles[id];
+  if (!p) return [];
+  const strip = (s: string) => s.replace(/\.disabled$/, "");
+  return [...(content[id] ?? []).filter((c) => p.projects.includes(c.project_id)).map((c) => c.path),
+    ...(localFiles[id] ?? []).filter((f) => p.files.includes(strip(f.path))).map((f) => f.path)];
+}
+const lockedPack = (id: string) => new Set(packFiles[id]?.unlocked ? [] : packPaths(id));
+function packGuard(id: string, paths: string[]) {
+  const locked = lockedPack(id);
+  if (paths.some((p) => locked.has(p))) throw "That's part of the modpack, which is locked. Unlock the modpack's content first (Content → Modpack content → Unlock).";
+}
 /** Mock: a newer version for anything whose version_id is still "v". */
-const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && c.project_id && c.version_id === "v")
+const pendingUpdates = (id: string) => (content[id] ?? []).filter((c) => !c.locked && !lockedPack(id).has(c.path) && c.project_id && c.version_id === "v")
   .map((c) => ({ source: c.source, project_id: c.project_id, title: c.title, current: c.version_name, latest: `${c.version_name}+1` }));
 const running = new Set<string>();
 /** Between Play and the game starting; like `starting` in lib.rs. */
@@ -60,6 +78,11 @@ const content: Record<string, any[]> = { survival: [
   { source: "curseforge", project_id: "328085", version_id: "v2", version_name: "create-1.20.1-0.5.1.j", title: "Create", kind: "mod", path: "mods/create-1.20.1-0.5.1.j.jar", dependency: false, locked: false, requires: [] },
   { source: "curseforge", project_id: "245755", version_id: "v2", version_name: "waystones-forge-1.20-14.1.6", title: "Waystones", kind: "mod", path: "mods/waystones.jar", dependency: false, locked: true, requires: ["283644"] },
   { source: "curseforge", project_id: "283644", version_id: "v2", version_name: "balm-forge-1.20.1-7.3.9", title: "Balm", kind: "mod", path: "mods/balm.jar", dependency: false, locked: false, requires: [] },
+  { source: "curseforge", project_id: "238222", version_id: "v", version_name: "jei-1.20.1-forge-15.3.0.4", title: "Just Enough Items", kind: "mod", path: "mods/jei-1.20.1-forge-15.3.0.4.jar", dependency: false, locked: false, requires: [] },
+  { source: "curseforge", project_id: "407206", version_id: "v2", version_name: "createaddition-1.20.1-1.2.4", title: "Create Crafts & Additions", kind: "mod", path: "mods/createaddition-1.20.1-1.2.4.jar.disabled", dependency: false, locked: false, requires: ["328085"] },
+  { source: "curseforge", project_id: "226447", version_id: "v2", version_name: "Default Dark Mode 1.20", title: "Default Dark Mode", kind: "resourcepack", path: "resourcepacks/DefaultDarkMode.zip", dependency: false, locked: false, requires: [] },
+  // The person's own, added after the pack.
+  { source: "curseforge", project_id: "324717", version_id: "v", version_name: "Jade-1.20.1-forge-11.8.0", title: "Jade", kind: "mod", path: "mods/Jade-1.20.1-forge-11.8.0.jar", dependency: false, locked: false, requires: [] },
 ] };
 /** Mock: the pack the create-pack instance came from, and its versions (newest first). */
 const packVersions = ["1.4", "1.3", "1.2", "1.1"].map((v, n) => ({
@@ -348,6 +371,16 @@ const handlers: Record<string, (a: any) => unknown> = {
     if (args.kind === "modpack" && args.refs[0]?.id === "542763") { await new Promise((r) => setTimeout(r, 400)); return { versions: structuredClone(packVersions), notices: [] }; }
     return browse.content_versions(args);
   },
+  content_versions_page: async (args) => {
+    const q = args.query;
+    if (q.kind === "modpack" && q.refs[0]?.id === "542763") {
+      await new Promise((r) => setTimeout(r, 300));
+      const all = packVersions.filter((f) => !q.minecraft || f.game_versions.includes(q.minecraft));
+      return { versions: structuredClone(all.slice(q.page * q.per_page, (q.page + 1) * q.per_page)), page: q.page, per_page: q.per_page, total: all.length, total_exact: true,
+        has_more: (q.page + 1) * q.per_page < all.length, notices: [], game_versions: [...new Set(packVersions.flatMap((f) => f.game_versions))], loaders: [], options_complete: true };
+    }
+    return browse.content_versions_page(args);
+  },
   list_content: ({ id }) => ({ items: structuredClone(content[id] ?? []), local: structuredClone(localFiles[id] ?? []), pending: structuredClone(mockPending[id] ?? []) }),
   check_updates: async ({ id }) => { await new Promise((r) => setTimeout(r, 600)); return { updates: pendingUpdates(id), notices: [] }; },
   update_content: async ({ id, source, project }) => { contentUnlocked(id);
@@ -358,6 +391,7 @@ const handlers: Record<string, (a: any) => unknown> = {
   },
   set_content_locked: ({ id, source, project, locked }) => { const c = (content[id] ?? []).find((c) => c.source === source && c.project_id === project); if (c) c.locked = locked; },
   install_content: async ({ id, source, project, title, kind, version, others }) => { contentUnlocked(id);
+    packGuard(id, (content[id] ?? []).filter((c) => c.kind === kind && [{ source, id: project }, ...(others ?? [])].some((g: any) => g.source === c.source && g.id === c.project_id)).map((c) => c.path));
     await new Promise((r) => setTimeout(r, 1200));
     // Replace this project (as this kind, like Manifest::find_installed: a data pack never
     // replaces the same project's mod), and the same project from the other platform.
@@ -375,7 +409,7 @@ const handlers: Record<string, (a: any) => unknown> = {
     return { required_by, orphans: structuredClone(orphans(items)) };
   },
   content_orphans: ({ id, source, requires }) => structuredClone(orphansOf(content[id] ?? [], source, requires)),
-  remove_content_files: ({ id, paths }) => { contentUnlocked(id);
+  remove_content_files: ({ id, paths }) => { contentUnlocked(id); packGuard(id, paths);
     content[id] = (content[id] ?? []).filter((c) => !paths.includes(c.path));
     localFiles[id] = (localFiles[id] ?? []).filter((f) => !paths.includes(f.path));
   },
@@ -425,6 +459,8 @@ const handlers: Record<string, (a: any) => unknown> = {
       latest: cur > 0 ? structuredClone(packVersions[0]) : null, recorded: true,
     };
   },
+  pack_content: async ({ id }) => ({ paths: packPaths(id), unlocked: !!packFiles[id]?.unlocked, recorded: !!packFiles[id] }),
+  set_pack_content_unlocked: async ({ id, unlocked }) => { if (packFiles[id]) packFiles[id].unlocked = unlocked; },
   update_pack: async ({ id, version }) => { contentUnlocked(id);
     await new Promise((r) => setTimeout(r, 1500));
     const inst = instances.find((i) => i.id === id);
@@ -436,18 +472,18 @@ const handlers: Record<string, (a: any) => unknown> = {
       kept_changes: ["config/create-client.toml", "options.txt"], locked: ["Waystones"], notes: [], manual: [],
     };
   },
-  set_content_enabled: ({ id, path, enabled }) => { contentUnlocked(id);
+  set_content_enabled: ({ id, path, enabled }) => { contentUnlocked(id); packGuard(id, [path]);
     const np = enabled ? path.replace(/\.disabled$/, "") : `${path}.disabled`;
     for (const c of content[id] ?? []) if (c.path === path) c.path = np;
     for (const f of localFiles[id] ?? []) if (f.path === path) { f.path = np; f.name = np.split("/").pop()!; }
     return np;
   },
-  remove_content_file: ({ id, path }) => { contentUnlocked(id);
+  remove_content_file: ({ id, path }) => { contentUnlocked(id); packGuard(id, [path]);
     content[id] = (content[id] ?? []).filter((c) => c.path !== path);
     localFiles[id] = (localFiles[id] ?? []).filter((f) => f.path !== path);
   },
   content_icons: ({ id }) => Object.fromEntries((content[id] ?? []).filter((c) => c.project_id).map((c) => [c.path, `https://picsum.photos/seed/${c.project_id}/64`])),
-  remove_content: ({ id, source, project }) => { contentUnlocked(id); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
+  remove_content: ({ id, source, project }) => { contentUnlocked(id); packGuard(id, (content[id] ?? []).filter((c) => c.source === source && c.project_id === project).map((c) => c.path)); content[id] = (content[id] ?? []).filter((c) => !(c.source === source && c.project_id === project)); },
   // Fake pack bytes: a recognisable header, then filler, so P2P can be tried between two tabs.
   export_bytes: () => {
     const b = new Uint8Array(MOCK_PACK_SIZE);

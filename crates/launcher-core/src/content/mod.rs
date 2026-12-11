@@ -10,6 +10,7 @@ pub mod icons;
 pub mod identify;
 pub mod modpack;
 pub mod modrinth;
+pub mod pager;
 pub mod retarget;
 
 use crate::download::{download_all, Job};
@@ -628,6 +629,8 @@ pub struct Content {
     pub cache: Option<std::path::PathBuf>,
     snapshots: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<custom::snapshot::Snapshot>>>,
     assets: custom::host::AssetMemo,
+    /// Project versions fetched this run (see [`pager::VersionCache`]); None fetches every time.
+    versions: Option<std::sync::Arc<pager::VersionCache>>,
 }
 
 impl Content {
@@ -649,7 +652,7 @@ impl Content {
             order: list.iter().filter(|s| s.enabled).map(|s| s.source()).collect(),
             custom,
             names: list.iter().map(|s| (s.source().key(), s.name.clone())).collect(),
-            cache, snapshots: Default::default(), assets: Default::default(),
+            cache, snapshots: Default::default(), assets: Default::default(), versions: None,
         }
     }
 
@@ -712,7 +715,7 @@ impl Content {
     pub async fn versions(&self, source: &Source, project: &str, inst: Option<&Instance>, kind: Kind) -> Result<Vec<FileRef>> {
         let compat = Compat::of(inst, kind);
         match source {
-            Source::Modrinth => modrinth::versions(&self.http, project, compat, kind).await,
+            Source::Modrinth => pager::modrinth_versions(self, project, compat, kind).await,
             Source::CurseForge => self.cf()?.files(project, compat).await,
             Source::Custom(id) => self.snapshot(id).await?.versions(source, &self.custom_page(id), project, compat, kind),
         }
@@ -879,9 +882,12 @@ impl Content {
     pub async fn check_updates(&self, paths: &Paths, inst: &Instance) -> UpdateCheck {
         let mut manifest = Manifest::load(paths, inst);
         if identify_modrinth(&self.http, &mut manifest, &inst.game_dir(paths)).await { let _ = manifest.save(paths, inst); }
+        // A modpack's content is held too until the person unlocks it (see `modpack::locked_pack_paths`).
+        let pack = modpack::locked_pack_paths(paths, inst);
+        let held = |i: &Installed| i.locked || pack.contains(&i.path);
         // Locked items aren't updated, but are looked at once to learn what they require.
         let items: Vec<(usize, &Installed)> = manifest.items.iter().enumerate()
-            .filter(|(_, i)| !i.project_id.is_empty() && (!i.locked || i.requires.is_empty())).collect();
+            .filter(|(_, i)| !i.project_id.is_empty() && (!held(i) || i.requires.is_empty())).collect();
         // Eight at a time, so a big pack doesn't flood the sites.
         let mut results = vec![];
         for chunk in items.chunks(8) {
@@ -896,7 +902,7 @@ impl Content {
                     // Backfill what the installed version requires (manifests from before `requires`).
                     if let Some(cur) = files.iter().find(|f| f.version_id == i.version_id)
                         && cur.requires() != i.requires { requires.push((n, cur.requires())); }
-                    if i.locked { continue; }
+                    if held(i) { continue; }
                     if let Some(f) = files.into_iter().next().filter(|f| f.version_id != i.version_id) {
                         out.updates.push(Update { source: i.source.clone(), project_id: i.project_id.clone(), title: i.title.clone(), current: i.version_name.clone(), latest: f.version_name, kind: i.kind });
                     }

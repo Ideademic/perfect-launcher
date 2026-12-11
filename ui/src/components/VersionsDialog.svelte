@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { kindIcon, openUrl, type FileRef, type Hit, type Instance, type Kind, type LoaderKind } from "../lib/api";
+  import { kindIcon, openUrl, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type Source } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
   import { sourceName } from "../lib/sources.svelte";
   import SourceBadges from "./SourceBadges.svelte";
   import VersionsList from "./VersionsList.svelte";
 
-  let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope, minecraft = null, loader = null }: {
+  let { hit, kind, inst, installed, oninstall, onclose, action, busyText, installedText, scope, minecraft = null, loader = null, sources = null }: {
     hit: Hit; kind: Kind;
     /** The instance installs go into: the filters start at its Minecraft version and loader (not for modpacks). */
     inst: Instance | undefined;
@@ -17,6 +17,8 @@
     action?: string; busyText?: string; installedText?: string; scope?: string;
     /** Starting filters when there's no instance (Browse's filters). */
     minecraft?: string | null; loader?: LoaderKind | null;
+    /** Browse's source filter (empty or null: every source). */
+    sources?: Source[] | null;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -47,7 +49,7 @@
   {#if scope}<p class="scope">{scope}</p>
   {:else if kind === "modpack"}<p class="scope">{t("versions.allModpack")}</p>{/if}
 
-  <VersionsList {hit} {kind} {installed} {oninstall} {action} {busyText} {installedText} minecraft={startMc} loader={startLoader} />
+  <VersionsList {hit} {kind} {installed} {oninstall} {action} {busyText} {installedText} minecraft={startMc} loader={startLoader} {sources} />
 </div>
 
 <style>

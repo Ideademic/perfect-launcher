@@ -135,7 +135,7 @@
     {:then { default: ProjectPage }}
       {@const h = b.project}
       <ProjectPage hit={h} kind={b.kind} {inst} installed={installedVersions} installedHere={direct && isInstalled(h)} busy={!!busy[key(h)]}
-        minecraft={b.minecraft} loader={b.loader} oninstall={(f) => install(h, f)} onback={closeProject} />
+        minecraft={b.minecraft} loader={b.loader} sources={b.sources} oninstall={(f) => install(h, f)} onback={closeProject} />
     {/await}
   {/if}
 
@@ -253,7 +253,7 @@
 {#if versionsOf}
   {@const h = versionsOf}
   <VersionsDialog hit={h} kind={b.kind} inst={direct ? inst : undefined} installed={direct ? installedVersions : new Set()}
-    minecraft={b.minecraft} loader={b.kind === "mod" || b.kind === "modpack" ? b.loader : null}
+    minecraft={b.minecraft} loader={b.kind === "mod" || b.kind === "modpack" ? b.loader : null} sources={b.sources}
     oninstall={(f) => install(h, f)} onclose={() => (versionsOf = null)} />
 {/if}
 

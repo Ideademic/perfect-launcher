@@ -14,6 +14,11 @@ pub const MINECRAFT: u32 = 432;
 
 pub struct Client<'a> { pub http: &'a Http, pub key: &'a str }
 
+/// Files per page of `/mods/{id}/files` (CurseForge's maximum).
+pub const FILES_PAGE: u32 = 50;
+/// CurseForge refuses `index + pageSize` above this.
+pub const MAX_INDEX: u32 = 10_000;
+
 fn enc(s: &str) -> String { url::form_urlencoded::byte_serialize(s.as_bytes()).collect() }
 
 pub(crate) fn class_id(k: Kind) -> u32 { match k { Kind::Mod => 6, Kind::Modpack => 4471, Kind::ResourcePack => 12, Kind::Shader => 6552, Kind::DataPack => DATA_PACKS } }
@@ -68,7 +73,13 @@ impl<'a> Client<'a> {
     }
 
     pub async fn files(&self, project: &str, compat: Option<Compat<'_>>) -> Result<Vec<FileRef>> {
-        let mut path = format!("/mods/{project}/files?pageSize=50");
+        Ok(self.files_page(project, compat, 0).await?.0)
+    }
+
+    /// One page ([`FILES_PAGE`] files, newest first) of a project's files from
+    /// `index`, and how many there are in all (before the Quilt filter).
+    pub async fn files_page(&self, project: &str, compat: Option<Compat<'_>>, index: u32) -> Result<(Vec<FileRef>, u64)> {
+        let mut path = format!("/mods/{project}/files?pageSize={FILES_PAGE}&index={index}");
         let quilt = compat.is_some_and(|c| c.loader == Some(LoaderKind::Quilt));
         if let Some(c) = compat {
             if let Some(mc) = c.minecraft { path.push_str(&format!("&gameVersion={}", enc(mc))); }
@@ -76,9 +87,12 @@ impl<'a> Client<'a> {
             if !quilt && let Some(t) = c.loader.and_then(loader_type) { path.push_str(&format!("&modLoaderType={t}")); }
         }
         let r: Data<Vec<File>> = self.get(&path).await?;
+        let total = r.pagination.as_ref().map(|p| p.total_count).unwrap_or(0);
         let page = format!("https://www.curseforge.com/projects/{project}");
-        Ok(r.data.into_iter().map(|f| file_ref(f, &page))
-            .filter(|f| !quilt || f.loaders.is_empty() || f.loaders.iter().any(|l| l == "quilt" || l == "fabric")).collect())
+        let mut out: Vec<FileRef> = r.data.into_iter().map(|f| file_ref(f, &page))
+            .filter(|f| !quilt || f.loaders.is_empty() || f.loaders.iter().any(|l| l == "quilt" || l == "fabric")).collect();
+        super::sort_newest_first(&mut out);
+        Ok((out, total))
     }
 
     pub async fn file(&self, project: &str, file: &str) -> Result<FileRef> {

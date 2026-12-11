@@ -2,7 +2,7 @@
   // A project's page inside Browse (loaded on demand): header, description, gallery, versions and the
   // instances that have it. Description, gallery and links come from Modrinth when the project is there,
   // else CurseForge, else a custom source; versions are merged from every source.
-  import { api, kindIcon, openUrl, type FileRef, type Hit, type Instance, type InstanceFit, type Kind, type LoaderKind, type ProjectPage } from "../../lib/api";
+  import { api, kindIcon, openUrl, type FileRef, type Hit, type Instance, type InstanceFit, type Kind, type LoaderKind, type ProjectPage, type Source } from "../../lib/api";
   import { app } from "../../lib/state.svelte";
   import { browseUi, refsOf } from "../../lib/browseActions.svelte";
   import { renderRich, linkClicks } from "../../lib/richText";
@@ -13,7 +13,7 @@
   import SourceBadges from "../../components/SourceBadges.svelte";
   import VersionsList from "../../components/VersionsList.svelte";
 
-  let { hit, kind, inst, installed, installedHere, busy, minecraft, loader, oninstall, onback }: {
+  let { hit, kind, inst, installed, installedHere, busy, minecraft, loader, sources = null, oninstall, onback }: {
     hit: Hit; kind: Kind;
     /** Instance mode: installs go here. */
     inst: Instance | undefined;
@@ -22,6 +22,8 @@
     installedHere: boolean; busy: boolean;
     /** Browse's filters, the Versions tab's starting filters. */
     minecraft: string | null; loader: LoaderKind | null;
+    /** Browse's source filter (empty or null: every source). */
+    sources?: Source[] | null;
     /** Install (null: the newest fitting version); Browse decides where. */
     oninstall: (f: FileRef | null) => Promise<unknown>;
     onback: () => void;
@@ -158,7 +160,7 @@
       </div>
     {:else if tab === "versions"}
       <div class="vers">
-        <VersionsList {hit} {kind} {installed} oninstall={(f) => oninstall(f)} minecraft={vStartMc} loader={vStartLoader}
+        <VersionsList {hit} {kind} {installed} oninstall={(f) => oninstall(f)} minecraft={vStartMc} loader={vStartLoader} {sources}
           action={kind === "modpack" ? t("browse.installPack") : undefined} />
       </div>
     {:else if tab === "instances"}

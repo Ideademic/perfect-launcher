@@ -3,6 +3,7 @@
 
 use crate::{content_api, e, AppState, Res};
 use launcher_core::content::browse::{CategoryList, Compatibility, ProjectPage, RichText};
+use launcher_core::content::pager::{VersionPage, VersionQuery};
 use launcher_core::content::{FileRef, Kind, ProjectRef, Source};
 use launcher_core::instance::Instance;
 use std::sync::Arc;
@@ -32,4 +33,11 @@ pub async fn version_changelog(s: State<'_, Arc<AppState>>, source: Source, proj
 pub async fn compatible_instances(s: State<'_, Arc<AppState>>, kind: Kind, refs: Vec<ProjectRef>, version: Option<FileRef>) -> Res<Compatibility> {
     let instances = Instance::list(&s.paths);
     Ok(content_api(&s).compatible(&s.paths, &instances, &refs, kind, version).await)
+}
+
+/// One page of a project's versions (Browse's Versions list), with the filters
+/// applied; what each source returned is kept for paging and filter changes.
+#[tauri::command]
+pub async fn content_versions_page(s: State<'_, Arc<AppState>>, query: VersionQuery) -> Res<VersionPage> {
+    Ok(content_api(&s).versions_page(&query).await)
 }

@@ -34,6 +34,8 @@ pub struct AppState {
     crash: crash_cmds::CrashState,
     /// Sources' API keys read from the keychain this run, by source id (None: no key).
     keys: Mutex<HashMap<String, Option<String>>>,
+    /// Project versions fetched this run (Browse's paged Versions list, installs, compatible instances).
+    versions: Arc<launcher_core::content::pager::VersionCache>,
 }
 
 type Res<T> = Result<T, String>;
@@ -307,6 +309,7 @@ fn content_api(s: &AppState) -> Content {
     let list = s.settings.lock().unwrap().sources.clone();
     let keys = s.source_keys(&list);
     Content::configured(s.http.clone(), &list, &keys, Some(s.paths.cache().join("sources")))
+        .with_versions(s.versions.clone())
 }
 
 #[tauri::command]
@@ -357,6 +360,7 @@ fn set_content_locked(s: State<'_, Arc<AppState>>, id: String, source: Source, p
 fn set_content_enabled(s: State<'_, Arc<AppState>>, id: String, path: String, enabled: bool) -> Res<String> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_cmds::pack_guard(&s, &inst, std::slice::from_ref(&path))?;
     content::Manifest::set_enabled(&s.paths, &inst, &path, enabled).map_err(e)
 }
 
@@ -365,6 +369,7 @@ fn set_content_enabled(s: State<'_, Arc<AppState>>, id: String, path: String, en
 fn remove_content_file(s: State<'_, Arc<AppState>>, id: String, path: String) -> Res<()> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_cmds::pack_guard(&s, &inst, std::slice::from_ref(&path))?;
     content::Manifest::remove_path(&s.paths, &inst, &path).map_err(e)
 }
 
@@ -386,6 +391,8 @@ async fn install_content(s: State<'_, Arc<AppState>>, id: String, source: Source
                          version: Option<String>, others: Option<Vec<content::ProjectRef>>) -> Res<Vec<ManualDownload>> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_cmds::pack_guard_project(&s, &inst, &source, &project, Some(kind))?;
+    for o in others.iter().flatten() { content_cmds::pack_guard_project(&s, &inst, &o.source, &o.id, Some(kind))?; }
     let others = others.unwrap_or_default();
     let manual = content_api(&s).install_version(&s.paths, &inst, &source, &project, &title, kind, version.as_deref(), &others).await.map_err(e)?;
     Ok(manual.into_iter().map(|(name, url)| ManualDownload { name, url }).collect())
@@ -409,6 +416,7 @@ async fn content_versions(s: State<'_, Arc<AppState>>, id: Option<String>, kind:
 fn remove_content(s: State<'_, Arc<AppState>>, id: String, source: Source, project: String) -> Res<()> {
     s.content_unlocked(&id)?;
     let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content_cmds::pack_guard_project(&s, &inst, &source, &project, None)?;
     content_api(&s).remove(&s.paths, &inst, &source, &project).map_err(e)
 }
 
@@ -713,6 +721,7 @@ pub fn run() {
     let state = Arc::new(AppState {
         paths, http: Http::new(), settings: Mutex::new(settings), running: Mutex::new(HashMap::new()),
         starting: Mutex::new(HashSet::new()), crash: Default::default(), keys: Default::default(),
+        versions: Default::default(),
     });
     // Custom sources' names and colors follow their last-read source.json.
     sources_cmds::follow_snapshots(&state);
@@ -751,8 +760,8 @@ pub fn run() {
             shortcuts::take_launch_requests, shortcuts::shortcut_options, shortcuts::create_shortcut, shortcuts::reveal_shortcut,
             crash_cmds::last_crash, crash_cmds::analyze_last_crash, crash_cmds::crash_file,
             content_cmds::content_deps, content_cmds::content_orphans, content_cmds::remove_content_files,
-            content_cmds::pack_status, content_cmds::update_pack,
-            browse_cmds::content_categories, browse_cmds::project_details, browse_cmds::version_changelog, browse_cmds::compatible_instances,
+            content_cmds::pack_status, content_cmds::update_pack, content_cmds::pack_content, content_cmds::set_pack_content_unlocked,
+            browse_cmds::content_categories, browse_cmds::project_details, browse_cmds::version_changelog, browse_cmds::compatible_instances, browse_cmds::content_versions_page,
             content_cmds::identify_content, content_cmds::classify_dropped, content_cmds::add_content_files, content_cmds::update_counts,
             crash_cmds::previous_log, crash_cmds::logs_folder,
             sources_cmds::list_sources, sources_cmds::add_source, sources_cmds::update_source, sources_cmds::reorder_sources,

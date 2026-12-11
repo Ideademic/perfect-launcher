@@ -124,6 +124,14 @@ export interface FileRef {
   published: string; game_versions: string[]; loaders: string[]; sha512?: string | null; external_deps?: ProjectRef[];
 }
 export interface VersionList { versions: FileRef[]; notices: string[] }
+/** Which page of a project's versions to show (`sources` empty: every one in `refs`). */
+export interface VersionQuery { refs: ProjectRef[]; kind: Kind; minecraft: string | null; loader: LoaderKind | null; sources: Source[]; page: number; per_page: number }
+/** One page of versions, newest first. `total` is an estimate until `total_exact` (CurseForge arrives 50 at a time);
+ *  `game_versions`/`loaders` are every one the project names, complete only when `options_complete`. */
+export interface VersionPage {
+  versions: FileRef[]; page: number; per_page: number; total: number; total_exact: boolean; has_more: boolean; notices: string[];
+  game_versions: string[]; loaders: string[]; options_complete: boolean;
+}
 /** `has_more`: a source has results after this page. */
 export interface SearchResults { hits: Hit[]; total: number; has_more: boolean; notices: string[] }
 /** `requires`: project ids (on `source`) the installed version needs. */
@@ -138,6 +146,9 @@ export interface PackStatus {
   source: Source; project: string; title: string; icon: string | null; url: string;
   current_id: string | null; current: string; latest: FileRef | null; recorded: boolean;
 }
+/** What a modpack instance's pack installed (current content paths, ".disabled" included) and whether the person unlocked it
+ *  for editing; `recorded` is false for instances imported before the launcher kept a list of the pack's files. */
+export interface PackContent { paths: string[]; unlocked: boolean; recorded: boolean }
 /** What a pack update did. `kept_changes`: config files the person edited, left alone. */
 export interface PackUpdateResult {
   instance: Instance; from: string; to: string; changed: number; removed: string[]; kept_changes: string[];
@@ -387,6 +398,8 @@ export const api = {
   versionChangelog: (source: Source, project: string, version: string) => invoke<RichText | null>("version_changelog", { source, project, version }),
   /** Every instance with the version of the project it would get and what it has; only `version` when given. */
   compatibleInstances: (kind: Kind, refs: ProjectRef[], version: FileRef | null = null) => invoke<Compatibility>("compatible_instances", { kind, refs, version }),
+  /** One page of a project's versions (Browse's Versions list); the engine keeps what it fetched for paging and filter changes. */
+  contentVersionsPage: (query: VersionQuery) => invoke<VersionPage>("content_versions_page", { query }),
   removeContent: (id: string, source: Source, project: string) => invoke<void>("remove_content", { id, source, project }),
   /** Disable (adds ".disabled") or enable a content file, installed or local; returns its new path. */
   setContentEnabled: (id: string, path: string, enabled: boolean) => invoke<string>("set_content_enabled", { id, path, enabled }),
@@ -485,6 +498,9 @@ export const api = {
   packStatus: (id: string) => invoke<PackStatus | null>("pack_status", { id }),
   /** Move to `version` of the pack (the newest fitting one when null); older versions downgrade. */
   updatePack: (id: string, version: string | null = null) => invoke<PackUpdateResult>("update_pack", { id, version }),
+  /** The pack's content in a modpack instance, locked (no remove, disable, update or version change) until unlocked. */
+  packContent: (id: string) => invoke<PackContent>("pack_content", { id }),
+  setPackContentUnlocked: (id: string, unlocked: boolean) => invoke<void>("set_pack_content_unlocked", { id, unlocked }),
 
   // Settings → Sources (src-tauri/src/sources_cmds.rs). The list order is the priority order.
   listSources: () => invoke<SourceInfo[]>("list_sources"),

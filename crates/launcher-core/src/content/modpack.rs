@@ -172,6 +172,68 @@ impl PackRecord {
     }
 }
 
+// ---------- editing the pack's content ----------
+//
+// What the pack put in the content folders is locked by default: the UI
+// offers no remove / disable / update / version change for it, and the shell
+// refuses those, until the person unlocks it. Not to be confused with
+// `Installed::locked`, which pins one item's version (updates skip it).
+
+/// `instances/<id>/.perfectlauncher/pack-edit.json`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PackEdit { #[serde(default)] unlocked: bool }
+
+fn pack_edit_file(paths: &Paths, inst: &Instance) -> PathBuf { paths.instance_dir(&inst.id).join(".perfectlauncher").join("pack-edit.json") }
+
+/// Whether the person unlocked the pack's content for editing.
+pub fn pack_content_unlocked(paths: &Paths, inst: &Instance) -> bool {
+    std::fs::read(pack_edit_file(paths, inst)).ok().and_then(|d| serde_json::from_slice::<PackEdit>(&d).ok()).is_some_and(|e| e.unlocked)
+}
+
+/// Unlock (or lock again) the pack's content for editing.
+pub fn set_pack_content_unlocked(paths: &Paths, inst: &Instance, unlocked: bool) -> Result<()> {
+    let f = pack_edit_file(paths, inst);
+    ensure_parent(&f).at(&f)?;
+    std::fs::write(&f, serde_json::to_vec_pretty(&PackEdit { unlocked }).unwrap()).at(&f)
+}
+
+/// Content folders whose files (directly inside) count as content when a pack's overrides put them there.
+const CONTENT_DIRS: [&str; 4] = ["mods/", "resourcepacks/", "shaderpacks/", "datapacks/"];
+
+/// What the instance's pack put in its content folders, as their current paths
+/// (with ".disabled" when disabled), from pack.json and the manifest: the pack's
+/// files and override files directly in a content folder. Empty without a
+/// pack.json (instances imported before it existed).
+pub fn pack_content_paths(paths: &Paths, inst: &Instance) -> Vec<String> {
+    let Some(r) = PackRecord::load(paths, inst) else { return vec![] };
+    let manifest = Manifest::load(paths, inst);
+    let game = inst.game_dir(paths);
+    let content_override = |o: &&PackEntry| CONTENT_DIRS.iter().any(|d| o.path.strip_prefix(d).is_some_and(|rest| !rest.is_empty() && !rest.contains('/')));
+    let mut out = std::collections::BTreeSet::new();
+    for e in r.files.iter().chain(r.overrides.iter().filter(content_override)) {
+        let off = format!("{}.disabled", e.path);
+        // Like `plan_files`: the item at that path (maybe disabled), else the same project.
+        let item = manifest.items.iter().find(|i| i.path == e.path || i.path == off).or_else(|| {
+            let p = e.project.as_deref().filter(|p| !p.is_empty())?;
+            let source = e.source.as_ref().unwrap_or(&r.files_source);
+            manifest.items.iter().find(|i| &i.source == source && i.project_id == p && i.kind == Kind::of_path(&e.path))
+        });
+        match item {
+            Some(i) => { out.insert(i.path.clone()); }
+            None => {
+                if let Some(p) = [&e.path, &off].into_iter().find(|p| safe_rel(p) && game.join(p).is_file()) { out.insert(p.clone()); }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The pack's content paths while they're locked (nothing once unlocked).
+pub fn locked_pack_paths(paths: &Paths, inst: &Instance) -> HashSet<String> {
+    if pack_content_unlocked(paths, inst) { return HashSet::new(); }
+    pack_content_paths(paths, inst).into_iter().collect()
+}
+
 /// A pack version on a platform.
 #[derive(Debug, Clone)]
 pub struct Origin { pub source: Source, pub project: String, pub version_id: String, pub version_name: String }
@@ -1136,6 +1198,12 @@ mod tests {
         std::fs::write(game.join("config/y.toml"), b"mine").unwrap();
         Manifest::set_enabled(&paths, &inst, "mods/b.jar", false).unwrap();
         std::fs::write(game.join("mods/own.jar"), b"own").unwrap();
+        // The pack's content (not the person's own file), locked until unlocked.
+        assert_eq!(pack_content_paths(&paths, &inst), ["mods/a-1.jar", "mods/b.jar.disabled", "mods/gone.jar"]);
+        assert!(!pack_content_unlocked(&paths, &inst));
+        assert_eq!(locked_pack_paths(&paths, &inst).len(), 3);
+        set_pack_content_unlocked(&paths, &inst, true).unwrap();
+        assert!(locked_pack_paths(&paths, &inst).is_empty());
 
         let target = FileRef { source: Source::Modrinth, project_id: "proj".into(), version_id: "v2".into(), version_name: "2.0".into(),
             filename: "v2.mrpack".into(), url: None, sha1: None, size: None, required_deps: vec![], page: String::new(),
@@ -1166,6 +1234,9 @@ mod tests {
         let rec = PackRecord::load(&paths, &inst).unwrap();
         assert_eq!(rec.version_name.as_deref(), Some("2.0"));
         assert_eq!(rec.overrides.len(), 3);
+        // The new version's files are the pack's content now; the unlock stays.
+        assert_eq!(pack_content_paths(&paths, &inst), ["mods/a-2.jar", "mods/b.jar.disabled"]);
+        assert!(pack_content_unlocked(&paths, &inst));
     }
 
     #[tokio::test]
