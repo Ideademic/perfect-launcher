@@ -161,9 +161,12 @@ pub fn load_snapshot(cache: &Path, id: &str) -> Option<Snapshot> {
 pub fn save_snapshot(cache: &Path, id: &str, s: &Snapshot) -> Result<()> {
     let f = snapshot_file(cache, id);
     crate::paths::ensure_parent(&f).at(&f)?;
-    let tmp = f.with_extension("json.part");
+    // A temporary name of its own: two refreshes of one source can save at the same time.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = f.with_extension(format!("json.{}-{n}.part", std::process::id()));
     std::fs::write(&tmp, serde_json::to_vec(s).unwrap()).at(&tmp)?;
-    std::fs::rename(&tmp, &f).at(&f)
+    std::fs::rename(&tmp, &f).at(&f).inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })
 }
 
 /// Read a source for the first time (adding it, or checking it with the
@@ -186,6 +189,9 @@ impl Content {
     /// If that fails, an older copy is still used.
     pub(crate) async fn snapshot(&self, id: &str) -> Result<Arc<Snapshot>> {
         if let Some(s) = self.snapshots.lock().unwrap().get(id) { return Ok(s.clone()); }
+        // One refresh per source at a time; whoever waited reads what it saved.
+        let lock = self.refresh_lock(id);
+        let _one = lock.lock().await;
         let cached = self.cache.as_deref().and_then(|c| load_snapshot(c, id));
         let fresh = cached.as_ref().and_then(|s| s.checked).is_some_and(|t| chrono::Utc::now() - t < chrono::Duration::minutes(STALE_AFTER_MINUTES));
         let snap = match cached {
@@ -198,11 +204,20 @@ impl Content {
 
     /// Read a custom source again now (Settings → Sources → Refresh).
     pub async fn refresh_source(&self, id: &str) -> Result<Arc<Snapshot>> {
+        let lock = self.refresh_lock(id);
+        let _one = lock.lock().await;
         let cached = self.cache.as_deref().and_then(|c| load_snapshot(c, id));
         let snap = self.refresh_with(id, cached).await?;
         self.snapshots.lock().unwrap().insert(id.to_string(), snap.clone());
         if let Some(e) = &snap.error { return Err(Error::Other(e.clone())); }
         Ok(snap)
+    }
+
+    /// The lock that keeps two refreshes of one source (in any `Content`) from running at once.
+    fn refresh_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+        let key = format!("{}|{id}", self.cache.as_deref().map(|c| c.display().to_string()).unwrap_or_default());
+        LOCKS.get_or_init(Default::default).lock().unwrap().entry(key).or_default().clone()
     }
 
     async fn refresh_with(&self, id: &str, cached: Option<Snapshot>) -> Result<Arc<Snapshot>> {
@@ -224,7 +239,8 @@ impl Content {
                 return Err(e);
             }
         };
-        if let Some(c) = &self.cache { save_snapshot(c, id, &snap)?; }
+        // The copy on disk is only a cache: failing to save it never fails the lookup.
+        if let Some(c) = &self.cache && let Err(e) = save_snapshot(c, id, &snap) { tracing::warn!("couldn't cache source {id}: {e}"); }
         Ok(Arc::new(snap))
     }
 

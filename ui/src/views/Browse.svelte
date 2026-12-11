@@ -49,9 +49,14 @@
   let wide = $derived(width >= WIDE);
   let filterCount = $derived(b.sources.length + Object.values(b.tags).reduce((n, v) => n + v.length, 0) + (inst ? 0 : (b.loader ? 1 : 0) + (b.minecraft ? 1 : 0)));
 
+  let installedSeq = 0;
   async function refreshInstalled() {
+    // Installs in quick succession start overlapping reloads: only the newest one counts,
+    // or an older answer arriving last would turn a fresh install back into "Install".
+    const mine = ++installedSeq;
     if (!inst) { installed = new Set(); installedVersions = new Set(); return; }
     const m = await api.listContent(inst.id);
+    if (mine !== installedSeq) return;
     // Per kind: a project's data pack isn't "installed" because its mod is.
     installed = new Set(m.items.map((i) => `${i.source}:${i.project_id}:${i.kind}`));
     installedVersions = new Set(m.items.map((i) => `${i.source}:${i.version_id}`));
@@ -107,7 +112,8 @@
       busy[key(h)] = false;
     } else if (direct) {
       busy[key(h)] = true;
-      await installInto(inst!.id, h, b.kind, file);
+      // Shown as installed right away; the reload that follows confirms it.
+      if (await installInto(inst!.id, h, b.kind, file)) installed = new Set([...installed, `${h.source}:${h.id}:${b.kind}`]);
       busy[key(h)] = false;
     } else installFor = { hit: h, version: file };
   }

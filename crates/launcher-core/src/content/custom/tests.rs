@@ -607,3 +607,38 @@ fn name_and_color_follow_source_json_unless_changed() {
     assert!(!c.follow(&meta("Other", Some("mint"))));
     assert_eq!((c.name.as_str(), c.color.as_str()), ("MAT Group", "blush"));
 }
+
+#[tokio::test]
+async fn simultaneous_lookups_share_one_refresh_and_saving_never_fails_them() {
+    let s = Server::start("127.0.0.1");
+    plain_source(&s, "/src", "Friends' Mods");
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("sources");
+    let mut list = vec![config("friends", "Friends", &format!("{}/src", s.base), Some(HostKind::Plain))];
+    list.extend(builtins().into_iter().map(|mut b| { b.enabled = false; b }));
+    let make = || Content::configured(Http::new(), &list, &HashMap::new(), Some(cache.clone()));
+    // Several Contents at once (search, matching, tags each make their own), no cached copy yet.
+    let cs: Vec<Content> = (0..6).map(|_| make()).collect();
+    let query = q(Kind::Mod, "");
+    let rs = futures::future::join_all(cs.iter().map(|c| c.search(&query))).await;
+    for r in &rs {
+        assert!(r.notices.is_empty(), "{:?}", r.notices);
+        assert!(!r.hits.is_empty());
+    }
+    // Read once, not six times.
+    assert_eq!(s.requests("/src/source.json").len(), 1);
+    // Nothing temporary is left behind.
+    let names: Vec<String> = std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["friends.json"]);
+}
+
+#[test]
+fn saving_a_snapshot_from_many_threads_at_once_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let snap = Snapshot::default();
+    std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..16).map(|_| sc.spawn(|| save_snapshot(dir.path(), "x", &snap))).collect();
+        for h in hs { h.join().unwrap().unwrap(); }
+    });
+    assert!(load_snapshot(dir.path(), "x").is_some());
+}
