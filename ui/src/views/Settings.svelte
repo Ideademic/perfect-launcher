@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, openPath, type SystemJava } from "../lib/api";
+  import { api, INBOX_CATEGORIES, openPath, type InboxCategory, type SystemJava } from "../lib/api";
   import { app, saveSettings, toast } from "../lib/state.svelte";
   import Choice from "../components/Choice.svelte";
   import Field from "../components/Field.svelte";
@@ -25,6 +25,10 @@
   let s = $derived(app.settings!);
   let scheme = $state(app.settings!.scheme);
   $effect(() => { if (scheme !== s.scheme) saveSettings({ scheme }); });
+  let motion = $state(app.settings!.motion ?? "system");
+  $effect(() => { if (motion !== s.motion) saveSettings({ motion }); });
+  let contrast = $state(app.settings!.contrast ?? "system");
+  $effect(() => { if (contrast !== s.contrast) saveSettings({ contrast }); });
   // Sharing's settings (friends, keys, relays) load when their tab opens.
   const loadSharing = () => import("../components/SharingSettings.svelte");
   const tabs = () => [
@@ -32,6 +36,13 @@
     { value: "game" as const, label: t("settings.tabGame") }, { value: "sources" as const, label: t("settings.tabSources") },
     { value: "sharing" as const, label: t("settings.tabSharing") }, { value: "advanced" as const, label: t("settings.advanced") },
   ];
+  const categoryLabel = (c: InboxCategory) => ({ friends: t("inbox.catFriends"), packs: t("inbox.catPacks"), downloads: t("inbox.catDownloads"),
+    updates: t("inbox.catUpdates"), problems: t("inbox.catProblems") })[c];
+  /** Show or hide an inbox category. */
+  function setInboxShown(c: InboxCategory, shown: boolean) {
+    const muted = (s.inbox_muted ?? []).filter((m) => m !== c);
+    saveSettings({ inbox_muted: shown ? muted : [...muted, c] });
+  }
   /** Switch the UI right away (the catalog loads first), then remember the choice. */
   async function chooseLanguage(v: string) {
     const language = v === "system" ? null : v;
@@ -56,6 +67,15 @@
             {/each}
           </select>
         </Field>
+      </section>
+      <section>
+        <h3>{t("inbox.settingsTitle")}</h3>
+        <p class="note">{t("inbox.settingsHint")}</p>
+        {#each INBOX_CATEGORIES as c}
+          <label class="row"><span>{categoryLabel(c)}</span>
+            <input type="checkbox" class="switch" checked={!(s.inbox_muted ?? []).includes(c)} onchange={(e) => setInboxShown(c, (e.target as HTMLInputElement).checked)} /></label>
+        {/each}
+        <p class="note small">{t("inbox.noSystem")}</p>
       </section>
       <section>
         <h3>{t("settings.storage")}</h3>
@@ -104,6 +124,12 @@
         <Field label={t("settings.theme")}>
           <Choice bind:value={scheme} label={t("settings.theme")} options={[{ value: "auto", label: t("settings.themeSystem") }, { value: "light", label: t("settings.themeLight") }, { value: "dark", label: t("settings.themeDark") }]} />
         </Field>
+        <Field label={t("settings.motion")} hint={t("settings.motionHint")}>
+          <Choice bind:value={motion} label={t("settings.motion")} options={[{ value: "system", label: t("settings.motionSystem") }, { value: "reduced", label: t("settings.motionReduced") }, { value: "full", label: t("settings.motionFull") }]} />
+        </Field>
+        <Field label={t("settings.contrast")} hint={t("settings.contrastHint")}>
+          <Choice bind:value={contrast} label={t("settings.contrast")} options={[{ value: "system", label: t("settings.contrastSystem") }, { value: "standard", label: t("settings.contrastStandard") }, { value: "high", label: t("settings.contrastHigh") }]} />
+        </Field>
       </section>
     {:else if app.settingsTab === "game"}
       <section>
@@ -113,6 +139,8 @@
         <WindowSize value={s.resolution} onchange={(v) => saveSettings({ resolution: v })} defaultLabel={t("settings.minecraftDefault")} />
         <label class="row"><span>{t("settings.hideWhilePlaying")}</span>
           <input type="checkbox" class="switch" checked={s.close_on_launch} onchange={(e) => saveSettings({ close_on_launch: (e.target as HTMLInputElement).checked })} /></label>
+        <label class="row"><span class="tool"><span>{t("modProblems.setting")}</span><span class="note small">{t("modProblems.settingHint")}</span></span>
+          <input type="checkbox" class="switch" checked={s.check_mods_before_launch ?? true} onchange={(e) => saveSettings({ check_mods_before_launch: (e.target as HTMLInputElement).checked })} /></label>
         <label class="row"><span>{t("settings.showSnapshots")}</span>
           <input type="checkbox" class="switch" checked={s.show_snapshots} onchange={(e) => saveSettings({ show_snapshots: (e.target as HTMLInputElement).checked })} /></label>
       </section>
@@ -200,4 +228,5 @@
   .notes { font-size: 14px; padding: 12px 14px; border-radius: 16px; background: var(--md-sys-color-surface-container); max-height: 240px; overflow: auto; }
   .notes div { white-space: pre-wrap; margin-top: 6px; color: var(--md-sys-color-on-surface-variant); user-select: text; }
   .tool { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .note.small { font-size: 13px; }
 </style>

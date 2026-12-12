@@ -8,7 +8,7 @@
   import Choice from "../components/Choice.svelte";
   import ColorPalette from "./ColorPalette.svelte";
   import ProblemList from "./ProblemList.svelte";
-  import { opened, save, tool, toast } from "./store.svelte";
+  import { opened, setUp, stage, tool, toast } from "./store.svelte";
 
   let { mode, inline = false, onclose = () => {} }: { mode: "init" | "edit"; inline?: boolean; onclose?: () => void } = $props();
   const s = tool.source!;
@@ -27,7 +27,7 @@
     try {
       const meta = { ...m, format: 1, name: name.trim(), description: description.trim(), homepage: homepage.trim() || null, color };
       const changed = mode === "init" || meta.name !== m.name || meta.description !== (m.description ?? "") || meta.homepage !== (m.homepage ?? null) || meta.color !== (m.color ?? null);
-      if (changed && !(await save({ kind: mode === "init" ? "init" : "source", meta }))) return;
+      if (changed && !(await (mode === "init" ? setUp({ kind: "init", meta }) : stage({ kind: "source", meta })))) return;
       const files = where === "same" ? null : other.trim() || null;
       if (mode === "edit" && (files ?? s.repo) !== tool.source!.files_repo) {
         opened(await api.toolSetFilesRepo(files));

@@ -1,7 +1,7 @@
 <script lang="ts">
   // A plain dialog in the same style as ExportDialog: scrim, rounded surface, title, body, actions.
   import type { Snippet } from "svelte";
-  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
+  import { isSubmitEnter, modalDialog } from "../lib/dialogKeys";
   // `onsubmit`: what Enter does (usually the main action).
   let { title, onclose, children, actions, width = 480, busy = false, onsubmit }: {
     title: string; onclose: () => void; children: Snippet; actions?: Snippet; width?: number; busy?: boolean; onsubmit?: () => void;
@@ -9,12 +9,10 @@
   const id = `modal-${Math.random().toString(36).slice(2)}`;
 </script>
 
-<svelte:window onkeydown={(e) => {
-  if (e.key === "Escape" && !busy) { e.stopPropagation(); onclose(); }
-  else if (onsubmit && !busy && isSubmitEnter(e)) { e.preventDefault(); onsubmit(); }
-}} />
 <div class="scrim" onclick={() => !busy && onclose()} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby={id} use:focusFirst style:width="min({width}px, calc(100vw - 48px))">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby={id}
+     use:modalDialog={{ onescape: () => !busy && onclose(), onkey: (e) => { if (onsubmit && !busy && isSubmitEnter(e)) { e.preventDefault(); onsubmit(); } } }}
+     style:width="min({width}px, calc(100vw - 48px))">
   <h2 {id}>{title}</h2>
   <div class="body">{@render children()}</div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}

@@ -8,6 +8,7 @@
 //! [`Content`] is made. A copy of each custom source's files is cached in
 //! `<data>/cache/sources/<id>.json` (see [`snapshot`]).
 
+pub mod drafts;
 pub mod fileinfo;
 pub mod format;
 pub mod github;
@@ -179,6 +180,18 @@ pub async fn probe(http: &Http, url: &str, git_ref: Option<&str>, kind: Option<H
 }
 
 impl Content {
+    /// Content that knows one custom source, `id`, whose files are `snap` (it's
+    /// never read from the network): Perfect Source Tool's "Preview in Browse"
+    /// searches, pages and lists versions of a draft with the launcher's own code.
+    /// `url` is the repository's page.
+    pub fn with_snapshot(http: Http, id: &str, name: &str, color: &str, url: &str, snap: Snapshot) -> Content {
+        let cfg = SourceConfig { id: id.into(), name: name.into(), color: color.into(), enabled: true, url: Some(url.into()), git_ref: None,
+            host: Some(HostKind::Github), renamed: true, recolored: true };
+        let c = Content::configured(http, &[cfg], &Default::default(), None);
+        c.snapshots.lock().unwrap().insert(id.into(), Arc::new(snap));
+        c
+    }
+
     /// A custom source this content knows (on or off).
     pub(crate) fn custom_source(&self, id: &str) -> Result<&CustomSource> {
         self.custom.iter().find(|c| c.config.id == id)

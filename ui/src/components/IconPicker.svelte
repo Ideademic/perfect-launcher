@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { enterPressesPrimary } from "../lib/dialogKeys";
+  import { enterPressesPrimary, modalDialog } from "../lib/dialogKeys";
   import { onMount, untrack } from "svelte";
   import { api, type Instance } from "../lib/api";
   import { refreshInstances, toast } from "../lib/state.svelte";
@@ -85,9 +85,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") { onclose(); } else enterPressesPrimary(e, "ip-title"); }} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ip-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ip-title" use:modalDialog={{ onescape: onclose, onkey: (e) => enterPressesPrimary(e, "ip-title") }}>
   <div class="top">
     <InstanceIcon {instance} size={88} icon={previewIcon} picture={mode === "picture" && picture ? picture : undefined} />
     <div>

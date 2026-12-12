@@ -3,13 +3,16 @@
   // loader, sources) and expandable changelogs. Used by the versions dialog and the project page's Versions tab.
   // Big projects (JEI: thousands of versions) are paged by the engine, which keeps what it fetched, so paging
   // and filter changes are cheap; only one page of rows is ever rendered.
-  import { api, loaderLabel, JAVA_LOADERS, openUrl, type FileRef, type Hit, type Kind, type LoaderKind, type Source, type VersionItem, type VersionPage } from "../lib/api";
-  import { minecraftVersions, refsOf } from "../lib/browseActions.svelte";
+  // Shared with Perfect Source Tool's "Preview in Browse" (which passes `load`, `changelog` and no installs), so it
+  // reads source names and colors from sourceLook and never the launcher's store.
+  import { api, loaderLabel, JAVA_LOADERS, openUrl, type FileRef, type Hit, type Kind, type LoaderKind, type RichText, type Source, type VersionItem, type VersionPage, type VersionQuery } from "../lib/api";
+  import { minecraftVersions, refsOf } from "../lib/browse";
   import { t, formatDate } from "../lib/i18n/index.svelte";
-  import { byPriority, sourceColor, sourceName } from "../lib/sources.svelte";
+  import { ordered, sourceLook } from "../lib/sourceLook";
   import SourceBadges from "./SourceBadges.svelte";
 
-  let { hit, kind, installed, oninstall, action, busyText, installedText, minecraft = null, loader = null, sources = null }: {
+  let { hit, kind, installed, oninstall, action, busyText, installedText, minecraft = null, loader = null, sources = null,
+        load = api.contentVersionsPage, changelog = (f: FileRef) => api.versionChangelog(f.source, f.project_id, f.version_id), noInstall = false }: {
     hit: Hit; kind: Kind;
     /** "source:version_id" of what's installed where an install would go. */
     installed: Set<string>;
@@ -17,7 +20,14 @@
     action?: string; busyText?: string; installedText?: string;
     /** Starting filters (everything when null): Browse's filters, or the instance's version and loader. */
     minecraft?: string | null; loader?: LoaderKind | null; sources?: Source[] | null;
+    /** Where pages and changelogs come from (default: the launcher's sources). */
+    load?: (q: VersionQuery) => Promise<VersionPage>;
+    changelog?: (f: FileRef) => Promise<RichText | null>;
+    /** No install buttons (a preview). */
+    noInstall?: boolean;
   } = $props();
+  const look = sourceLook();
+  const byPriority = <T extends string>(keys: T[]) => ordered(look, keys);
 
   const PER_PAGE = 30;
   const hasLoader = $derived(kind === "mod" || kind === "modpack");
@@ -80,7 +90,7 @@
     const known = cache.get(key);
     if (known) { show(known); return; }
     loading = true; // the last page stays on screen, dimmed, until this one arrives
-    api.contentVersionsPage(query)
+    load(query)
       .then((r) => { cache.set(key, r); if (n === seq) show(r); })
       .catch((e) => { if (n === seq) { error = String(e); loading = false; } });
   });
@@ -110,7 +120,7 @@
     if (k in open) { delete open[k]; return; }
     open[k] = undefined;
     try {
-      const [c, r] = await Promise.all([api.versionChangelog(f.source, f.project_id, f.version_id), (rich ??= import("../lib/richText"))]);
+      const [c, r] = await Promise.all([changelog(f), (rich ??= import("../lib/richText"))]);
       if (k in open) open[k] = c ? r.renderRich(c.text, c.format, f.source === "curseforge" ? "https://www.curseforge.com" : null) : null;
     } catch (e) { if (k in open) open[k] = null; error = String(e); }
   }
@@ -146,7 +156,7 @@
       {#each sourcesHere as s (s)}
         {@const on = srcOn(s)}
         <button class="chip" class:on aria-pressed={on} onclick={() => toggleSource(s)}>
-          {#if on}<m3e-icon variant="rounded" name="check"></m3e-icon>{:else}<span class="dot" style:background={sourceColor(s)}></span>{/if}{sourceName(s)}
+          {#if on}<m3e-icon variant="rounded" name="check"></m3e-icon>{:else}<span class="dot" style:background={look.color(s)}></span>{/if}{look.name(s)}
         </button>
       {/each}
     </div>
@@ -179,7 +189,8 @@
           <m3e-button variant="text" size="small" onclick={() => toggle(f)} aria-expanded={k in open}>
             <m3e-icon variant="rounded" slot="icon" name={k in open ? "expand_less" : "notes"}></m3e-icon>{k in open ? t("versions.hideChangelog") : t("versions.changelog")}
           </m3e-button>
-          {#if isIn}
+          {#if noInstall}<!-- a preview: nothing to install into -->
+          {:else if isIn}
             <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{installedText ?? t("common.installed")}</m3e-button>
           {:else}
             <m3e-button variant="outlined" size="small" disabled={busy !== null} onclick={() => install(f)}>

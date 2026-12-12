@@ -5,6 +5,7 @@
   import { app, launch, receivedShare, refreshInstances, refreshSharing, toast } from "../lib/state.svelte";
   import { friendName, shareError } from "../lib/shareActions.svelte";
   import { t } from "../lib/i18n/index.svelte";
+  import { notify, startTask } from "../lib/inbox.svelte";
   import Modal from "./Modal.svelte";
   import ShareChangesList from "./ShareChangesList.svelte";
 
@@ -21,6 +22,8 @@
   async function update() {
     if (!share) return;
     busy = true;
+    const task = startTask();
+    const name = inst?.name ?? share.name;
     try {
       const r = await api.shareUpdate(id);
       await Promise.all([refreshInstances(), refreshSharing()]);
@@ -28,8 +31,13 @@
       const kept = r.kept_changes.length ? ` ${t("sharing.update.kept", { count: r.kept_changes.length })}` : "";
       toast(t("sharing.update.done", { name: inst?.name ?? share.name }) + kept);
       for (const n of r.notes) toast(n);
+      notify(task, "share-updated", "packs", { name, instance: id });
       done(true);
-    } catch (e) { toast(shareError(e, share.from_name), true); busy = false; }
+    } catch (e) {
+      const error = shareError(e, share.from_name);
+      toast(error, true); busy = false;
+      notify(task, "share-update-failed", "problems", { name, error, instance: id }, { failed: true });
+    }
   }
   async function dontAsk() {
     busy = true;

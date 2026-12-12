@@ -38,6 +38,9 @@ impl Paths {
     pub fn skins(&self) -> PathBuf { self.root.join("skins") }
     /// Nostr sharing: friends, shares and what was received (`share::State`). Never the secret key.
     pub fn sharing(&self) -> PathBuf { self.root.join("sharing") }
+    /// Perfect Source Tool's unsaved changes: `<owner>__<repo>/<branch>.json` plus `icons/<op id>.png`
+    /// (see `content::custom::drafts`).
+    pub fn source_tool_drafts(&self) -> PathBuf { self.root.join("source-tool-drafts") }
 
     pub fn instance_dir(&self, id: &str) -> PathBuf { self.instances().join(id) }
 }

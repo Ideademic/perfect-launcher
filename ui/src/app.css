@@ -18,6 +18,37 @@ input, textarea { user-select: text; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Settings → Appearance → Motion (see lib/a11yPrefs.svelte.ts; App.svelte puts data-motion on <m3e-theme>).
+   m3e's own components already follow the OS; these zero the timing tokens they read (inherited into their
+   shadow DOM) and stop our own transitions and animations. Spinners keep turning: they show work in progress. */
+m3e-theme[data-motion="reduced"] {
+  --md-sys-motion-spring-fast-spatial: 0ms linear; --md-sys-motion-spring-default-spatial: 0ms linear; --md-sys-motion-spring-slow-spatial: 0ms linear;
+  --md-sys-motion-spring-fast-effects: 0ms linear; --md-sys-motion-spring-default-effects: 0ms linear; --md-sys-motion-spring-slow-effects: 0ms linear;
+  --md-sys-motion-duration-short-1: 0ms; --md-sys-motion-duration-short-2: 0ms; --md-sys-motion-duration-short-3: 0ms; --md-sys-motion-duration-short-4: 0ms;
+  --md-sys-motion-duration-medium-1: 0ms; --md-sys-motion-duration-medium-2: 0ms; --md-sys-motion-duration-medium-3: 0ms; --md-sys-motion-duration-medium-4: 0ms;
+  --md-sys-motion-duration-long-1: 0ms; --md-sys-motion-duration-long-2: 0ms; --md-sys-motion-duration-long-3: 0ms; --md-sys-motion-duration-long-4: 0ms;
+  --md-sys-motion-duration-extra-long-1: 0ms; --md-sys-motion-duration-extra-long-2: 0ms; --md-sys-motion-duration-extra-long-3: 0ms; --md-sys-motion-duration-extra-long-4: 0ms;
+  --m3e-focus-ring-duration: 0ms;
+}
+m3e-theme[data-motion="reduced"] *:not(.spin), m3e-theme[data-motion="reduced"] *::before, m3e-theme[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important;
+}
+m3e-theme[data-motion="reduced"] .spin { animation-duration: 2s; }
+
+/* Settings → Appearance → Contrast: m3e's high-contrast colors (the theme's `contrast`), plus edges on surfaces
+   that are only told apart by a slightly different background. */
+m3e-theme[data-contrast="high"] [role="dialog"], m3e-theme[data-contrast="high"] .hc-edge { outline: 1px solid var(--md-sys-color-outline); outline-offset: -1px; }
+m3e-theme[data-contrast="high"] [role="dialog"]:focus { outline: 1px solid var(--md-sys-color-outline); }
+m3e-theme[data-contrast="high"] .field input:not(:focus), m3e-theme[data-contrast="high"] .field select:not(:focus) { border-color: var(--md-sys-color-outline); }
+m3e-theme[data-contrast="high"] .scrim { background: rgb(0 0 0 / .55) !important; }
+
+/* Keyboard focus on our own controls (m3e components draw their own ring; see strong-focus in App.svelte). */
+:where(button, [role="button"], [role="link"], [role="tab"], [role="radio"], a, summary, label:has(> input[type="color"])):focus-visible {
+  outline: 2px solid var(--md-sys-color-secondary); outline-offset: 2px;
+}
+.search:focus-within { outline: 2px solid var(--md-sys-color-secondary); outline-offset: 2px; }
+
 /* Dialogs take focus themselves (see lib/dialogKeys.ts) so Enter submits them; no ring for that. */
 [role="dialog"]:focus { outline: none; }
 

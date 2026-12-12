@@ -2,7 +2,7 @@
   // Pick the repository to work on: recent ones, ones the token can write to, one typed by name,
   // or a new one.
   import { onMount } from "svelte";
-  import { api, type GhRepo, type ToolRecent } from "../lib/api";
+  import { api, type GhRepo, type ToolDraftSummary, type ToolRecent } from "../lib/api";
   import { formatAgo, t } from "../lib/i18n/index.svelte";
   import AccountChip from "./AccountChip.svelte";
   import CreateRepoDialog from "./CreateRepoDialog.svelte";
@@ -10,6 +10,8 @@
 
   let repos = $state<GhRepo[] | null>(null);
   let recent = $state<ToolRecent[]>([]);
+  /** Branches with unsaved changes on this computer. */
+  let drafts = $state<ToolDraftSummary[]>([]);
   let filter = $state("");
   let typed = $state("");
   let opening = $state<string | null>(null);
@@ -18,6 +20,7 @@
 
   onMount(async () => {
     recent = await api.toolRecent().catch(() => []);
+    drafts = await api.toolDrafts().catch(() => []);
     try { repos = await api.toolRepos(); } catch (e) { error = String(e); repos = []; }
   });
 
@@ -27,6 +30,9 @@
     try { opened(await api.toolOpen(repo.trim(), branch, filesRepo)); } catch (e) { error = String(e); toast(String(e), true); }
     finally { opening = null; }
   }
+  /** Unsaved changes of a repository (one branch, or all of them). */
+  const unsaved = (repo: string, branch: string | null = null) =>
+    drafts.filter((d) => d.repo.toLowerCase() === repo.toLowerCase() && (branch === null || d.branch === branch)).reduce((n, d) => n + d.changes, 0);
   const shown = $derived((repos ?? []).filter((r) => r.full_name.toLowerCase().includes(filter.trim().toLowerCase())));
 </script>
 
@@ -57,7 +63,8 @@
           <li><button class="repo" disabled={!!opening} onclick={() => open(r.repo, r.files_repo, r.branch)}>
             <m3e-icon variant="rounded" name="history"></m3e-icon>
             <span class="name">{r.repo}</span>
-            {#if r.files_repo && r.files_repo !== r.repo}<span class="sub">{t("sourceTool.repos.filesIn", { repo: r.files_repo })}</span>{/if}
+            {#if r.files_repo && r.files_repo !== r.repo}<span class="sub">{t("sourceTool.repos.filesIn", { repo: r.files_repo })}</span>{:else}<span class="sub"></span>{/if}
+            {#if unsaved(r.repo, r.branch)}<span class="unsaved">{t("sourceTool.changes.count", { count: unsaved(r.repo, r.branch) })}</span>{/if}
             {#if opening === r.repo}<m3e-loading-indicator class="small"></m3e-loading-indicator>{/if}
           </button></li>
         {/each}
@@ -89,6 +96,7 @@
             <m3e-icon variant="rounded" name={r.private ? "lock" : "public"} title={r.private ? t("sourceTool.private") : t("sourceTool.public")}></m3e-icon>
             <span class="name">{r.full_name}</span>
             <span class="sub">{r.description ?? ""}</span>
+            {#if unsaved(r.full_name)}<span class="unsaved">{t("sourceTool.changes.count", { count: unsaved(r.full_name) })}</span>{/if}
             {#if r.pushed_at}<span class="when">{formatAgo(r.pushed_at)}</span>{/if}
             {#if opening === r.full_name}<m3e-loading-indicator class="small"></m3e-loading-indicator>{/if}
           </button></li>
@@ -119,6 +127,8 @@
   .repo:disabled { cursor: default; opacity: .7; }
   .name { font-weight: 500; white-space: nowrap; }
   .sub { flex: 1; min-width: 0; font-size: 13px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .unsaved { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 10px; white-space: nowrap; flex: none;
+    background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .when { font-size: 12px; color: var(--md-sys-color-on-surface-variant); white-space: nowrap; }
   .small { --m3e-loading-indicator-size: 24px; }
   .row { display: flex; gap: 8px; align-items: center; }

@@ -5,6 +5,7 @@
 
 use super::format::{self, DepTarget, Index, IndexHit, Problem, Project, SourceMeta, Version};
 use super::host::{fetch, FetchError, Fetched, Location};
+use crate::content::browse::{pretty_tag, License, Link, ProjectPage};
 use crate::content::{loader_slug, Compat, FileRef, Hit, Kind, ProjectInfo, ProjectRef, SearchQuery, Sort, Source};
 use crate::http::Http;
 use crate::instance::LoaderKind;
@@ -204,6 +205,27 @@ impl Snapshot {
 
     /// A project's page details (description is Markdown).
     pub fn entry_of(&self, project: &str) -> Option<&Entry> { self.entry(project) }
+
+    /// A project's page as Browse shows it (`name`: the source's name, for the error).
+    pub fn project_page(&self, source: &Source, name: &str, project: &str) -> Result<ProjectPage> {
+        let e = self.entry(project).ok_or_else(|| Error::Other(format!("{name} doesn't have this project any more.")))?;
+        let p = &e.project;
+        let mut links = vec![];
+        let https = |u: &Option<String>| u.clone().filter(|u| u.starts_with("https://"));
+        if let Some(u) = https(&p.source_url) { links.push(Link { kind: "source".into(), url: u }); }
+        if let Some(u) = https(&p.issues_url) { links.push(Link { kind: "issues".into(), url: u }); }
+        if let Some(u) = https(&p.wiki_url) { links.push(Link { kind: "wiki".into(), url: u }); }
+        if let Some(u) = https(&p.discord_url) { links.push(Link { kind: "discord".into(), url: u }); }
+        let updated = e.versions.iter().map(|v| v.date_published.as_str()).max().unwrap_or(p.updated.as_str()).to_string();
+        Ok(ProjectPage {
+            source: source.clone(), id: p.id.clone(), slug: p.slug.clone(), title: p.title.clone(), summary: p.description.clone(),
+            author: p.author.clone(), icon: self.icon_of(&p.id), body: p.body.clone(), body_format: "markdown".into(), gallery: vec![], links,
+            categories: p.categories.iter().map(|c| pretty_tag(c)).collect(), downloads: p.downloads, followers: None,
+            published: p.published.clone(), updated,
+            license: p.license.as_ref().filter(|l| !l.id.is_empty() || !l.name.is_empty()).map(|l| License { id: l.id.clone(), name: l.name.clone(), url: l.url.clone() }),
+            client_side: p.client_side.clone(), server_side: p.server_side.clone(), notices: vec![],
+        })
+    }
 
     /// A version's changelog (Markdown), "" when it has none.
     pub fn changelog(&self, project: &str, version: &str) -> Option<String> {

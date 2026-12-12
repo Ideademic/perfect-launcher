@@ -1,6 +1,7 @@
 import { fallbackIcon } from "./icons";
 import { formatDuration, setLanguage, t } from "./i18n/index.svelte";
-import { api, listen, parseNeedsJava, parseNeedsNativeBuild, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
+import { notify, startTask } from "./inbox.svelte";
+import { api, listen, parseModProblems, parseNeedsJava, parseNeedsNativeBuild, type ModReport, type NeedsJava, type QuickPlay, type AccountList, type CrashInfo, type GameExit, type Instance, type LaunchProgress, type Settings } from "./api";
 
 export const app = $state({
   view: "library" as "library" | "browse" | "skins" | "settings",
@@ -56,6 +57,8 @@ export const app = $state({
   shareUpdate: null as { id: string; play: boolean; quickPlay: QuickPlay | null } | null,
   /** The "share with friends" setup dialog is open (first launch, or asked for). */
   sharingSetup: false,
+  /** Mods the loader would refuse, found when Play was pressed (the problems dialog). */
+  modProblems: null as { id: string; quickPlay: QuickPlay | null; report: ModReport } | null,
   /** Settings' open tab. */
   settingsTab: "general" as "general" | "appearance" | "game" | "sources" | "sharing" | "advanced",
 });
@@ -134,19 +137,22 @@ export async function saveSettings(patch: Partial<Settings>) {
 /** The Quick Play target of each instance's last launch, kept for the retry after a Java download. */
 const lastQuickPlay: Record<string, QuickPlay | null> = {};
 
-/** Start an instance; with `quickPlay`, straight into a world or server. */
-export async function launch(id: string, quickPlay: QuickPlay | null = null, askShareUpdate = true) {
+/** Start an instance; with `quickPlay`, straight into a world or server. `skipCheck` skips the mod check
+ *  (Play anyway, or just checked by the problems dialog). */
+export async function launch(id: string, quickPlay: QuickPlay | null = null, askShareUpdate = true, skipCheck = false) {
   // A friend pushed an update to this shared pack: ask first (the popup plays afterwards).
   if (askShareUpdate && receivedShare(id)?.update === "ask") { app.shareUpdate = { id, play: true, quickPlay }; return; }
   lastQuickPlay[id] = quickPlay;
   app.progress[id] = { instance: id, stage: "metadata", done: 0, total: 0 };
   app.logs[id] = [];
   try {
-    await api.launch(id, quickPlay);
+    await api.launch(id, quickPlay, skipCheck);
   } catch (e) {
     app.progress[id] = undefined;
     const need = parseNeedsJava(id, e);
+    const problems = parseModProblems(e);
     if (need) app.needsJava = need;
+    else if (problems) app.modProblems = { id, quickPlay, report: problems };
     else if (parseNeedsNativeBuild(e)) { app.nativeRebuild = false; app.nativeBuild = id; }
     else toast(String(e), true);
   }
@@ -156,13 +162,16 @@ export async function launch(id: string, quickPlay: QuickPlay | null = null, ask
 export async function downloadJavaAndLaunch(need: NeedsJava) {
   app.needsJava = null;
   app.progress[need.instance] = { instance: need.instance, stage: "java", done: 0, total: 0 };
+  const task = startTask();
   try {
     await api.installJava(need.instance, need.component, need.intel);
   } catch (e) {
     app.progress[need.instance] = undefined;
     toast(t("app.javaDownloadFailed", { major: String(need.major), error: String(e) }), true);
+    notify(task, "java-failed", "problems", { major: String(need.major), error: String(e), instance: need.instance }, { failed: true });
     return;
   }
+  notify(task, "java-downloaded", "downloads", { major: String(need.major), instance: need.instance });
   await launch(need.instance, lastQuickPlay[need.instance] ?? null);
 }
 
@@ -243,4 +252,4 @@ export function timeAgo(iso: string | null): string {
 /** "Downloading libraries" for a launch stage (the stage id itself when unknown). */
 export const stageLabel = (stage: string): string =>
   stage in STAGES ? t(`stage.${stage as keyof typeof STAGES}`) : stage;
-const STAGES = { metadata: 1, java: 1, loader: 1, libraries: 1, assets: 1, natives: 1, done: 1, horizon: 1, prepare: 1, native: 1 } as const;
+const STAGES = { metadata: 1, java: 1, loader: 1, libraries: 1, assets: 1, natives: 1, done: 1, horizon: 1, prepare: 1, native: 1, mods: 1 } as const;

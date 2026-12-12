@@ -11,6 +11,10 @@ pub struct Settings {
     pub accent: String,
     /// "light" | "dark" | "auto"
     pub scheme: String,
+    /// Animations: "system" (follow the OS's reduce-motion setting) | "reduced" | "full".
+    pub motion: String,
+    /// Color contrast: "system" (follow the OS's increase-contrast setting) | "standard" | "high".
+    pub contrast: String,
     pub memory_mb: u32,
     pub concurrency: usize,
     pub show_snapshots: bool,
@@ -36,6 +40,10 @@ pub struct Settings {
     pub share_relays: Vec<String>,
     /// Sharing: Blossom servers packs are uploaded to (all of them at once).
     pub share_servers: Vec<String>,
+    /// Check mods for problems the loader would refuse (missing or too old dependencies, duplicates…) before each launch.
+    pub check_mods_before_launch: bool,
+    /// Inbox categories ("friends", "packs", "downloads", "updates", "problems") that don't show in the inbox.
+    pub inbox_muted: Vec<String>,
 }
 
 impl Default for Settings {
@@ -43,6 +51,8 @@ impl Default for Settings {
         Settings {
             accent: "#3d7a4f".into(),
             scheme: "auto".into(),
+            motion: "system".into(),
+            contrast: "system".into(),
             memory_mb: 4096,
             concurrency: 24,
             show_snapshots: false,
@@ -58,6 +68,8 @@ impl Default for Settings {
             language: None,
             share_relays: launcher_core::share::default_relays(),
             share_servers: launcher_core::share::default_servers(),
+            check_mods_before_launch: true,
+            inbox_muted: vec![],
         }
     }
 }

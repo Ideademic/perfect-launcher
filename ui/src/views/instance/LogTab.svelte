@@ -3,6 +3,7 @@
   import { app, toast, showLastCrash } from "../../lib/state.svelte";
   import { modKey } from "../../lib/platform";
   import { t } from "../../lib/i18n/index.svelte";
+  import { rovingIndex } from "../../lib/a11y";
 
   let { instance }: { instance: Instance } = $props();
   let logEl = $state<HTMLElement>();
@@ -62,6 +63,15 @@
 
   function copyLog() { navigator.clipboard.writeText(shown.join("\n")); toast(level === "all" ? t("log.copied") : t("log.shownCopied")); }
   async function openFolder() { try { await openPath(await api.logsFolder(instance.id)); } catch (e) { toast(String(e), true); } }
+  // One tab stop for the level buttons; arrow keys move between them (like Choice).
+  const LEVELS: Level[] = ["all", "warn", "error"];
+  function levelKey(e: KeyboardEvent) {
+    const next = rovingIndex(e.key, LEVELS.indexOf(level), LEVELS.length);
+    if (next === null) return;
+    e.preventDefault();
+    level = LEVELS[next];
+    (e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  }
 </script>
 
 <svelte:window onkeydown={(e) => {
@@ -70,9 +80,9 @@
 }} />
 
 <div class="bar">
-  <div class="levels" role="radiogroup" aria-label={t("log.show")}>
+  <div class="levels" role="radiogroup" aria-label={t("log.show")} tabindex="-1" onkeydown={levelKey}>
     {#each [["all", t("log.all")], ["warn", t("log.warnings")], ["error", t("log.errors")]] as [v, label] (v)}
-      <button role="radio" aria-checked={level === v} class:on={level === v} onclick={() => (level = v as Level)}>{label}</button>
+      <button role="radio" aria-checked={level === v} tabindex={level === v ? 0 : -1} class:on={level === v} onclick={() => (level = v as Level)}>{label}</button>
     {/each}
   </div>
   {#if finding}

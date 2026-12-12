@@ -6,15 +6,16 @@
 </script>
 
 <script lang="ts">
+  import { modalDialog } from "../lib/dialogKeys";
   import { tick } from "svelte";
-  import { api, openUrl, kindIcon, kindFolder, kindLabel, loaderLabel, platformOf, type CategoryList, type FileRef, type Hit, type Kind, type Platform, type SearchResults, type SearchSort, type VersionItem } from "../lib/api";
+  import { api, openUrl, kindFolder, kindLabel, loaderLabel, platformOf, type CategoryList, type FileRef, type Hit, type Kind, type Platform, type SearchResults, type SearchSort, type VersionItem } from "../lib/api";
   import { app, leaveInstanceMode, toast } from "../lib/state.svelte";
   import { browseUi, installInto, installPack, minecraftVersions, refsOf } from "../lib/browseActions.svelte";
-  import { formatCompact, t } from "../lib/i18n/index.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import Choice from "../components/Choice.svelte";
   import VersionsDialog from "../components/VersionsDialog.svelte";
   import InstallDialog from "../components/InstallDialog.svelte";
-  import SourceBadges from "../components/SourceBadges.svelte";
+  import HitCard from "../components/HitCard.svelte";
   import InstanceIcon from "../components/InstanceIcon.svelte";
   import FiltersPanel from "./browse/FiltersPanel.svelte";
   // The project page and its Markdown renderer load only when a project is opened.
@@ -138,7 +139,6 @@
   function setKind(k: Kind) { if (k !== b.kind) b.tags = {}; b.kind = k; b.page = 0; }
   // Horizon modpacks can't be installed yet, so Horizon Content has no Modpacks.
   const kinds = $derived((["mod", "modpack", "resourcepack", "shader", "datapack"] as const).filter((k) => (!inst && b.platform === "java") || k !== "modpack").map((k) => ({ value: k, label: kindLabel(k, true) })));
-  const fmt = (n: number) => formatCompact(n);
 </script>
 
 <div class="page" bind:clientWidth={width}>
@@ -230,30 +230,9 @@
           </div>
         {/if}
         {#each results?.hits ?? [] as h (key(h))}
-          {@const done = direct && isInstalled(h)}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="hit" role="link" tabindex="0" onclick={() => openProject(h)} onkeydown={(e) => e.key === "Enter" && e.target === e.currentTarget && openProject(h)}>
-            {#if h.icon}<img src={h.icon} alt="" loading="lazy" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(b.kind)}></m3e-icon></span>{/if}
-            <div class="text">
-              <div class="title"><span class="name">{h.title}</span><SourceBadges keys={[h.source, ...h.others.map((o) => o.source)]} />
-                {#if b.platform === "horizon" && b.kind === "resourcepack"}<span class="tag">{h.platform === "horizon" ? t("horizon.horizonPack") : t("horizon.javaPack")}</span>{/if}
-                {#if h.native}<span class="tag build" title={t("horizon.nativeHint")}><m3e-icon variant="rounded" name="build"></m3e-icon>{t("horizon.needsBuilding")}</span>{/if}
-              </div>
-              <div class="summary">{h.summary}</div>
-              <div class="meta">{#if h.author}{t("browse.byAuthor", { author: h.author })}{/if}{#if h.downloads || h.platform !== "horizon"}{#if h.author}{" · "}{/if}<m3e-icon variant="rounded" name="download"></m3e-icon> {fmt(h.downloads)}{/if}</div>
-            </div>
-            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-            <div class="actions" onclick={(e) => e.stopPropagation()}>
-              <m3e-button variant="text" size="small" onclick={() => (versionsOf = h)}><m3e-icon variant="rounded" slot="icon" name="history"></m3e-icon>{t("browse.versions")}</m3e-button>
-              {#if done}
-                <m3e-button variant="tonal" size="small" disabled><m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>{t("common.installed")}</m3e-button>
-              {:else}
-                <m3e-button variant="filled" size="small" disabled={busy[key(h)]} onclick={() => install(h)}>
-                  {#if busy[key(h)]}{t("common.installing")}{:else}<m3e-icon variant="rounded" slot="icon" name="download"></m3e-icon>{b.kind === "modpack" ? t("browse.installPack") : t("common.install")}{/if}
-                </m3e-button>
-              {/if}
-            </div>
-          </div>
+          <HitCard hit={h} kind={b.kind} platformTag={b.platform === "horizon" && b.kind === "resourcepack"} done={direct && isInstalled(h)} busy={!!busy[key(h)]}
+            installLabel={b.kind === "modpack" ? t("browse.installPack") : t("common.install")}
+            onopen={() => openProject(h)} onversions={() => (versionsOf = h)} oninstall={() => install(h)} />
         {/each}
         {#if results && results.hits.length > 0 && (b.page > 0 || results.has_more)}
           <div class="pager">
@@ -270,10 +249,9 @@
   </div>
 </div>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && filtersOpen) filtersOpen = false; }} />
 {#if filtersOpen && !wide}
   <div class="scrim" onclick={() => (filtersOpen = false)} role="presentation"></div>
-  <div class="sheet" role="dialog" aria-modal="true" aria-label={t("browse.filters")}>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label={t("browse.filters")} use:modalDialog={{ onescape: () => (filtersOpen = false) }}>
     <div class="sheetbody"><FiltersPanel {cats} versions={mcVersions} locked={inst?.name ?? null} /></div>
     <div class="sheetactions"><m3e-button variant="filled" onclick={() => (filtersOpen = false)}>{t("common.done")}</m3e-button></div>
   </div>
@@ -307,9 +285,6 @@
   .platform button:disabled:not(.on) { opacity: .45; cursor: default; }
   .hzinfo { display: flex; gap: 10px; align-items: center; margin: 0 12px 8px; padding: 10px 16px; border-radius: 16px; font-size: 13px;
     background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
-  .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px;
-    background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant); --m3e-icon-size: 14px; }
-  .tag.build { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
   .search {
     flex: 1; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 20px; border-radius: 28px; min-width: 0;
     background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant);
@@ -337,17 +312,6 @@
   .body.wide { padding-right: 20px; }
   .results { flex: 1; min-width: 0; overflow: auto; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 4px; }
   .side { flex: none; width: 300px; overflow: auto; padding: 0 8px 0 12px; border-left: 1px solid var(--md-sys-color-outline-variant); }
-  .hit { display: flex; gap: 16px; align-items: center; padding: 12px; border-radius: 20px; transition: background 200ms; cursor: pointer; }
-  .hit:hover, .hit:focus-visible { background: var(--md-sys-color-surface-container-low); outline: none; }
-  .hit img, .ph { width: 64px; height: 64px; border-radius: 16px; flex: none; object-fit: cover; background: var(--md-sys-color-surface-container-high); }
-  .ph { display: grid; place-items: center; color: var(--md-sys-color-on-surface-variant); }
-  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .name { font-size: 16px; font-weight: 600; }
-  .hit:hover .name { text-decoration: underline; }
-  .summary { font-size: 14px; color: var(--md-sys-color-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { font-size: 12px; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 4px; --m3e-icon-size: 14px; }
-  .actions { display: flex; align-items: center; gap: 4px; flex: none; }
   .empty { padding: 48px; text-align: center; color: var(--md-sys-color-on-surface-variant); display: flex; flex-direction: column; gap: 8px; align-items: center; }
   .inline { font: inherit; background: none; border: 0; padding: 0; color: var(--md-sys-color-primary); cursor: pointer; text-decoration: underline; }
   .pager { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 8px; color: var(--md-sys-color-on-surface-variant); }

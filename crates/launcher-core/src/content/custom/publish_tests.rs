@@ -528,3 +528,311 @@ fn edits_arrive_as_the_ui_sends_them() {
     assert_eq!(ix.projects.iter().map(|h| (h.project_id.as_str(), h.date_modified.as_str())).collect::<Vec<_>>(),
         [("glow", "2026-12-10T00:00:00Z"), ("glow-2", "2026-12-10T00:00:00Z")]);
 }
+
+// ---------- unsaved changes ----------
+
+use super::super::drafts::{self, DraftFile, DraftOp};
+
+impl Fake {
+    /// Paths whose contents differ between two commits.
+    fn changed(&self, full: &str, a: &str, b: &str) -> Vec<String> {
+        let w = self.world.lock().unwrap();
+        let r = &w.repos[full];
+        let files = |c: &str| r.trees[&r.commits[c].0].clone();
+        let (x, y) = (files(a), files(b));
+        let mut out: Vec<String> = x.keys().chain(y.keys()).filter(|p| x.get(*p) != y.get(*p)).cloned().collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+    fn message(&self, full: &str, c: &str) -> String { self.world.lock().unwrap().repos[full].commits[c].2.clone() }
+}
+
+/// A source with a project "glow" (one version) and "cozy", committed.
+async fn started(gh: &GitHub, name: &str) -> Session {
+    gh.create_repo(None, name, false, "").await.unwrap();
+    let full = format!("sam/{name}");
+    let mut s = Session::load(gh, &full, None).await.unwrap();
+    s.save(gh, Edit::Init { meta: meta("Src") }, &s.head.clone(), "sam").await.unwrap();
+    s.save(gh, project_edit("Glow", "mod"), &s.head.clone(), "sam").await.unwrap();
+    s.save(gh, project_edit("Cozy", "mod"), &s.head.clone(), "sam").await.unwrap();
+    let r = s.save(gh, version_edit("glow", "1.0", "https://example.com/glow-1.0.jar", b"one", vec![]), &s.head.clone(), "sam").await.unwrap();
+    assert!(r.saved, "{:?}", r.problems);
+    s
+}
+
+fn edit_project(s: &Session, id: &str, f: impl FnOnce(&mut ProjectDoc)) -> Edit {
+    let mut p = s.draft.projects.iter().find(|p| p.id() == id).unwrap().project.clone();
+    f(&mut p);
+    Edit::Project { project: p, is_new: false, icon: Box::default() }
+}
+
+#[tokio::test]
+async fn staged_changes_go_in_one_commit() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "one").await;
+    let head = s.head.clone();
+    // A new project, an edit of it (merged into the first), a version of it, and the source's details.
+    let Edit::Project { project, .. } = project_edit("Shine", "mod") else { unreachable!() };
+    let r = s.stage(Edit::Project { project, is_new: true, icon: Box::new(IconChange::Set(png())) }, "sam", vec![], vec![]).unwrap();
+    assert!(r.staged && r.project.as_deref() == Some("shine"), "{r:?}");
+    s.stage(edit_project(&s, "shine", |p| p.project.description = "Shiny.".into()), "sam", vec![], vec![]).unwrap();
+    s.stage(version_edit("shine", "0.1", "https://example.com/shine.jar", b"shine", vec![]), "sam", vec!["https://example.com/shine.jar".into()], vec![]).unwrap();
+    let mut m = s.draft.meta.clone();
+    m.meta.description = "Even more mods".into();
+    s.stage(Edit::Source { meta: m }, "sam", vec![], vec![]).unwrap();
+    assert_eq!(s.head, head, "nothing is committed while staging");
+    assert_eq!(f.json("sam/one", "source.json")["description"], "Mods we made");
+    let changes = s.changes();
+    assert_eq!(changes.iter().map(|c| (c.kind.as_str(), c.state.as_str())).collect::<Vec<_>>(), [("project", "new"), ("version", "new"), ("source", "modified")]);
+    assert_eq!(changes[0].message, "Add project Shine");
+    assert!(changes.iter().all(|c| c.conflict.is_none()));
+
+    let c = s.commit_all(&gh, &head, None).await.unwrap();
+    assert!(c.saved, "{:?}", c.problems);
+    assert_eq!(c.message, "Add project Shine and 2 more");
+    assert_eq!(gh.commits("sam/one", "main", 20).await.unwrap().len(), 6, "one commit for all three");
+    assert_eq!(f.changed("sam/one", &head, &s.head), ["icons/shine.png", "index.json", "projects/shine.json", "projects/shine/versions.json", "source.json"]);
+    assert_eq!(f.message("sam/one", &s.head), "Add project Shine and 2 more\n\n- Add project Shine\n- Add Shine 0.1\n- Edit source details");
+    assert_eq!(f.json("sam/one", "projects/shine.json")["description"], "Shiny.");
+    assert_eq!(f.json("sam/one", "projects/shine/versions.json")[0]["id"], "shine-0.1");
+    assert!(s.ops.is_empty() && s.changes().is_empty());
+    // A fresh load sees what the tool shows, and the changed project is as of the commit.
+    let fresh = Session::load(&gh, "sam/one", None).await.unwrap();
+    assert_eq!(fresh.draft, s.draft);
+    let ix = f.json("sam/one", "index.json");
+    let stamp = |id: &str| ix["projects"].as_array().unwrap().iter().find(|h| h["project_id"] == id).unwrap()["date_modified"].as_str().unwrap().to_string();
+    assert!(stamp("shine") >= stamp("glow"));
+    assert!(s.commit_all(&gh, &s.head.clone(), None).await.unwrap_err().to_string().contains("no changes"));
+}
+
+#[tokio::test]
+async fn discarding_a_change_is_like_never_staging_it() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "two").await;
+    s.stage(edit_project(&s, "glow", |p| p.project.description = "Brighter.".into()), "sam", vec![], vec![]).unwrap();
+    let mut m = s.draft.meta.clone();
+    m.meta.name = "Renamed".into();
+    s.stage(Edit::Source { meta: m }, "sam", vec![], vec![]).unwrap();
+    s.stage(edit_project(&s, "cozy", |p| p.project.description = "Warm.".into()), "sam", vec![], vec![]).unwrap();
+    let (first, middle, last) = (s.ops[0].clone(), s.ops[1].clone(), s.ops[2].clone());
+    let d = s.discard(&middle.id, false).unwrap();
+    assert!(d.done && d.dependents.is_empty() && d.removed.len() == 1);
+    assert_eq!(s.draft, drafts::replay(&s.base, &[first, last], &s.repo).0);
+    assert_eq!(s.draft.meta, s.base.meta);
+    assert_eq!(s.changes().len(), 2);
+    assert!(s.discard(&middle.id, false).is_err());
+    // Editing the same thing twice is one change; deleting a version only the draft has leaves nothing.
+    s.stage(edit_project(&s, "glow", |p| p.project.description = "Brightest.".into()), "sam", vec![], vec![]).unwrap();
+    assert_eq!(s.ops.len(), 2);
+    s.stage(version_edit("glow", "2.0", "https://example.com/glow-2.0.jar", b"two", vec![]), "sam", vec![], vec![]).unwrap();
+    assert_eq!(s.ops.len(), 3);
+    let r = s.stage(Edit::DeleteVersion { project_id: "glow".into(), version_id: "glow-2.0".into() }, "sam", vec![], vec!["https://example.com/glow-2.0.jar".into()]).unwrap();
+    assert_eq!(s.ops.len(), 2);
+    assert_eq!(r.delete_now, ["https://example.com/glow-2.0.jar"], "only the draft used it");
+    // Deleting a published version: its file goes after the commit.
+    let r = s.stage(Edit::DeleteVersion { project_id: "glow".into(), version_id: "glow-1.0".into() }, "sam", vec![], vec!["https://example.com/glow-1.0.jar".into()]).unwrap();
+    assert!(r.delete_now.is_empty());
+    assert_eq!(s.ops.last().unwrap().assets_to_delete, ["https://example.com/glow-1.0.jar"]);
+    let c = s.commit_all(&gh, &s.head.clone(), Some("Tidy up")).await.unwrap();
+    assert!(c.saved);
+    assert_eq!(c.delete_after, ["https://example.com/glow-1.0.jar"]);
+    assert_eq!(f.message("sam/two", &s.head), "Tidy up\n\n- Edit Glow\n- Edit Cozy\n- Delete Glow 1.0");
+}
+
+#[tokio::test]
+async fn discarding_a_new_project_takes_its_versions() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "three").await;
+    s.stage(project_edit("Shine", "mod"), "sam", vec![], vec![]).unwrap();
+    s.stage(version_edit("shine", "0.1", "https://example.com/shine.jar", b"shine", vec![]), "sam", vec!["https://example.com/shine.jar".into()], vec![]).unwrap();
+    s.stage(edit_project(&s, "cozy", |p| p.project.description = "Warm.".into()), "sam", vec![], vec![]).unwrap();
+    let project = s.ops[0].id.clone();
+    let d = s.discard(&project, false).unwrap();
+    assert!(!d.done && d.removed.is_empty());
+    assert_eq!(d.dependents.iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["Add Shine 0.1"]);
+    assert_eq!(s.ops.len(), 3, "nothing discarded without the cascade");
+    let d = s.discard(&project, true).unwrap();
+    assert!(d.done);
+    assert_eq!(d.removed.iter().flat_map(|o| o.assets.clone()).collect::<Vec<_>>(), ["https://example.com/shine.jar"]);
+    assert_eq!(s.changes().iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["Edit Cozy"]);
+    assert!(!s.draft.projects.iter().any(|p| p.id() == "shine"));
+    // Deleting a project only the draft has drops everything staged for it.
+    s.stage(project_edit("Shine", "mod"), "sam", vec![], vec![]).unwrap();
+    s.stage(version_edit("shine", "0.1", "https://example.com/shine.jar", b"shine", vec![]), "sam", vec![], vec![]).unwrap();
+    s.stage(Edit::DeleteProject { id: "shine".into() }, "sam", vec![], vec![]).unwrap();
+    assert_eq!(s.changes().iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["Edit Cozy"]);
+}
+
+#[tokio::test]
+async fn rebasing_keeps_what_github_didnt_touch() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "four").await;
+    s.stage(edit_project(&s, "cozy", |p| p.project.description = "Mine.".into()), "sam", vec![], vec![]).unwrap();
+    s.stage(version_edit("glow", "2.0", "https://example.com/glow-2.0.jar", b"two", vec![]), "sam", vec![], vec![]).unwrap();
+    // Someone else edits Glow's details (not staged here) and Cozy's (staged here).
+    let mut o = Session::load(&gh, "sam/four", None).await.unwrap();
+    o.save(&gh, edit_project(&o, "glow", |p| p.project.description = "Theirs.".into()), &o.head.clone(), "sam").await.unwrap();
+    o.save(&gh, edit_project(&o, "cozy", |p| p.project.description = "Theirs too.".into()), &o.head.clone(), "sam").await.unwrap();
+    assert_eq!(s.commit_all(&gh, &s.head.clone(), None).await.unwrap_err().to_string(), CHANGED);
+    s.rebase(&gh).await.unwrap();
+    assert_eq!(s.head, o.head);
+    let c = s.changes();
+    let cozy = c.iter().find(|c| c.project.as_deref() == Some("cozy")).unwrap();
+    assert_eq!(cozy.conflict.as_ref().map(|c| (c.reason.as_str(), c.can_keep)), Some(("Changed on GitHub since you made this change.", true)));
+    assert!(c.iter().find(|c| c.kind == "version").unwrap().conflict.is_none());
+    let glow = s.draft.projects.iter().find(|p| p.id() == "glow").unwrap();
+    assert_eq!((glow.project.project.description.as_str(), glow.versions.len()), ("Theirs.", 2), "their edit and my version");
+    assert!(s.commit_all(&gh, &s.head.clone(), None).await.unwrap_err().to_string().contains("conflict"));
+    // Keep mine.
+    s.resolve(&cozy.id, true).unwrap();
+    assert!(s.changes().iter().all(|c| c.conflict.is_none()));
+    assert!(s.commit_all(&gh, &s.head.clone(), None).await.unwrap().saved);
+    assert_eq!(f.json("sam/four", "projects/cozy.json")["description"], "Mine.");
+    assert_eq!(f.json("sam/four", "projects/glow.json")["description"], "Theirs.");
+
+    // A project deleted on GitHub: keeping the edit can't work, taking theirs drops it.
+    s.stage(edit_project(&s, "cozy", |p| p.project.description = "Again.".into()), "sam", vec![], vec![]).unwrap();
+    let mut o = Session::load(&gh, "sam/four", None).await.unwrap();
+    o.save(&gh, Edit::DeleteProject { id: "cozy".into() }, &o.head.clone(), "sam").await.unwrap();
+    s.rebase(&gh).await.unwrap();
+    let id = s.ops[0].id.clone();
+    assert_eq!(s.changes()[0].conflict.as_ref().map(|c| c.reason.as_str()), Some("Deleted on GitHub since you made this change."));
+    s.resolve(&id, true).unwrap();
+    let c = s.changes()[0].conflict.clone().unwrap();
+    assert!(!c.can_keep && c.reason.contains("isn't in this source"), "{c:?}");
+    s.resolve(&id, false).unwrap();
+    assert!(s.ops.is_empty() && s.draft == s.base);
+}
+
+#[tokio::test]
+async fn a_new_id_github_took_is_a_conflict() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "five").await;
+    s.stage(project_edit("Shine", "mod"), "sam", vec![], vec![]).unwrap();
+    s.stage(version_edit("shine", "0.1", "https://example.com/shine.jar", b"shine", vec![]), "sam", vec![], vec![]).unwrap();
+    let mut o = Session::load(&gh, "sam/five", None).await.unwrap();
+    o.save(&gh, project_edit("Shine", "resourcepack"), &o.head.clone(), "sam").await.unwrap();
+    s.rebase(&gh).await.unwrap();
+    let c = s.changes();
+    assert_eq!(c[0].conflict.as_ref().map(|c| (c.reason.as_str(), c.can_keep)), Some(("GitHub already has a project with the id “shine”.", false)));
+    assert!(c[1].conflict.as_ref().is_some_and(|c| !c.can_keep), "its version waits on it");
+    // Never renamed: GitHub's project is what the draft shows.
+    assert_eq!(s.draft.projects.iter().filter(|p| p.id().starts_with("shine")).map(|p| p.project.project.project_type.as_str()).collect::<Vec<_>>(), ["resourcepack"]);
+}
+
+#[tokio::test]
+async fn commits_that_would_add_errors_are_refused() {
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "six").await;
+    let dep = format::Dependency { project_id: Some("cozy".into()), dependency_type: "required".into(), ..Default::default() };
+    assert!(s.stage(version_edit("glow", "2.0", "https://example.com/glow-2.0.jar", b"two", vec![dep]), "sam", vec![], vec![]).unwrap().staged);
+    // Cozy is deleted on GitHub: the version now needs a project that isn't there.
+    let mut o = Session::load(&gh, "sam/six", None).await.unwrap();
+    o.save(&gh, Edit::DeleteProject { id: "cozy".into() }, &o.head.clone(), "sam").await.unwrap();
+    s.rebase(&gh).await.unwrap();
+    assert!(s.changes()[0].conflict.is_none());
+    let head = s.head.clone();
+    let c = s.commit_all(&gh, &head, None).await.unwrap();
+    assert!(!c.saved && c.problems.iter().any(|p| p.message.contains("\"cozy\"")), "{c:?}");
+    assert_eq!(s.head, head);
+    assert_eq!(s.ops.len(), 1, "still there to fix");
+}
+
+#[test]
+fn drafts_are_kept_on_disk_with_their_icons() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut d = Draft { initialized: true, meta: meta("S"), projects: vec![] };
+    apply(&mut d, project_edit("Glow", "mod"), "2026-12-10T00:00:00Z", "me", "me/s").unwrap();
+    let base = d.clone();
+    let Edit::Project { project, .. } = project_edit("Shine", "mod") else { unreachable!() };
+    let mut ops = vec![];
+    let op = |id: &str, edit: Edit| DraftOp { id: id.into(), at: "2026-12-11T00:00:00Z".into(), edit, icon: Default::default(), message: String::new(), assets: vec![id.into()], assets_to_delete: vec![], base: None };
+    let mut shine = project.clone();
+    shine.project.id = "shine".into();
+    drafts::merge(&mut ops, op("a", Edit::Project { project: shine, is_new: true, icon: Box::new(IconChange::Set(png())) }));
+    let mut glow = base.projects[0].project.clone();
+    glow.project.description = "x".into();
+    drafts::merge(&mut ops, op("b", Edit::Project { project: glow, is_new: false, icon: Box::new(IconChange::Remove) }));
+    let file = DraftFile { repo: "Sam/Mods".into(), branch: "feature/new-icons".into(), files_repo: "sam/files".into(), base_head: "abc".into(), ops };
+    drafts::save_draft(dir.path(), &file).unwrap();
+    let path = drafts::draft_path(dir.path(), "sam/mods", "feature/new-icons");
+    assert_eq!(path, dir.path().join("sam__mods").join("feature%2Fnew-icons.json"));
+    assert!(dir.path().join("sam__mods/icons/a.png").exists());
+    let back = drafts::load_draft(dir.path(), "SAM/mods", "feature/new-icons").unwrap();
+    assert_eq!((back.files_repo.as_str(), back.base_head.as_str(), back.ops.len()), ("sam/files", "abc", 2));
+    assert!(matches!(&back.ops[0].edit, Edit::Project { icon, is_new: true, .. } if **icon == IconChange::Set(png())));
+    assert!(matches!(&back.ops[1].edit, Edit::Project { icon, .. } if **icon == IconChange::Remove));
+    assert_eq!(drafts::replay(&base, &back.ops, "me/s").0, drafts::replay(&base, &file.ops, "me/s").0);
+    assert_eq!(drafts::list_drafts(dir.path()), [drafts::DraftSummary { repo: "Sam/Mods".into(), branch: "feature/new-icons".into(), changes: 2 }]);
+    // Fewer ops: the gone op's icon goes; none: the file goes.
+    let mut less = back.clone();
+    less.ops.remove(0);
+    drafts::save_draft(dir.path(), &less).unwrap();
+    assert!(!dir.path().join("sam__mods/icons/a.png").exists());
+    less.ops.clear();
+    drafts::save_draft(dir.path(), &less).unwrap();
+    assert!(!path.exists() && drafts::load_draft(dir.path(), "sam/mods", "feature/new-icons").is_none());
+    assert!(drafts::list_drafts(dir.path()).is_empty());
+    // Branch names that differ only in case are different branches; a leading dot is encoded.
+    assert_ne!(drafts::draft_path(dir.path(), "a/b", "Main"), drafts::draft_path(dir.path(), "a/b", "main"));
+    assert_eq!(drafts::draft_path(dir.path(), "a/b", ".x").file_name().unwrap(), "%2Ex.json");
+}
+
+#[test]
+fn commit_messages_list_every_change() {
+    let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(drafts::commit_message(&m(&["Edit Glow"]), None), "Edit Glow");
+    assert_eq!(drafts::commit_message(&m(&["Edit Glow"]), Some("  ")), "Edit Glow");
+    assert_eq!(drafts::commit_message(&m(&["A", "B", "C"]), None), "A and 2 more\n\n- A\n- B\n- C");
+    assert_eq!(drafts::commit_message(&m(&["A", "B"]), Some("Big update")), "Big update\n\n- A\n- B");
+}
+
+// ---------- preview in Browse ----------
+
+/// Launcher types (which don't implement PartialEq) as JSON.
+fn js<T: Serialize>(v: &T) -> Value { serde_json::to_value(v).unwrap() }
+
+#[tokio::test]
+async fn the_preview_is_what_the_launcher_shows() {
+    use crate::content::custom::snapshot::Snapshot;
+    use crate::content::{Kind, SearchQuery, Source};
+    let f = Fake::start();
+    let gh = f.gh("good");
+    let mut s = started(&gh, "seven").await;
+    let r = s.save(&gh, edit_project(&s, "glow", |p| {
+        p.project.body = "# Glow\n\nOres that **glow**.".into();
+        p.project.source_url = Some("https://example.com/glow".into());
+        p.project.categories = vec!["decoration".into()];
+    }), &s.head.clone(), "sam").await.unwrap();
+    assert!(r.saved);
+    let Edit::Project { project, .. } = edit_project(&s, "cozy", |_| {}) else { unreachable!() };
+    s.save(&gh, Edit::Project { project, is_new: false, icon: Box::new(IconChange::Set(png())) }, &s.head.clone(), "sam").await.unwrap();
+
+    let url = format!("{}/sam/seven", f.base);
+    let loc = Location::parse(&url, None, Some(HostKind::Github)).unwrap();
+    let launcher = Snapshot::refresh(&Http::new(), &loc, None, "Src", None).await.unwrap();
+    let tool = snapshot_of(&s.draft);
+    let src = Source::Custom("preview".into());
+    for id in ["glow", "cozy"] {
+        assert_eq!(js(&launcher.project_page(&src, "Src", id).unwrap()), js(&tool.project_page(&src, "Src", id).unwrap()));
+        assert_eq!(js(&launcher.versions(&src, "p", id, None, Kind::Mod).unwrap()), js(&tool.versions(&src, "p", id, None, Kind::Mod).unwrap()));
+    }
+    let q = SearchQuery::new("", Kind::Mod);
+    assert_eq!(js(&launcher.search(&src, "p", &q).0), js(&tool.search(&src, "p", &q).0));
+    assert_eq!(launcher.problems, tool.problems);
+    assert!(tool.project_page(&src, "Src", "glow").unwrap().body.contains("**glow**"));
+    assert!(tool.project_page(&src, "Src", "cozy").unwrap().icon.unwrap().starts_with("data:image/png;base64,"));
+
+    // Staged changes show at once, through the launcher's own search.
+    s.stage(project_edit("Shine", "mod"), "sam", vec![], vec![]).unwrap();
+    let c = crate::content::Content::with_snapshot(Http::new(), "preview", "Src", "mint", "https://github.com/sam/seven", snapshot_of(&s.draft));
+    let found = c.search(&SearchQuery::new("shine", Kind::Mod)).await;
+    assert_eq!(found.hits.iter().map(|h| (h.source.key(), h.id.clone())).collect::<Vec<_>>(), [("custom:preview".to_string(), "shine".to_string())]);
+}

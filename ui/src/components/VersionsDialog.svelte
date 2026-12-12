@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalDialog } from "../lib/dialogKeys";
   import { kindIcon, openUrl, type FileRef, type Hit, type Instance, type Kind, type LoaderKind, type Source } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
   import { sourceName } from "../lib/sources.svelte";
@@ -29,9 +30,8 @@
   const startLoader = forInst ? (kind === "mod" && inst!.loader.kind !== "vanilla" ? inst!.loader.kind : null) : loader;
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="vd-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="vd-title" use:modalDialog={{ onescape: onclose }}>
   <div class="head">
     {#if hit.icon}<img src={hit.icon} alt="" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(kind)}></m3e-icon></span>{/if}
     <div class="titles">

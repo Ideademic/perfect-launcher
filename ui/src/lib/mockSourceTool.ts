@@ -2,12 +2,17 @@
 // releases, history) with the same edit rules as content/custom/publish.rs, so the tool can be
 // clicked through with `pnpm --dir ui dev` at /source-tool.html. Files picked or dropped in the
 // browser are real File objects, read here (hashes, fabric.mod.json, mods.toml, pack.mcmeta…).
-// From the console: __mockSourceChanged() pretends someone else committed (try saving after it).
-import type { DraftProject, FileInfo, GhCommit, GhRelease, GhRepo, SourceMetaDoc, SourceProblem, ToolEdit, ToolSource, VersionDoc } from "./api";
+// Edits are staged as unsaved changes (kept in localStorage per repository and branch, replayed on the repository
+// like content/custom/drafts.rs) and committed together. From the console: __mockSourceChanged() pretends someone
+// else edited the first project's summary on GitHub (save after it to see the rebase and a conflict).
+import type { DraftProject, FileInfo, FileRef, GhCommit, GhRelease, GhRepo, Hit, PendingChange, ProjectPage, SourceMetaDoc, SourceProblem, ToolConflict, ToolEdit, ToolSource, VersionDoc } from "./api";
 import { readZip } from "./mockZip";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+/** The seed's dates are fixed, so unsaved changes kept in localStorage still match it after a reload. */
+const SEEDED = Date.parse("2026-12-01T12:00:00Z");
+const seedDate = (daysAgo = 0) => new Date(SEEDED - daysAgo * 86400e3).toISOString().replace(/\.\d+Z$/, "Z");
 const sha = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 // ---------- files picked in the browser ----------
@@ -52,11 +57,11 @@ function repo(full: string, priv: boolean, description = "", admin = true): Repo
 const fileDoc = (url: string, filename: string, size: number) => ({ url, filename, primary: true, size, hashes: { sha1: "a".repeat(40), sha512: "b".repeat(128) } });
 function version(p: string, title: string, n: string, mc: string[], loaders: string[], url: string, filename: string, daysAgo: number, deps: VersionDoc["dependencies"] = []): VersionDoc {
   return { id: `${p}-${n}`, project_id: p, name: `${title} ${n}`, version_number: n, changelog: "", game_versions: mc, loaders, version_type: "release",
-    date_published: new Date(Date.now() - daysAgo * 86400e3).toISOString().replace(/\.\d+Z$/, "Z"), dependencies: deps, files: [fileDoc(url, filename, 48213)] };
+    date_published: seedDate(daysAgo), dependencies: deps, files: [fileDoc(url, filename, 48213)] };
 }
 function project(id: string, title: string, type: string, description: string, icon: string | null = null): DraftProject["project"] {
   return { id, slug: id, title, description, body: "", project_type: type, categories: [], loaders: [], game_versions: [], icon_url: icon, downloads: 0, author: "sam",
-    source_url: null, wiki_url: null, issues_url: null, published: now(), updated: now() };
+    source_url: null, wiki_url: null, issues_url: null, published: seedDate(30), updated: seedDate(9) };
 }
 function seed() {
   const files = repo("sam/mod-files", true, "Jars for Friends' Mods");
@@ -69,8 +74,8 @@ function seed() {
     projects: [
       { project: { ...project("glow", "Glow", "mod", "Ores that glow in the dark."), categories: ["decoration"], body: "# Glow\n\nOres **glow** in caves. Works with *Sodium*.\n\n- Configurable brightness\n- No lag" },
         versions: [version("glow", "Glow", "1.1.0", ["1.21.4"], ["fabric"], rel.assets[0].browser_download_url, "glow-1.1.0.jar", 9, [{ project_id: "P7dR8mSH", version_id: null, file_name: null, dependency_type: "required", source: "modrinth" }])],
-        date_modified: now(), icon: null, broken: null },
-      { project: project("cozy", "Cozy Textures", "resourcepack", "Warmer colors for everything."), versions: [], date_modified: now(), icon: null, broken: null },
+        date_modified: seedDate(9), icon: null, broken: null },
+      { project: project("cozy", "Cozy Textures", "resourcepack", "Warmer colors for everything."), versions: [], date_modified: seedDate(9), icon: null, broken: null },
     ],
   };
   for (const p of r.draft.projects) refresh(p);
@@ -81,7 +86,7 @@ function seed() {
   recent = [{ repo: "sam/friends-mods", files_repo: "sam/mod-files", branch: "main" }];
 }
 let recent: { repo: string; files_repo: string; branch: string }[] = [];
-let open: { repo: Repo; files: Repo } | null = null;
+let open: { repo: Repo; files: Repo; ops: Op[] } | null = null;
 
 const ghRepo = (r: Repo): GhRepo => ({ full_name: r.full, name: r.full.split("/")[1], private: r.private, description: r.description, default_branch: r.branch,
   html_url: `https://github.com/${r.full}`, permissions: { admin: r.admin, push: true, pull: true }, pushed_at: r.commits[0]?.date ?? null });
@@ -93,8 +98,9 @@ const parseRepo = (s: string) => {
 };
 function view(): ToolSource {
   const o = open!;
+  const { draft, changes } = replay(o.repo.draft, o.ops);
   return structuredClone({ repo: o.repo.full, branch: o.repo.branch, head: o.repo.head, private: o.repo.private, page: `https://github.com/${o.repo.full}`,
-    files_repo: o.files.full, draft: o.repo.draft, problems: [] });
+    files_repo: o.files.full, draft, problems: [], changes, conflicts: changes.filter((c) => c.conflict).length });
 }
 const needToken = () => { if (!token) throw "Paste a GitHub token first."; };
 
@@ -136,7 +142,7 @@ function check(d: Draft): SourceProblem[] {
   }
   return out;
 }
-function apply(d: Draft, e: ToolEdit, at: string, author: string): { message: string; project: string | null } {
+function apply(d: Draft, e: ToolEdit, at: string, author: string): { message: string; project: string | null; version?: string } {
   if (!d.initialized && e.kind !== "init") throw "Set this repository up as a source first.";
   const title = (p: DraftProject) => p.project.title || p.project.id;
   const proj = (id: string) => { const p = d.projects.find((x) => x.project.id === id); if (!p) throw "That project isn't in this source any more. Reload it."; return p; };
@@ -188,7 +194,7 @@ function apply(d: Draft, e: ToolEdit, at: string, author: string): { message: st
       }
       p.versions.sort((a, b) => b.date_published.localeCompare(a.date_published));
       p.date_modified = at; p.project.updated = at; refresh(p);
-      return { message, project: p.project.id };
+      return { message, project: p.project.id, version: v.id };
     }
     case "delete_version": {
       const p = proj(e.project_id);
@@ -196,12 +202,130 @@ function apply(d: Draft, e: ToolEdit, at: string, author: string): { message: st
       if (i < 0) throw "That version isn't in this project any more. Reload it.";
       const [v] = p.versions.splice(i, 1);
       p.date_modified = at; refresh(p);
-      return { message: `Delete ${title(p)} ${v.version_number}`, project: p.project.id };
+      return { message: `Delete ${title(p)} ${v.version_number}`, project: p.project.id, version: v.id };
     }
   }
 }
 
 seed();
+
+// ---------- unsaved changes (as content/custom/drafts.rs) ----------
+interface Op { id: string; at: string; edit: ToolEdit; iconPng: string | null; removeIcon: boolean; message: string; assets: string[]; assets_to_delete: string[]; base: string }
+const STORE = "pl-mock-source-drafts:";
+const storeKey = (r: Repo) => `${STORE}${r.full.toLowerCase()}|${r.branch}`;
+function loadOps(r: Repo): Op[] { try { return JSON.parse(localStorage.getItem(storeKey(r)) ?? "[]"); } catch { return []; } }
+function saveOps() {
+  if (!open) return;
+  if (open.ops.length) localStorage.setItem(storeKey(open.repo), JSON.stringify(open.ops)); else localStorage.removeItem(storeKey(open.repo));
+}
+const projectOf = (e: ToolEdit) => (e.kind === "project" ? e.project.id : e.kind === "delete_project" ? e.id : e.kind === "version" || e.kind === "delete_version" ? e.project_id : null);
+const versionOf = (e: ToolEdit) => (e.kind === "version" ? e.version.id : e.kind === "delete_version" ? e.version_id : null);
+const before = (e: ToolEdit) => (e.kind === "version" ? e.original_id ?? e.version.id : versionOf(e));
+/** What the op's target looks like in `d` (derived fields left out), to notice GitHub changing it. */
+function targetHash(e: ToolEdit, d: Draft): string {
+  if (e.kind === "init" || e.kind === "source") return d.initialized ? JSON.stringify(d.meta) : "-";
+  const p = d.projects.find((x) => x.project.id === projectOf(e));
+  if (!p) return "-";
+  if (e.kind === "project") return JSON.stringify({ ...p.project, game_versions: [], loaders: [], updated: "" });
+  if (e.kind === "delete_project") return JSON.stringify(p);
+  const v = p.versions.find((x) => x.id === before(e));
+  return v ? JSON.stringify(v) : "-";
+}
+function applyOp(d: Draft, o: Op) {
+  const r = apply(d, o.edit, o.at, "sam");
+  if (o.edit.kind === "project" && r.project) {
+    const p = d.projects.find((x) => x.project.id === r.project)!;
+    if (o.iconPng) { p.icon = `data:image/png;base64,${o.iconPng}`; p.project.icon_url = `icons/${p.project.id}.png`; }
+    else if (o.removeIcon) { p.icon = null; p.project.icon_url = null; }
+  }
+  return r;
+}
+function replay(base: Draft, ops: Op[]): { draft: Draft; changes: PendingChange[] } {
+  let d = structuredClone(base);
+  const blocked = new Set<string>();
+  const changes = ops.map((o): PendingChange => {
+    const e = o.edit;
+    const newProject = e.kind === "project" && e.is_new;
+    let conflict: ToolConflict | null = null;
+    let message = o.message;
+    const pid = projectOf(e);
+    if (pid && blocked.has(pid) && !newProject) conflict = { reason: "It belongs to a new project that can't be added.", can_keep: false };
+    else if (newProject && d.projects.some((x) => x.project.id === e.project.id)) conflict = { reason: `GitHub already has a project with the id “${e.project.id}”.`, can_keep: false };
+    else if (e.kind === "version" && !e.original_id && d.projects.find((x) => x.project.id === e.project_id)?.versions.some((v) => v.id === e.version.id)) conflict = { reason: `GitHub already has a version with the id “${e.version.id}”.`, can_keep: false };
+    else if (o.base !== targetHash(e, base)) conflict = { reason: targetHash(e, base) === "-" ? "Deleted on GitHub since you made this change." : "Changed on GitHub since you made this change.", can_keep: true };
+    else {
+      const t = structuredClone(d);
+      try { message = applyOp(t, o).message; d = t; } catch (err) { conflict = { reason: String(err), can_keep: false }; }
+    }
+    if (conflict && newProject) blocked.add(e.project.id);
+    const state = newProject || (e.kind === "version" && !e.original_id) || e.kind === "init" ? "new" : e.kind.startsWith("delete") ? "deleted" : "modified";
+    return { id: o.id, at: o.at, message, kind: e.kind, project: pid, version: versionOf(e), state, assets: o.assets, assets_to_delete: o.assets_to_delete, conflict };
+  });
+  return { draft: d, changes };
+}
+const sameVersion = (o: Op, p: string, v: string) => o.edit.kind === "version" && o.edit.project_id === p && o.edit.version.id === v;
+/** Merge `n` into the ops (a later edit replaces an earlier one; deleting drops what was staged for it). False: it cancelled out. */
+function merge(ops: Op[], n: Op): boolean {
+  const e = n.edit;
+  const take = (i: number) => { const o = ops[i]; n.base = o.base; n.assets = [...new Set([...o.assets, ...n.assets])]; n.assets_to_delete = [...new Set([...o.assets_to_delete, ...n.assets_to_delete])]; };
+  if (e.kind === "source") {
+    const i = ops.findIndex((o) => o.edit.kind === "source");
+    if (i >= 0) { take(i); ops[i] = n; return true; }
+  } else if (e.kind === "project" && !e.is_new) {
+    const i = ops.findIndex((o) => o.edit.kind === "project" && o.edit.project.id === e.project.id);
+    if (i >= 0) {
+      const o = ops[i];
+      if (o.edit.kind === "project") e.is_new = o.edit.is_new;
+      if (!n.iconPng && !n.removeIcon) { n.iconPng = o.iconPng; n.removeIcon = o.removeIcon; }
+      take(i); ops[i] = n; return true;
+    }
+  } else if (e.kind === "delete_project") {
+    const mine = ops.filter((o) => projectOf(o.edit) === e.id);
+    ops.splice(0, ops.length, ...ops.filter((o) => projectOf(o.edit) !== e.id));
+    if (mine.some((o) => o.edit.kind === "project" && o.edit.is_new)) return false;
+    const first = mine.find((o) => o.edit.kind === "project");
+    if (first) n.base = first.base;
+  } else if (e.kind === "version" && e.original_id) {
+    const i = ops.findIndex((o) => sameVersion(o, e.project_id, e.original_id!));
+    if (i >= 0) { const o = ops[i]; if (o.edit.kind === "version") e.original_id = o.edit.original_id; take(i); ops[i] = n; return true; }
+  } else if (e.kind === "delete_version") {
+    const earlier = ops.filter((o) => sameVersion(o, e.project_id, e.version_id));
+    ops.splice(0, ops.length, ...ops.filter((o) => !sameVersion(o, e.project_id, e.version_id)));
+    if (earlier.some((o) => o.edit.kind === "version" && !o.edit.original_id)) return false;
+    if (earlier[0]) n.base = earlier[0].base;
+  }
+  ops.push(n);
+  return true;
+}
+const urlsOf = (d: Draft) => new Set(d.projects.flatMap((p) => p.versions.flatMap((v) => v.files.map((f) => f.url))));
+function deleteAssets(urls: string[]): number {
+  let n = 0;
+  for (const r of [...repos.values()]) for (const rel of r.releases) {
+    const keep = rel.assets.filter((a) => !urls.includes(a.browser_download_url));
+    n += rel.assets.length - keep.length; rel.assets = keep;
+  }
+  return n;
+}
+
+// ---------- "Preview in Browse" (the launcher's Browse reading the draft) ----------
+const PREVIEW = "custom:preview";
+const kindOf = (t: string) => (t === "resourcepack" || t === "shader" || t === "modpack" || t === "datapack" ? t : "mod");
+function previewProjects(): DraftProject[] {
+  const { draft } = replay(open!.repo.draft, open!.ops);
+  // Projects with errors are left out, as the launcher does.
+  const bad = new Set(check(draft).filter((p) => p.level === "error").map((p) => p.file.replace(/^projects\//, "").split(/[/.]/)[0]));
+  return draft.projects.filter((p) => !p.broken && !bad.has(p.project.id));
+}
+const previewHit = (p: DraftProject): Hit => ({
+  source: PREVIEW, id: p.project.id, slug: p.project.slug, title: p.project.title, summary: p.project.description, author: p.project.author, icon: p.icon,
+  downloads: p.project.downloads, url: open!.repo.full ? `https://github.com/${open!.repo.full}` : "", others: [],
+  platform: p.project.platform === "horizon" ? "horizon" : "java", native: p.versions.some((v) => !!v.native),
+});
+const previewFile = (p: DraftProject, v: VersionDoc): FileRef => {
+  const f = v.files.find((x) => x.primary) ?? v.files[0];
+  return { source: PREVIEW, project_id: p.project.id, version_id: v.id, version_name: v.version_number || v.name, filename: f?.filename ?? "", url: f?.url ?? null,
+    sha1: f?.hashes.sha1 ?? null, size: f?.size ?? null, required_deps: [], page: "", published: v.date_published, game_versions: v.game_versions, loaders: v.loaders };
+};
 
 // ---------- reading files ----------
 const MC = ["1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6", "1.21.5", "1.21.4", "1.21.3", "1.21.2", "1.21.1", "1.21", "1.20.6", "1.20.5", "1.20.4", "1.20.3", "1.20.2", "1.20.1", "1.20", "1.19.4", "1.19.3", "1.19.2", "1.19.1", "1.19"];
@@ -309,7 +433,13 @@ async function inspect(path: string): Promise<FileInfo> {
 // ---------- the commands ----------
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toolHandlers(emit: (ev: string, p: unknown) => void): Record<string, (a: any) => unknown> {
-  (window as unknown as { __mockSourceChanged: () => void }).__mockSourceChanged = () => { if (open) commit(open.repo, "Edit from another computer"); };
+  // Someone else edits the first project's summary on GitHub: an unsaved edit of it conflicts after the rebase.
+  (window as unknown as { __mockSourceChanged: () => void }).__mockSourceChanged = () => {
+    if (!open) return;
+    const p = open.repo.draft.projects[0];
+    if (p) { p.project.description = `${p.project.description} (edited on GitHub)`; p.date_modified = now(); }
+    commit(open.repo, p ? `Edit ${p.project.title}` : "Edit from another computer");
+  };
   return {
     open_source_tool: () => { window.open(`${location.origin}/source-tool.html`, "source-tool", "width=1180,height=780"); },
     tool_account: () => (token ? structuredClone(account) : null),
@@ -329,11 +459,136 @@ export function toolHandlers(emit: (ev: string, p: unknown) => void): Record<str
       needToken(); await wait(500);
       const r = find(parseRepo(full));
       const f = filesRepo ? find(parseRepo(filesRepo)) : r;
-      open = { repo: r, files: f };
+      open = { repo: r, files: f, ops: loadOps(r) };
       recent = [{ repo: r.full, files_repo: f.full, branch: r.branch }, ...recent.filter((x) => x.repo !== r.full)].slice(0, 8);
       return view();
     },
     tool_reload: async () => { await wait(400); if (!open) throw "No source is open."; return view(); },
+    tool_rebase: async () => { await wait(400); if (!open) throw "No source is open."; return view(); },
+    tool_drafts: () => Object.keys(localStorage).filter((k) => k.startsWith(STORE)).map((k) => {
+      const [repo, branch] = k.slice(STORE.length).split("|");
+      const r = repos.get(repo);
+      return { repo: r?.full ?? repo, branch, changes: (JSON.parse(localStorage.getItem(k) ?? "[]") as Op[]).length };
+    }).filter((d) => d.changes > 0),
+    tool_changes: () => (open ? replay(open.repo.draft, open.ops).changes : []),
+    tool_stage: async ({ edit, iconPng, removeIcon, assets, deleteAssets: del }) => {
+      await wait(250);
+      if (!open) throw "No source is open.";
+      const { draft: cur } = replay(open.repo.draft, open.ops);
+      const before = new Set(check(cur).filter((p) => p.level === "error").map((p) => p.file + p.message));
+      const d = structuredClone(cur);
+      const e = structuredClone(edit) as ToolEdit;
+      const r = applyOp(d, { id: "", at: now(), edit: e, iconPng, removeIcon, message: "", assets: [], assets_to_delete: [], base: "" });
+      const fresh = check(d).filter((p) => p.level === "error" && !before.has(p.file + p.message));
+      if (fresh.length) return { staged: false, problems: fresh, message: r.message, project: r.project, source: view(), deleted: 0 };
+      if (e.kind === "project" && e.is_new && r.project) { e.project.id = r.project; e.project.author ||= "sam"; }
+      if (e.kind === "version" && !e.original_id && r.version) e.version.id = r.version;
+      const op: Op = { id: `${Date.now()}-${sha().slice(0, 8)}`, at: now(), edit: e, iconPng: iconPng ?? null, removeIcon: !!removeIcon, message: r.message,
+        assets: assets ?? [], assets_to_delete: [], base: targetHash(e, open.repo.draft) };
+      const kept = merge(open.ops, op);
+      const after = replay(open.repo.draft, open.ops).draft;
+      const published = urlsOf(open.repo.draft), drafted = urlsOf(after);
+      const later = (del ?? []).filter((u: string) => published.has(u));
+      const now_ = (del ?? []).filter((u: string) => !published.has(u) && !drafted.has(u));
+      if (kept && later.length) { const o = open.ops[open.ops.length - 1]; o.assets_to_delete = [...new Set([...o.assets_to_delete, ...later])]; }
+      saveOps();
+      return { staged: true, problems: check(after).filter((p) => p.level === "warning"), message: r.message, project: r.project, source: view(), deleted: deleteAssets(now_) };
+    },
+    tool_discard: async ({ id, deleteAssets: del, cascade }) => {
+      await wait(250);
+      if (!open) throw "No source is open.";
+      if (!open.ops.some((o) => o.id === id)) throw "That change isn't there any more.";
+      const failing = (ops: Op[]) => new Set(replay(open!.repo.draft, ops).changes.filter((c) => c.conflict).map((c) => c.id));
+      const already = failing(open.ops);
+      const gone = new Set([id]);
+      for (;;) {
+        const rest = open.ops.filter((o) => !gone.has(o.id));
+        const more = [...failing(rest)].filter((x) => !already.has(x));
+        if (!more.length) break;
+        more.forEach((x) => gone.add(x));
+      }
+      const dependents = replay(open.repo.draft, open.ops).changes.filter((c) => c.id !== id && gone.has(c.id));
+      if (dependents.length && !cascade) return { done: false, dependents, source: view(), deleted: 0 };
+      const removed = open.ops.filter((o) => gone.has(o.id));
+      open.ops = open.ops.filter((o) => !gone.has(o.id));
+      saveOps();
+      const used = new Set([...urlsOf(open.repo.draft), ...urlsOf(replay(open.repo.draft, open.ops).draft)]);
+      const deleted = del ? deleteAssets(removed.flatMap((o) => o.assets).filter((u) => !used.has(u))) : 0;
+      return { done: true, dependents, source: view(), deleted };
+    },
+    tool_resolve: async ({ id, keep }) => {
+      await wait(250);
+      if (!open) throw "No source is open.";
+      const o = open.ops.find((x) => x.id === id);
+      if (!o) throw "That change isn't there any more.";
+      if (keep) o.base = targetHash(o.edit, open.repo.draft);
+      else open.ops = open.ops.filter((x) => x.id !== id);
+      saveOps();
+      return view();
+    },
+    tool_commit: async ({ head, message }) => {
+      await wait(800);
+      if (!open) throw "No source is open.";
+      if (head !== open.repo.head) throw "SOURCE_CHANGED";
+      if (!open.ops.length) throw "There are no changes to save.";
+      const { draft, changes } = replay(open.repo.draft, open.ops);
+      if (changes.some((c) => c.conflict)) throw "Some changes conflict with what's on GitHub now. Keep yours or take GitHub's for each of them first.";
+      const beforeErr = new Set(check(open.repo.draft).filter((p) => p.level === "error").map((p) => p.file + p.message));
+      const fresh = check(draft).filter((p) => p.level === "error" && !beforeErr.has(p.file + p.message));
+      const title = message?.trim() || (changes.length > 1 ? `${changes[0].message} and ${changes.length - 1} more` : changes[0].message);
+      if (fresh.length) return { saved: false, problems: fresh, message: title, source: view(), deleted: 0, delete_error: null };
+      const used = urlsOf(draft);
+      const toDelete = [...new Set(open.ops.flatMap((o) => o.assets_to_delete))].filter((u) => !used.has(u));
+      const stamp = now();
+      for (const p of draft.projects) if (changes.some((c) => c.project === p.project.id)) p.date_modified = stamp;
+      open.repo.draft = draft;
+      commit(open.repo, changes.length > 1 ? `${title}\n\n${changes.map((c) => `- ${c.message}`).join("\n")}` : title);
+      open.ops = [];
+      saveOps();
+      return { saved: true, problems: check(draft).filter((p) => p.level === "warning"), message: title, source: view(), deleted: deleteAssets(toDelete), delete_error: null };
+    },
+    tool_preview_search: async ({ query }) => {
+      await wait(200);
+      if (!open) throw "No source is open.";
+      const words = String(query.text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = previewProjects().filter((p) => kindOf(p.project.project_type) === query.kind && (p.project.platform === "horizon" ? "horizon" : "java") === (query.platform ?? "java"))
+        .filter((p) => words.every((w) => `${p.project.title} ${p.project.slug} ${p.project.description} ${p.project.author}`.toLowerCase().includes(w)))
+        .map(previewHit);
+      return { hits: hits.slice(query.offset, query.offset + query.limit), total: hits.length, has_more: query.offset + query.limit < hits.length, notices: [] };
+    },
+    tool_preview_page: async ({ id }): Promise<ProjectPage> => {
+      await wait(200);
+      if (!open) throw "No source is open.";
+      const p = previewProjects().find((x) => x.project.id === id);
+      const name = open.repo.draft.meta.name;
+      if (!p) throw `${name} doesn't have this project any more.`;
+      const d = p.project;
+      const links = ([["source", d.source_url], ["issues", d.issues_url], ["wiki", d.wiki_url], ["discord", d.discord_url]] as const)
+        .filter(([, u]) => u && /^https:\/\//.test(u)).map(([kind, url]) => ({ kind, url: url! }));
+      return {
+        source: PREVIEW, id: d.id, slug: d.slug, title: d.title, summary: d.description, author: d.author, icon: p.icon, body: d.body, body_format: "markdown",
+        gallery: [], links, categories: d.categories.map((c) => c[0].toUpperCase() + c.slice(1).replace(/[-_]/g, " ")), downloads: d.downloads, followers: null,
+        published: d.published, updated: p.versions.map((v) => v.date_published).sort().pop() ?? d.updated,
+        license: d.license && (d.license.id || d.license.name) ? d.license : null, client_side: d.client_side ?? null, server_side: d.server_side ?? null, notices: [],
+      };
+    },
+    tool_preview_versions: async ({ query }) => {
+      await wait(200);
+      if (!open) throw "No source is open.";
+      const p = previewProjects().find((x) => x.project.id === query.refs[0]?.id);
+      const every = (p?.versions ?? []).map((v) => previewFile(p!, v)).sort((a, b) => b.published.localeCompare(a.published));
+      const l = query.loader;
+      const matching = every.filter((f) => (!query.minecraft || f.game_versions.includes(query.minecraft)) && (!l || !f.loaders.length || f.loaders.includes(l) || (l === "quilt" && f.loaders.includes("fabric"))));
+      const { page, per_page } = query;
+      return { versions: matching.slice(page * per_page, (page + 1) * per_page), page, per_page, total: matching.length, total_exact: true,
+        has_more: (page + 1) * per_page < matching.length, notices: p ? [] : [`${open.repo.draft.meta.name}: This project isn't in the source.`],
+        game_versions: [...new Set(every.flatMap((f) => f.game_versions))], loaders: [...new Set(every.flatMap((f) => f.loaders))], options_complete: true };
+    },
+    tool_preview_changelog: async ({ project: pid, version }) => {
+      await wait(150);
+      const v = previewProjects().find((x) => x.project.id === pid)?.versions.find((x) => x.id === version);
+      return v?.changelog.trim() ? { text: v.changelog, format: "markdown" } : null;
+    },
     tool_set_files_repo: async ({ filesRepo }) => { if (!open) throw "No source is open."; open.files = filesRepo ? find(parseRepo(filesRepo)) : open.repo; recent[0] = { ...recent[0], files_repo: open.files.full }; return view(); },
     tool_create_repo: async ({ owner, name, private: priv, meta }) => {
       needToken(); await wait(900);
@@ -343,22 +598,18 @@ export function toolHandlers(emit: (ev: string, p: unknown) => void): Record<str
       const r = repo(full, priv, meta.description);
       apply(r.draft, { kind: "init", meta }, now(), "sam");
       commit(r, `Set up ${r.draft.meta.name} as a Perfect Launcher source`);
-      open = { repo: r, files: r };
+      open = { repo: r, files: r, ops: [] };
       recent.unshift({ repo: full, files_repo: full, branch: "main" });
       return view();
     },
+    // One edit committed right away (setting a repository up).
     tool_save: async ({ edit, head, iconPng, removeIcon }) => {
       await wait(700);
       if (!open) throw "No source is open.";
       if (head !== open.repo.head) throw "SOURCE_CHANGED";
       const before = new Set(check(open.repo.draft).filter((p) => p.level === "error").map((p) => p.file + p.message));
       const d = structuredClone(open.repo.draft);
-      const r = apply(d, edit, now(), "sam");
-      if (edit.kind === "project" && r.project) {
-        const p = d.projects.find((x) => x.project.id === r.project)!;
-        if (iconPng) { p.icon = `data:image/png;base64,${iconPng}`; p.project.icon_url = `icons/${p.project.id}.png`; }
-        else if (removeIcon) { p.icon = null; p.project.icon_url = null; }
-      }
+      const r = applyOp(d, { id: "", at: now(), edit, iconPng, removeIcon, message: "", assets: [], assets_to_delete: [], base: "" });
       const after = check(d);
       const fresh = after.filter((p) => p.level === "error" && !before.has(p.file + p.message));
       if (fresh.length) return { saved: false, problems: fresh, message: r.message, project: r.project, source: view() };
@@ -393,15 +644,7 @@ export function toolHandlers(emit: (ev: string, p: unknown) => void): Record<str
       }
       return out;
     },
-    tool_delete_assets: async ({ urls }) => {
-      await wait(300);
-      let n = 0;
-      for (const r of [...repos.values()]) for (const rel of r.releases) {
-        const keep = rel.assets.filter((a) => !urls.includes(a.browser_download_url));
-        n += rel.assets.length - keep.length; rel.assets = keep;
-      }
-      return n;
-    },
+    tool_delete_assets: async ({ urls }) => { await wait(300); return deleteAssets(urls); },
     tool_inspect_files: async ({ paths }) => Promise.all((paths as string[]).map(inspect)),
     tool_preview: async ({ readKey }) => {
       await wait(900);

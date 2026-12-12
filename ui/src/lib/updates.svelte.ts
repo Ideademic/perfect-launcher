@@ -4,6 +4,7 @@ import { api, inTauri, listen } from "./api";
 const mockUpdate = () => import("./mock").then((m) => m.mockUpdate);
 import { app, toast } from "./state.svelte";
 import { t } from "./i18n/index.svelte";
+import { notify } from "./inbox.svelte";
 import type { Update } from "@tauri-apps/plugin-updater";
 
 export const updater = $state({
@@ -92,6 +93,7 @@ export async function updateAndRestart() {
     } catch (e) {
       updater.phase = "idle";
       toast(t("updates.downloadFailed", { error: String(e) }), true);
+      notify(null, "app-update-failed", "updates", { error: String(e) }, { failed: true, background: true });
       return;
     }
   }
@@ -118,6 +120,7 @@ async function installAndRestart() {
   } catch (e) {
     updater.phase = "idle";
     toast(t("updates.installFailed", { error: String(e) }), true);
+    notify(null, "app-update-failed", "updates", { error: String(e) }, { failed: true, background: true });
   }
 }
 

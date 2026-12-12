@@ -147,7 +147,11 @@ fn send_later(sh: &Sharing, to: String, msg: Message) {
 pub struct Identity { username: String, npub: String, pubkey: String }
 
 #[derive(Serialize)]
-pub struct FriendInfo { pubkey: String, npub: String, username: Option<String>, mutual: bool, added: i64 }
+pub struct FriendInfo { pubkey: String, npub: String, username: Option<String>, mutual: bool, added: i64, mutual_at: Option<i64> }
+
+/// Someone who added this person but isn't a friend here yet.
+#[derive(Serialize)]
+pub struct RequestInfo { pubkey: String, npub: String, username: String, at: i64 }
 
 #[derive(Serialize)]
 pub struct IncomingInfo {
@@ -165,6 +169,8 @@ pub struct IncomingInfo {
     update: UpdateState,
     changes: Option<Changes>,
     received_at: i64,
+    /// When the friend stopped sharing it.
+    revoked_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -177,13 +183,15 @@ pub struct Overview {
     friends: Vec<FriendInfo>,
     /// Packs friends shared: pending ones (shown grayed in the Library) and installed ones (update badges).
     incoming: Vec<IncomingInfo>,
+    /// Friend requests: people who added this person (Add or Ignore).
+    requests: Vec<RequestInfo>,
 }
 
 fn incoming_info(s: &State, i: &InShare) -> IncomingInfo {
     IncomingInfo {
         share_id: i.share_id.clone(), from: i.from.clone(), from_name: s.name_of(&i.from), name: i.offer.name.clone(), version: i.offer.version,
         minecraft: i.offer.minecraft.clone(), loader: i.offer.loader.clone(), size: i.offer.blob.size, status: i.status, instance: i.instance.clone(),
-        installed: i.installed, update: i.update_state(), changes: i.offer.changes.clone(), received_at: i.received_at,
+        installed: i.installed, update: i.update_state(), changes: i.offer.changes.clone(), received_at: i.received_at, revoked_at: i.revoked_at,
     }
 }
 
@@ -208,9 +216,12 @@ pub async fn sharing_overview(sh: TState<'_, Sharing>, st: TState<'_, Arc<AppSta
         onboarding: !s.onboarded && s.pubkey.is_none(),
         connected, relays,
         friends: s.friends.iter().map(|f| FriendInfo {
-            pubkey: f.pubkey.clone(), npub: parse_pubkey(&f.pubkey).map(|p| npub(&p)).unwrap_or_default(), username: f.username.clone(), mutual: f.mutual, added: f.added,
+            pubkey: f.pubkey.clone(), npub: parse_pubkey(&f.pubkey).map(|p| npub(&p)).unwrap_or_default(), username: f.username.clone(), mutual: f.mutual, added: f.added, mutual_at: f.mutual_at,
         }).collect(),
         incoming: s.incoming.iter().filter(|i| i.status != InStatus::Declined).map(|i| incoming_info(s, i)).collect(),
+        requests: s.requests.iter().rev().map(|r| RequestInfo {
+            pubkey: r.pubkey.clone(), npub: parse_pubkey(&r.pubkey).map(|p| npub(&p)).unwrap_or_default(), username: r.username.clone(), at: r.at,
+        }).collect(),
     }))
 }
 
@@ -303,9 +314,11 @@ fn set_identity(s: &mut State, pk: String) {
 pub async fn sharing_add_friend(app: AppHandle, sh: TState<'_, Sharing>, st: TState<'_, Arc<AppState>>, key: String) -> Res<()> {
     let pk = parse_pubkey(&key).ok_or("That isn't a friend key. Ask them for theirs: it starts with npub1.")?.to_hex();
     if sh.keys().is_some_and(|k| k.public_key().to_hex() == pk) { return Err("That's your own key. Paste your friend's key instead.".into()); }
-    if !sh.with(&st.paths, |s| s.add_friend(&pk, now())) { return Err("They're already in your friends.".into()); }
+    // Adding someone who sent a friend request makes it mutual at once: our hello answers theirs.
+    let added = sh.with(&st.paths, |s| s.add_friend(&pk, now()).then(|| s.friend(&pk).is_some_and(|f| f.mutual)));
+    let Some(ack) = added else { return Err("They're already in your friends.".into()) };
     let name = sh.read(&st.paths, |s| s.username.clone().unwrap_or_default());
-    send_later(&sh, pk, Message::new(Body::Hello { username: name, ack: false }));
+    send_later(&sh, pk, Message::new(Body::Hello { username: name, ack }));
     changed(&app);
     Ok(())
 }
@@ -314,10 +327,17 @@ pub async fn sharing_add_friend(app: AppHandle, sh: TState<'_, Sharing>, st: TSt
 pub fn sharing_remove_friend(app: AppHandle, sh: TState<'_, Sharing>, st: TState<'_, Arc<AppState>>, pubkey: String) {
     let shares: Vec<String> = sh.with(&st.paths, |s| {
         let ids = s.outgoing.iter().filter(|o| o.recipients.iter().any(|r| r.pubkey == pubkey)).map(|o| o.share_id.clone()).collect();
-        s.remove_friend(&pubkey);
+        s.remove_friend(&pubkey, now());
         ids
     });
     for share_id in shares { send_later(&sh, pubkey.clone(), Message::new(Body::Revoke { share_id })); }
+    changed(&app);
+}
+
+/// Ignore a friend request: it goes away, and that key's hellos stay silent (adding them by key still works).
+#[tauri::command]
+pub fn sharing_ignore_request(app: AppHandle, sh: TState<'_, Sharing>, st: TState<'_, Arc<AppState>>, pubkey: String) {
+    sh.with(&st.paths, |s| s.ignore_request(&pubkey));
     changed(&app);
 }
 

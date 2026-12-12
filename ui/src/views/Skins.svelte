@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
+  import { isSubmitEnter, modalDialog } from "../lib/dialogKeys";
   // Skins & capes of the active account. Every change starts from the live profile:
   // it's fetched when the view opens or the account changes, and again by the backend
   // right before applying anything.
@@ -11,6 +11,7 @@
   import SkinViewer from "../components/SkinViewer.svelte";
   import SkinFront from "../components/SkinFront.svelte";
   import { formatDate, t } from "../lib/i18n/index.svelte";
+  import { looks } from "../lib/a11yPrefs.svelte";
 
   let account = $derived(app.accounts.accounts.find((a) => a.uuid === app.accounts.active) ?? null);
 
@@ -19,7 +20,9 @@
   let error = $state<string | null>(null);
   /** What's being changed right now; all change controls are disabled meanwhile. */
   let busy = $state<string | null>(null);
-  let animation = $state<"idle" | "walk">("idle");
+  const reduced = $derived(looks(app.settings).motion === "reduced");
+  // With reduced motion the model starts standing still; Idle and Walk still play when picked.
+  let animation = $state<"idle" | "walk" | "none">(looks(app.settings).motion === "reduced" ? "none" : "idle");
   /** Hover previews on the 3D model. `cape: null` previews no cape. */
   let hoverSkin = $state<{ data: string; variant: SkinVariant } | null>(null);
   let hoverCape = $state<{ data: string | null } | null>(null);
@@ -176,7 +179,7 @@
       <section class="stage">
         <div class="model" class:dim={loading || !!busy}>
           {#if shownSkin?.data}
-            <SkinViewer bind:this={viewer} skin={shownSkin.data} variant={shownSkin.variant} cape={shownCape} back={!!hoverCape} {animation} width={300} height={400} />
+            <SkinViewer bind:this={viewer} skin={shownSkin.data} variant={shownSkin.variant} cape={shownCape} back={!!hoverCape} {animation} {reduced} width={300} height={400} />
           {:else}
             <div class="noskin">{loading ? "" : t("skins.noSkin")}</div>
           {/if}
@@ -186,7 +189,7 @@
           {#if previewing && !busy}<span class="badge">{t("skins.preview")}</span>{/if}
         </div>
         <div class="stage-controls">
-          <Choice label={t("skins.animation")} options={[{ value: "idle", label: t("skins.idle") }, { value: "walk", label: t("skins.walk") }]} bind:value={animation} />
+          <Choice label={t("skins.animation")} options={[{ value: "none", label: t("skins.still") }, { value: "idle", label: t("skins.idle") }, { value: "walk", label: t("skins.walk") }]} bind:value={animation} />
           <m3e-icon-button aria-label={t("skins.resetCamera")} title={t("skins.resetCamera")} onclick={() => viewer?.resetView()}><m3e-icon variant="rounded" name="center_focus_strong"></m3e-icon></m3e-icon-button>
         </div>
         {#if data?.skin}
@@ -323,13 +326,10 @@
   {/if}
 </div>
 
-<svelte:window onkeydown={(e) => {
-  if (e.key === "Escape") { renaming = null; deleting = null; }
-  else if (deleting && isSubmitEnter(e)) { e.preventDefault(); remove(); }
-}} />
 {#if renaming || deleting}
   <div class="scrim" onclick={() => { renaming = null; deleting = null; }} role="presentation"></div>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="skin-dlg" use:focusFirst>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="skin-dlg"
+       use:modalDialog={{ onescape: () => { renaming = null; deleting = null; }, onkey: (e) => { if (deleting && isSubmitEnter(e)) { e.preventDefault(); remove(); } } }}>
     {#if renaming}
       <h2 id="skin-dlg">{t("skins.renameTitle")}</h2>
       <form onsubmit={(e) => { e.preventDefault(); rename(); }}>

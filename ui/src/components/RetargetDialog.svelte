@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { enterPressesPrimary } from "../lib/dialogKeys";
+  import { enterPressesPrimary, modalDialog } from "../lib/dialogKeys";
   // Change an instance's Minecraft version, loader and loader version, and
   // move its content along: pick a target, check what happens to each item, apply.
   import { onDestroy, onMount, untrack } from "svelte";
@@ -7,6 +7,7 @@
     type RetargetPlan, type RetargetProgress, type RetargetResult, type VersionItem } from "../lib/api";
   import { app, refreshInstances, toast } from "../lib/state.svelte";
   import { t } from "../lib/i18n/index.svelte";
+  import { notify, startTask } from "../lib/inbox.svelte";
   import Choice from "./Choice.svelte";
   import Field from "./Field.svelte";
 
@@ -112,11 +113,17 @@
 
   async function applyPlan() {
     step = "applying"; progress = null;
+    const task = startTask();
+    const target = `${kind === "vanilla" ? "Minecraft" : loaderLabel[kind]} ${minecraft}`;
     try {
       result = await api.retargetApply(instance.id, minecraft, loader(), { copy: copy === "copy", remove_incompatible: incompatible === "remove" });
       await refreshInstances();
       step = "done";
-    } catch (e) { toast(String(e), true); step = "plan"; }
+      notify(task, "retargeted", "downloads", { name: result.instance.name, target, instance: result.instance.id });
+    } catch (e) {
+      toast(String(e), true); step = "plan";
+      notify(task, "retarget-failed", "problems", { name: instance.name, error: String(e), instance: instance.id }, { failed: true });
+    }
   }
   function finish() {
     if (result) app.selected = result.instance.id;
@@ -125,9 +132,8 @@
   let busy = $derived(step === "checking" || step === "applying");
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") { !busy && (step === "done" ? finish() : onclose()); } else enterPressesPrimary(e, "rt-title"); }} />
 <div class="scrim" onclick={() => !busy && (step === "done" ? finish() : onclose())} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rt-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rt-title" use:modalDialog={{ onescape: () => !busy && (step === "done" ? finish() : onclose()), onkey: (e) => enterPressesPrimary(e, "rt-title") }}>
   <h2 id="rt-title">{step === "done" ? t("retarget.titleDone") : t("retarget.title")}</h2>
 
   {#if step === "pick" || step === "checking"}
@@ -298,8 +304,6 @@
   .section.err { color: var(--md-sys-color-error); }
   .links { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px; }
   .working { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; }
-  .spin { animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes fade { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } }
 </style>

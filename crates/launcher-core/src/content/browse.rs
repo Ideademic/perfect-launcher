@@ -31,12 +31,28 @@ fn remember<T>(store: &Store<T>, key: String, v: T) {
     if m.len() > 5000 { m.clear(); }
     m.insert(key, (Instant::now(), v));
 }
+/// [`remember`] for big values: at most `cap` entries; expired ones go first, then the oldest.
+fn remember_capped<T>(store: &Store<T>, key: String, v: T, cap: usize, ttl: Duration) {
+    let mut m = store.lock().unwrap();
+    if !m.contains_key(&key) && m.len() >= cap {
+        m.retain(|_, (t, _)| t.elapsed() < ttl);
+        while m.len() >= cap {
+            let Some(oldest) = m.iter().min_by_key(|(_, (t, _))| *t).map(|(k, _)| k.clone()) else { break };
+            m.remove(&oldest);
+        }
+    }
+    m.insert(key, (Instant::now(), v));
+}
 
 fn categories_store() -> &'static Store<Vec<Category>> { static S: OnceLock<Store<Vec<Category>>> = OnceLock::new(); S.get_or_init(Default::default) }
 fn counterpart_store() -> &'static Store<Option<Hit>> { static S: OnceLock<Store<Option<Hit>>> = OnceLock::new(); S.get_or_init(Default::default) }
+fn page_store() -> &'static Store<ProjectPage> { static S: OnceLock<Store<ProjectPage>> = OnceLock::new(); S.get_or_init(Default::default) }
 
 const CATEGORIES_TTL: Duration = Duration::from_secs(6 * 3600);
 const COUNTERPART_TTL: Duration = Duration::from_secs(3600);
+/// Project pages (one per source, kind and project), so switching a page's source tabs is instant.
+const PAGE_TTL: Duration = Duration::from_secs(600);
+const PAGE_CAP: usize = 100;
 /// How long a search waits for other-source lookups before showing what it has.
 const ENRICH_BUDGET: Duration = Duration::from_millis(3500);
 
@@ -136,6 +152,15 @@ pub fn attach_counterparts(mut hits: Vec<Hit>, found: Vec<Hit>, order: &[Source]
     hits
 }
 
+/// The order a project page tries `refs` in: the configured source priority
+/// (`order`, enabled sources highest first; others after, in the order given).
+/// Modrinth and CurseForge are equal citizens, so neither goes first on its own.
+pub fn page_order<'a>(refs: &'a [ProjectRef], order: &[Source]) -> Vec<&'a ProjectRef> {
+    let mut v: Vec<&ProjectRef> = refs.iter().collect();
+    v.sort_by_key(|r| order.iter().position(|o| *o == r.source).unwrap_or(usize::MAX));
+    v
+}
+
 impl Content {
     /// Look up hits that are on only some sources on the other enabled ones
     /// (by slug), so a project shows every source it's on whatever page it
@@ -150,6 +175,28 @@ impl Content {
         }));
         let found = tokio::time::timeout(ENRICH_BUDGET, lookups).await.map(|v| v.into_iter().flatten().collect()).unwrap_or_default();
         attach_counterparts(hits, found, &self.order)
+    }
+
+    /// Look mod ids up as project slugs (also with `_` as `-`) on the enabled Java sources, in
+    /// priority order: the first source with a matching slug wins. Ids not found are left out.
+    pub async fn find_by_slugs(&self, ids: &[String], kind: Kind) -> Vec<(String, Hit)> {
+        let variants = |id: &str| -> Vec<String> {
+            let mut v = vec![id.to_lowercase(), id.to_lowercase().replace('_', "-")];
+            v.dedup();
+            v
+        };
+        let mut found: Vec<(String, Hit)> = vec![];
+        for target in self.order.iter().filter(|t| t.serves(Platform::Java) && **t != Source::Horizon) {
+            let left: Vec<&String> = ids.iter().filter(|id| !found.iter().any(|(f, _)| f == *id)).collect();
+            if left.is_empty() { break; }
+            let slugs: Vec<String> = left.iter().flat_map(|id| variants(id)).collect();
+            let hits = self.counterparts(target, slugs, kind).await;
+            for id in left {
+                let v = variants(id);
+                if let Some(h) = hits.iter().find(|h| v.iter().any(|s| h.slug.eq_ignore_ascii_case(s))) { found.push((id.clone(), h.clone())); }
+            }
+        }
+        found
     }
 
     /// Projects of `kind` on `target` with these slugs (cached, including misses).
@@ -234,18 +281,26 @@ impl Content {
 
     // ---------- project pages ----------
 
-    /// A project's page from the first of `refs` that can give one: Modrinth
-    /// first, then CurseForge, then custom sources in priority order.
+    /// A project's page from the first of `refs` that can give one, in the
+    /// configured source priority (see [`page_order`]); one ref means that
+    /// source only (the project page's source tabs). Pages are cached for a
+    /// while; failures aren't.
     pub async fn project_page(&self, refs: &[ProjectRef], kind: Kind) -> Result<ProjectPage> {
-        let mut refs: Vec<&ProjectRef> = refs.iter().collect();
-        refs.sort_by_key(|r| match r.source { Source::Modrinth => 0, Source::CurseForge => 1, _ => 2 + self.priority(&r.source).min(1000) });
         let mut errors = vec![];
-        for r in refs {
-            let page = match &r.source {
-                Source::Modrinth => modrinth_page(&self.http, &r.id, kind).await,
-                Source::CurseForge => match self.cf() { Ok(cf) => cf.page(&r.id).await, Err(e) => Err(e) },
-                Source::Custom(id) => self.custom_project_page(&r.source, id, &r.id).await,
-                Source::Horizon => self.horizon_project_page(&r.id).await,
+        for r in page_order(refs, &self.order) {
+            let key = format!("{}|{kind:?}|{}", r.source.key(), r.id);
+            let page = match cached(page_store(), &key, PAGE_TTL) {
+                Some(p) => Ok(p),
+                None => {
+                    let p = match &r.source {
+                        Source::Modrinth => modrinth_page(&self.http, &r.id, kind).await,
+                        Source::CurseForge => match self.cf() { Ok(cf) => cf.page(&r.id).await, Err(e) => Err(e) },
+                        Source::Custom(id) => self.custom_project_page(&r.source, id, &r.id).await,
+                        Source::Horizon => self.horizon_project_page(&r.id).await,
+                    };
+                    if let Ok(p) = &p { remember_capped(page_store(), key, p.clone(), PAGE_CAP, PAGE_TTL); }
+                    p
+                }
             };
             match page {
                 Ok(mut p) => { p.notices = errors; return Ok(p); }
@@ -256,24 +311,7 @@ impl Content {
     }
 
     async fn custom_project_page(&self, source: &Source, id: &str, project: &str) -> Result<ProjectPage> {
-        let snap = self.snapshot(id).await?;
-        let e = snap.entry_of(project).ok_or_else(|| Error::Other(format!("{} doesn't have this project any more.", self.name_of(source))))?;
-        let p = &e.project;
-        let mut links = vec![];
-        let https = |u: &Option<String>| u.clone().filter(|u| u.starts_with("https://"));
-        if let Some(u) = https(&p.source_url) { links.push(Link { kind: "source".into(), url: u }); }
-        if let Some(u) = https(&p.issues_url) { links.push(Link { kind: "issues".into(), url: u }); }
-        if let Some(u) = https(&p.wiki_url) { links.push(Link { kind: "wiki".into(), url: u }); }
-        if let Some(u) = https(&p.discord_url) { links.push(Link { kind: "discord".into(), url: u }); }
-        let updated = e.versions.iter().map(|v| v.date_published.as_str()).max().unwrap_or(p.updated.as_str()).to_string();
-        Ok(ProjectPage {
-            source: source.clone(), id: p.id.clone(), slug: p.slug.clone(), title: p.title.clone(), summary: p.description.clone(),
-            author: p.author.clone(), icon: snap.icon_of(&p.id), body: p.body.clone(), body_format: "markdown".into(), gallery: vec![], links,
-            categories: p.categories.iter().map(|c| pretty_tag(c)).collect(), downloads: p.downloads, followers: None,
-            published: p.published.clone(), updated,
-            license: p.license.as_ref().filter(|l| !l.id.is_empty() || !l.name.is_empty()).map(|l| License { id: l.id.clone(), name: l.name.clone(), url: l.url.clone() }),
-            client_side: p.client_side.clone(), server_side: p.server_side.clone(), notices: vec![],
-        })
+        self.snapshot(id).await?.project_page(source, &self.name_of(source), project)
     }
 
     async fn horizon_project_page(&self, project: &str) -> Result<ProjectPage> {
@@ -726,6 +764,36 @@ mod tests {
         ];
         let kept: Vec<String> = newest_per_target(vs).into_iter().map(|f| f.version_id).collect();
         assert_eq!(kept, ["a", "c", "e"]);
+    }
+
+    #[test]
+    fn pages_follow_the_source_priority() {
+        let fr = Source::Custom("friends".into());
+        let r = |s: &Source, id: &str| ProjectRef { source: s.clone(), id: id.into() };
+        let refs = [r(&MR, "a"), r(&fr, "b"), r(&CF, "c")];
+        let ids = |order: &[Source]| page_order(&refs, order).into_iter().map(|r| r.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids(&[MR, CF, fr.clone()]), ["a", "c", "b"]);
+        // CurseForge first in Settings: its page comes first, not Modrinth's.
+        assert_eq!(ids(&[CF, MR, fr.clone()]), ["c", "a", "b"]);
+        assert_eq!(ids(&[fr.clone(), CF, MR]), ["b", "c", "a"]);
+        // Sources that aren't enabled go last, in the order given.
+        assert_eq!(ids(&[CF]), ["c", "a", "b"]);
+        assert!(page_order(&[], &[MR]).is_empty());
+    }
+
+    #[test]
+    fn capped_store_drops_the_oldest() {
+        let store: Store<u32> = Default::default();
+        let ttl = Duration::from_secs(60);
+        for n in 0..5 { remember_capped(&store, format!("k{n}"), n, 3, ttl); std::thread::sleep(Duration::from_millis(2)); }
+        let m = store.lock().unwrap();
+        assert_eq!(m.len(), 3);
+        assert!(m.contains_key("k2") && m.contains_key("k3") && m.contains_key("k4"));
+        drop(m);
+        // Replacing a key that's there doesn't evict anything.
+        remember_capped(&store, "k4".into(), 40, 3, ttl);
+        assert_eq!(store.lock().unwrap().len(), 3);
+        assert_eq!(cached(&store, "k4", ttl), Some(40));
     }
 
     #[test]

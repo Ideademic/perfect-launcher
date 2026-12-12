@@ -8,6 +8,7 @@
   import { app, launch, toast } from "../lib/state.svelte";
   import Modal from "./Modal.svelte";
   import { formatBytes, formatDuration, t } from "../lib/i18n/index.svelte";
+  import { notify, startTask } from "../lib/inbox.svelte";
 
   let { id, rebuild = false }: { id: string; rebuild?: boolean } = $props();
   const inst = $derived(app.instances.find((i) => i.id === id));
@@ -53,9 +54,12 @@
     building = true;
     stopping = false;
     started = Date.now();
+    const task = startTask();
+    const name = inst?.name ?? instance;
     try {
       await api.nativeConsent(instance, consent);
       await api.nativeBuild(instance, rebuild);
+      notify(task, "native-built", "downloads", { name, instance });
       app.progress[instance] = undefined;
       building = false;
       app.nativeBuild = null;
@@ -68,6 +72,7 @@
       const java = parseNeedsJava(instance, e);
       if (java) { building = false; app.progress[instance] = undefined; app.nativeBuild = null; app.needsJava = java; return; }
       error = String(e) === NEEDS_NATIVE_CONSENT ? t("horizon.consentNeeded") : String(e);
+      if (!stopping) notify(task, "native-failed", "problems", { name, error, instance }, { failed: true });
     }
     app.progress[id] = undefined;
     building = false;

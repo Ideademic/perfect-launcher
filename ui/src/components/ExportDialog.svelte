@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { enterPressesPrimary } from "../lib/dialogKeys";
+  import { enterPressesPrimary, modalDialog } from "../lib/dialogKeys";
   import { renderInstanceIcon } from "../lib/iconRender";
   import { parseIcon } from "../lib/icons";
   import { onMount } from "svelte";
@@ -80,9 +80,8 @@
   function close() { onclose(); }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") { step !== "working" && close(); } else enterPressesPrimary(e, "ex-title"); }} />
 <div class="scrim" onclick={() => step !== "working" && close()} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ex-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ex-title" use:modalDialog={{ onescape: () => step !== "working" && close(), onkey: (e) => enterPressesPrimary(e, "ex-title") }}>
   <h2 id="ex-title">{t("export.titleMrpack")}</h2>
 
   {#if step === "loading"}

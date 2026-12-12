@@ -5,13 +5,23 @@
 //! The GitHub token is kept in the OS keychain (its own entry, never in
 //! settings.json) and only sent to api.github.com and uploads.github.com.
 //! The repositories opened recently are remembered in `<data>/source-tool.json`.
+//!
+//! Edits are staged as unsaved changes (`tool_stage`), kept on disk per
+//! repository and branch (`<data>/source-tool-drafts`, see
+//! `launcher_core::content::custom::drafts`) until "Save" commits them all
+//! at once (`tool_commit`). Release files a change replaces or deletes are
+//! deleted only after the commit that stops using them.
 
 use crate::{e, AppState, Res};
 use base64::Engine as _;
 use launcher_core::content::custom::fileinfo::{self, FileInfo};
 use launcher_core::content::custom::format::Problem;
 use launcher_core::content::custom::github::{self, GhAsset, GhCommit, GhRelease, GhRepo, GitHub};
+use launcher_core::content::browse::{ProjectPage, RichText};
+use launcher_core::content::custom::drafts::{self, DraftSummary, PendingChange};
 use launcher_core::content::custom::publish::{self, Edit, IconChange, MetaDoc, Preview, Session};
+use launcher_core::content::pager::{VersionPage, VersionQuery};
+use launcher_core::content::{Content, SearchQuery, SearchResults, Source};
 use launcher_core::install;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -90,7 +100,7 @@ pub async fn tool_set_token(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>
     Ok(a)
 }
 
-/// Forget the token (and close the open source).
+/// Forget the token (and close the open source). Unsaved changes stay on disk.
 #[tauri::command]
 pub async fn tool_forget_token(t: State<'_, ToolState>) -> Res<()> {
     match entry()?.delete_credential() {
@@ -136,22 +146,41 @@ fn remember(s: &AppState, r: Recent) {
 #[tauri::command]
 pub fn tool_recent(s: State<'_, Arc<AppState>>) -> Vec<Recent> { load_recent(&s) }
 
-/// The open source, as the tool shows it.
+/// The open source, as the tool shows it: `draft` has the unsaved changes in it.
 #[derive(Serialize)]
 pub struct ToolSource {
     #[serde(flatten)]
     session: Session,
     /// Where release files go ("owner/name"; the same repository by default).
     files_repo: String,
+    /// Unsaved changes, oldest first.
+    changes: Vec<PendingChange>,
+    /// How many of them conflict with what's on GitHub.
+    conflicts: usize,
 }
 
-fn view(o: &Open) -> ToolSource { ToolSource { session: o.session.clone(), files_repo: o.files_repo.clone() } }
+fn view(o: &Open) -> ToolSource {
+    let changes = o.session.changes();
+    let conflicts = changes.iter().filter(|c| c.conflict.is_some()).count();
+    ToolSource { session: o.session.clone(), files_repo: o.files_repo.clone(), changes, conflicts }
+}
+
+/// Keep the open source's unsaved changes on disk (the file goes when there are none).
+fn persist(s: &AppState, o: &Open) -> Res<()> {
+    drafts::save_draft(&s.paths.source_tool_drafts(), &drafts::draft_file(&o.session, &o.files_repo))
+        .map_err(|err| format!("Couldn't keep the unsaved changes on this computer: {err}"))
+}
 
 async fn open_repo(s: &AppState, t: &ToolState, repo: &str, branch: Option<&str>, files_repo: Option<&str>) -> Res<ToolSource> {
     let gh = t.github(s)?;
     let repo = github::parse_repo(repo).map_err(e)?;
-    let session = Session::load(&gh, &repo, branch).await.map_err(e)?;
-    let files_repo = match files_repo.map(str::trim).filter(|f| !f.is_empty()) {
+    let mut session = Session::load(&gh, &repo, branch).await.map_err(e)?;
+    // Unsaved changes from before, replayed on the branch as it is now (a moved branch makes conflicts, never overwrites).
+    let saved = drafts::load_draft(&s.paths.source_tool_drafts(), &session.repo, &session.branch);
+    let files_repo = files_repo.map(str::trim).filter(|f| !f.is_empty()).map(String::from)
+        .or_else(|| saved.as_ref().map(|d| d.files_repo.clone()).filter(|f| !f.is_empty()));
+    if let Some(d) = saved { session.set_ops(d.ops); }
+    let files_repo = match files_repo.as_deref() {
         Some(f) => {
             let f = github::parse_repo(f).map_err(e)?;
             if !f.eq_ignore_ascii_case(&session.repo) {
@@ -164,6 +193,7 @@ async fn open_repo(s: &AppState, t: &ToolState, repo: &str, branch: Option<&str>
     };
     remember(s, Recent { repo: session.repo.clone(), files_repo: files_repo.clone(), branch: session.branch.clone() });
     let o = Open { session, files_repo };
+    if !o.session.ops.is_empty() { persist(s, &o)?; }
     let v = view(&o);
     *t.open.lock().await = Some(o);
     Ok(v)
@@ -175,7 +205,7 @@ pub async fn tool_open(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, rep
     open_repo(&s, &t, &repo, branch.as_deref(), files_repo.as_deref()).await
 }
 
-/// Read the open source again from GitHub.
+/// Read the open source again from GitHub (unsaved changes are replayed on it).
 #[tauri::command]
 pub async fn tool_reload(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>) -> Res<ToolSource> {
     let (repo, branch, files) = {
@@ -220,24 +250,122 @@ pub async fn tool_create_repo(s: State<'_, Arc<AppState>>, t: State<'_, ToolStat
 #[derive(Serialize)]
 pub struct ToolSaved { saved: bool, problems: Vec<Problem>, message: String, project: Option<String>, source: ToolSource }
 
-/// Apply one edit and commit it, if the source is still at `head`. A source
-/// changed on GitHub since gives the error "SOURCE_CHANGED".
-#[tauri::command]
-pub async fn tool_save(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, mut edit: Edit, head: String, icon_png: Option<String>, remove_icon: Option<bool>) -> Res<ToolSaved> {
-    let gh = t.github(&s)?;
-    if let Edit::Project { icon, .. } = &mut edit {
+fn with_icon(edit: &mut Edit, icon_png: Option<String>, remove_icon: Option<bool>) -> Res<()> {
+    if let Edit::Project { icon, .. } = edit {
         **icon = match (icon_png, remove_icon.unwrap_or(false)) {
             (Some(b), _) => IconChange::Set(base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| "That icon couldn't be read.")?),
             (None, true) => IconChange::Remove,
             _ => IconChange::Keep,
         };
     }
+    Ok(())
+}
+
+/// Apply one edit and commit it right away (with any unsaved changes), if the
+/// source is still at `head`: setting a repository up. A source changed on
+/// GitHub since gives the error "SOURCE_CHANGED".
+#[tauri::command]
+pub async fn tool_save(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, mut edit: Edit, head: String, icon_png: Option<String>, remove_icon: Option<bool>) -> Res<ToolSaved> {
+    let gh = t.github(&s)?;
+    with_icon(&mut edit, icon_png, remove_icon)?;
     let login = t.login.lock().unwrap().clone().unwrap_or_default();
     let mut g = t.open.lock().await;
     let o = g.as_mut().ok_or("No source is open.")?;
     let r = o.session.save(&gh, edit, &head, &login).await.map_err(e)?;
+    persist(&s, o)?;
     Ok(ToolSaved { saved: r.saved, problems: r.problems, message: r.message, project: r.project, source: view(o) })
 }
+
+#[derive(Serialize)]
+pub struct ToolStaged { staged: bool, problems: Vec<Problem>, message: String, project: Option<String>, source: ToolSource, deleted: usize }
+
+/// Add one edit to the unsaved changes, if it adds no errors (nothing goes to
+/// GitHub). `assets`: release files uploaded for it; `delete_assets`: release
+/// files it stops using, deleted after the commit (or now, when only unsaved
+/// changes used them).
+#[tauri::command]
+pub async fn tool_stage(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, mut edit: Edit, icon_png: Option<String>, remove_icon: Option<bool>,
+                        assets: Option<Vec<String>>, delete_assets: Option<Vec<String>>) -> Res<ToolStaged> {
+    with_icon(&mut edit, icon_png, remove_icon)?;
+    let login = t.login.lock().unwrap().clone().unwrap_or_default();
+    let mut g = t.open.lock().await;
+    let o = g.as_mut().ok_or("No source is open.")?;
+    let r = o.session.stage(edit, &login, assets.unwrap_or_default(), delete_assets.unwrap_or_default()).map_err(e)?;
+    persist(&s, o)?;
+    let deleted = if r.delete_now.is_empty() { 0 } else { delete_links(&t.github(&s)?, o, &r.delete_now).await.unwrap_or(0) };
+    Ok(ToolStaged { staged: r.staged, problems: r.problems, message: r.message, project: r.project, source: view(o), deleted })
+}
+
+/// The unsaved changes of the open source.
+#[tauri::command]
+pub async fn tool_changes(t: State<'_, ToolState>) -> Res<Vec<PendingChange>> {
+    Ok(t.open.lock().await.as_ref().ok_or("No source is open.")?.session.changes())
+}
+
+#[derive(Serialize)]
+pub struct ToolDiscarded { done: bool, dependents: Vec<PendingChange>, source: ToolSource, deleted: usize }
+
+/// Discard an unsaved change. When others can't apply without it they're
+/// returned (`done` false) unless `cascade`. `delete_assets`: also delete the
+/// release files uploaded for what's discarded (ones nothing else uses).
+#[tauri::command]
+pub async fn tool_discard(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, id: String, delete_assets: bool, cascade: Option<bool>) -> Res<ToolDiscarded> {
+    let mut g = t.open.lock().await;
+    let o = g.as_mut().ok_or("No source is open.")?;
+    let d = o.session.discard(&id, cascade.unwrap_or(false)).map_err(e)?;
+    persist(&s, o)?;
+    let urls: Vec<String> = d.removed.iter().flat_map(|op| op.assets.clone()).collect();
+    let deleted = if delete_assets && !urls.is_empty() { delete_unused(&t.github(&s)?, o, &urls).await? } else { 0 };
+    Ok(ToolDiscarded { done: d.done, dependents: d.dependents, source: view(o), deleted })
+}
+
+/// A change that conflicts with GitHub: keep it on top of GitHub's version
+/// (`keep`), or discard it (and the release files uploaded for it) and take GitHub's.
+#[tauri::command]
+pub async fn tool_resolve(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, id: String, keep: bool) -> Res<ToolSource> {
+    let mut g = t.open.lock().await;
+    let o = g.as_mut().ok_or("No source is open.")?;
+    let removed = o.session.resolve(&id, keep).map_err(e)?;
+    persist(&s, o)?;
+    let urls: Vec<String> = removed.iter().flat_map(|op| op.assets.clone()).collect();
+    if !urls.is_empty() { let _ = delete_unused(&t.github(&s)?, o, &urls).await; }
+    Ok(view(o))
+}
+
+#[derive(Serialize)]
+pub struct ToolCommitted { saved: bool, problems: Vec<Problem>, message: String, source: ToolSource, deleted: usize, delete_error: Option<String> }
+
+/// Commit every unsaved change as one commit, if the source is still at `head`
+/// ("SOURCE_CHANGED" otherwise: rebase first). `message`: the commit's title.
+/// Release files the changes stopped using are deleted afterwards.
+#[tauri::command]
+pub async fn tool_commit(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, head: String, message: Option<String>) -> Res<ToolCommitted> {
+    let gh = t.github(&s)?;
+    let mut g = t.open.lock().await;
+    let o = g.as_mut().ok_or("No source is open.")?;
+    let c = o.session.commit_all(&gh, &head, message.as_deref()).await.map_err(e)?;
+    persist(&s, o)?;
+    let (deleted, delete_error) = if c.delete_after.is_empty() { (0, None) } else {
+        match delete_links(&gh, o, &c.delete_after).await { Ok(n) => (n, None), Err(err) => (0, Some(err)) }
+    };
+    Ok(ToolCommitted { saved: c.saved, problems: c.problems, message: c.message, source: view(o), deleted, delete_error })
+}
+
+/// Read the branch again and replay the unsaved changes on it; changes to
+/// things GitHub changed too become conflicts.
+#[tauri::command]
+pub async fn tool_rebase(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>) -> Res<ToolSource> {
+    let gh = t.github(&s)?;
+    let mut g = t.open.lock().await;
+    let o = g.as_mut().ok_or("No source is open.")?;
+    o.session.rebase(&gh).await.map_err(e)?;
+    persist(&s, o)?;
+    Ok(view(o))
+}
+
+/// Repositories and branches with unsaved changes on this computer.
+#[tauri::command]
+pub fn tool_drafts(s: State<'_, Arc<AppState>>) -> Vec<DraftSummary> { drafts::list_drafts(&s.paths.source_tool_drafts()) }
 
 /// Everything the launcher would report about the open source.
 #[tauri::command]
@@ -305,14 +433,31 @@ pub async fn tool_upload(app: AppHandle, s: State<'_, Arc<AppState>>, t: State<'
 pub async fn tool_delete_assets(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, urls: Vec<String>) -> Res<usize> {
     let gh = t.github(&s)?;
     let (repo, files) = { let g = t.open.lock().await; let o = g.as_ref().ok_or("No source is open.")?; (o.session.repo.clone(), o.files_repo.clone()) };
+    delete_release_files(&gh, &repo, &files, &urls).await
+}
+
+async fn delete_release_files(gh: &GitHub, repo: &str, files: &str, urls: &[String]) -> Res<usize> {
     let mut n = 0;
     for u in urls {
-        let Some((full, tag, name)) = release_link(&u) else { continue };
-        if !full.eq_ignore_ascii_case(&repo) && !full.eq_ignore_ascii_case(&files) { continue; }
+        let Some((full, tag, name)) = release_link(u) else { continue };
+        if !full.eq_ignore_ascii_case(repo) && !full.eq_ignore_ascii_case(files) { continue; }
         let Some(rel) = gh.release_by_tag(&full, &tag).await.map_err(e)? else { continue };
         if let Some(a) = rel.assets.iter().find(|a| a.name == name) { gh.delete_asset(&full, a.id).await.map_err(e)?; n += 1; }
     }
     Ok(n)
+}
+
+/// Delete release files of the open source by link (the caller made sure nothing uses them).
+async fn delete_links(gh: &GitHub, o: &Open, urls: &[String]) -> Res<usize> {
+    delete_release_files(gh, &o.session.repo, &o.files_repo, urls).await
+}
+
+/// Delete the release files of `urls` that neither GitHub's source nor the unsaved changes use.
+async fn delete_unused(gh: &GitHub, o: &Open, urls: &[String]) -> Res<usize> {
+    let (published, drafted) = (drafts::used_urls(&o.session.base), drafts::used_urls(&o.session.draft));
+    let unused: Vec<String> = urls.iter().filter(|u| !published.contains(*u) && !drafted.contains(*u)).cloned().collect();
+    if unused.is_empty() { return Ok(0); }
+    delete_links(gh, o, &unused).await
 }
 
 /// (owner/name, tag, file) of `https://github.com/<o>/<r>/releases/download/<tag>/<file>`.
@@ -355,6 +500,47 @@ pub async fn tool_preview(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, 
     let default_branch = gh.repo(&repo).await.map(|r| r.default_branch).unwrap_or_default();
     let git_ref = (branch != default_branch).then_some(branch);
     Ok(publish::preview(&s.http, &format!("https://github.com/{repo}"), git_ref.as_deref(), read_key.as_deref()).await)
+}
+
+// ---------- "Preview in Browse": the draft through the launcher's own Browse code ----------
+
+/// The source id the preview uses (its key is "custom:preview").
+const PREVIEW: &str = "preview";
+
+/// The open draft as a source the launcher's Browse code reads (nothing goes to the network for it).
+async fn preview_content(s: &AppState, t: &ToolState) -> Res<(Content, publish::Draft)> {
+    let g = t.open.lock().await;
+    let o = g.as_ref().ok_or("No source is open.")?;
+    let d = &o.session.draft;
+    let name = if d.meta.meta.name.trim().is_empty() { o.session.repo.clone() } else { d.meta.meta.name.clone() };
+    let color = d.meta.meta.color.clone().unwrap_or_else(|| "slate".into());
+    let c = Content::with_snapshot(s.http.clone(), PREVIEW, &name, &color, &o.session.page, publish::snapshot_of(d));
+    Ok((c, d.clone()))
+}
+
+#[tauri::command]
+pub async fn tool_preview_search(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, query: SearchQuery) -> Res<SearchResults> {
+    let (c, _) = preview_content(&s, &t).await?;
+    Ok(c.search(&query).await)
+}
+
+#[tauri::command]
+pub async fn tool_preview_page(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, id: String) -> Res<ProjectPage> {
+    let (c, d) = preview_content(&s, &t).await?;
+    let name = c.name_of(&Source::Custom(PREVIEW.into()));
+    publish::snapshot_of(&d).project_page(&Source::Custom(PREVIEW.into()), &name, &id).map_err(e)
+}
+
+#[tauri::command]
+pub async fn tool_preview_versions(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, query: VersionQuery) -> Res<VersionPage> {
+    let (c, _) = preview_content(&s, &t).await?;
+    Ok(c.versions_page(&query).await)
+}
+
+#[tauri::command]
+pub async fn tool_preview_changelog(s: State<'_, Arc<AppState>>, t: State<'_, ToolState>, project: String, version: String) -> Res<Option<RichText>> {
+    let (c, _) = preview_content(&s, &t).await?;
+    c.changelog(&Source::Custom(PREVIEW.into()), &project, &version).await.map_err(e)
 }
 
 #[cfg(test)]

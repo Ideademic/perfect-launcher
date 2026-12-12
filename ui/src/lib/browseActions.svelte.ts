@@ -1,12 +1,13 @@
 // Installing from Browse (results, versions, the install dialog and project pages all go through here):
-// into one instance, as a new instance, or a modpack. Also the Minecraft version list, fetched once.
-import { api, loaderLabel, LOADER_ORDER, type FileRef, type Hit, type Kind, type LoaderKind, type ManualDownload, type ProjectRef, type VersionItem } from "./api";
+// into one instance, as a new instance, or a modpack.
+import { api, loaderLabel, LOADER_ORDER, type FileRef, type Hit, type Kind, type LoaderKind, type ManualDownload } from "./api";
 import { app, launch, refreshInstances, toast } from "./state.svelte";
 import { packReady } from "./instanceActions";
 import { randomIcon } from "./icons";
-import { isHorizonFile, newestTarget } from "./browse";
+import { isHorizonFile, minecraftVersions, newestTarget, refsOf } from "./browse";
 import { reviewImport, sourceRank } from "./sources.svelte";
 import { t } from "./i18n/index.svelte";
+import { notify, startTask } from "./inbox.svelte";
 
 export const browseUi = $state({
   /** Files that must be downloaded from CurseForge's website, and the kind they are. */
@@ -16,14 +17,7 @@ export const browseUi = $state({
   installs: 0,
 });
 
-let versionList: Promise<VersionItem[]> | null = null;
-/** Minecraft versions, newest first (fetched once). */
-export function minecraftVersions(): Promise<VersionItem[]> {
-  versionList ??= api.listVersions().catch((e) => { versionList = null; throw e; });
-  return versionList;
-}
-
-export const refsOf = (h: Pick<Hit, "source" | "id" | "others">): ProjectRef[] => [{ source: h.source, id: h.id }, ...h.others.map((o) => ({ source: o.source, id: o.id }))];
+export { minecraftVersions, refsOf } from "./browse";
 
 const openInstance = (id: string) => ({ label: t("common.open"), run: () => { app.view = "library"; app.selected = id; } });
 
@@ -57,15 +51,21 @@ export async function installInto(id: string, h: Hit, kind: Kind, file: FileRef 
 
 /** Install a modpack (a new instance), at `file` or its newest version. */
 export async function installPack(h: Hit, file: FileRef | null = null): Promise<boolean> {
+  const task = startTask();
   try {
     const r = await api.installModpack(file?.source ?? h.source, file?.project_id ?? h.id, file?.version_id ?? null);
     await refreshInstances();
+    notify(task, "pack-installed", "downloads", { name: r.instance.name, instance: r.instance.id });
     noteManual(r.manual, "mod");
     browseUi.installs++;
     packReady(r.instance, "installed", r.manual.length, launch);
     reviewImport(r);
     return true;
-  } catch (e) { toast(String(e), true); return false; }
+  } catch (e) {
+    toast(String(e), true);
+    notify(task, "pack-failed", "problems", { name: h.title, error: String(e) }, { failed: true });
+    return false;
+  }
 }
 
 /** What "New instance with this" would make for `file` (a specific version) or the newest of `versions`. */

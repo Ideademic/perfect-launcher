@@ -3,6 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { fitsInstance } from "./browse";
 import type { FileRef, Kind, LoaderKind } from "./api";
+import { mockHasKey } from "./mockSources";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = Date.now();
@@ -219,22 +220,30 @@ export function browseHandlers(ctx: { instances: () => any[]; content: Record<st
       await wait(500);
       const p = findP(refs);
       if (!p) throw "This project isn't on any of your sources any more.";
-      // Modrinth first when the project is there, then CurseForge, then the custom source.
-      const on = sourcesOf(p).sort((a, b) => (a === "modrinth" ? -1 : b === "modrinth" ? 1 : a === "curseforge" ? -1 : b === "curseforge" ? 1 : 0))[0];
-      const ref = on === p.source ? { id: p.id, downloads: p.downloads } : p.others!.find((o) => o.source === on)!;
-      const seed = p.id.toLowerCase();
-      const html = on === "curseforge";
-      return {
-        source: on, id: ref.id, slug: p.id, title: p.title, summary: p.summary, author: p.author, icon: p.icon ?? null,
-        body: (html ? HTML_BODY : MD_BODY).replaceAll("{title}", p.title).replaceAll("{seed}", seed), body_format: html ? "html" : "markdown",
-        gallery: html || on.startsWith("custom:") ? [] : [1, 2, 3, 4].map((n) => ({ url: `https://picsum.photos/seed/${seed}${n}/1280/720`, thumbnail: `https://picsum.photos/seed/${seed}${n}/480/270`, title: n === 1 ? "In a forest" : `Screenshot ${n}`, description: n === 1 ? "Render distance 32, at 400 FPS." : "" })),
-        links: html ? [{ kind: "source", url: "https://github.com/example/waystones" }, { kind: "issues", url: "https://github.com/example/waystones/issues" }]
-          : [{ kind: "source", url: "https://github.com/CaffeineMC/sodium" }, { kind: "issues", url: "https://github.com/CaffeineMC/sodium/issues" }, { kind: "wiki", url: "https://github.com/CaffeineMC/sodium/wiki" }, { kind: "discord", url: "https://caffeinemc.net/discord" }, { kind: "donation", url: "https://ko-fi.com/example" }],
-        categories: p.tags.filter((t) => !/^\d+$/.test(t)).map((t) => t[0].toUpperCase() + t.slice(1)), downloads: ref.downloads, followers: html ? null : 23450,
-        published: new Date(now - 86400e3 * 900).toISOString(), updated: new Date(now - 86400e3 * 4).toISOString(),
-        license: html ? null : { id: "LicenseRef-Polyform-Shield-1.0.0", name: "Polyform Shield License 1.0.0", url: "https://polyformproject.org/licenses/shield/1.0.0/" },
-        client_side: html ? null : "required", server_side: html ? null : "unsupported", notices: [],
-      };
+      // The given refs in source priority (one ref: that source only); CurseForge needs a key.
+      const tried: string[] = [];
+      for (const r of [...(refs as { source: string; id: string }[])].sort((a, b) => rank(a.source) - rank(b.source))) {
+        if (!sourcesOf(p).includes(r.source)) continue;
+        if (r.source === "curseforge" && !mockHasKey("curseforge")) { tried.push("CurseForge: CurseForge needs an API key (Settings → Sources)."); continue; }
+        const on = r.source;
+        const ref = on === p.source ? { id: p.id, downloads: p.downloads } : p.others!.find((o) => o.source === on)!;
+        const seed = p.id.toLowerCase();
+        const html = on === "curseforge";
+        const gallery = on === "modrinth" || on === "horizon";
+        return {
+          source: on, id: ref.id, slug: p.id, title: p.title, summary: p.summary, author: p.author, icon: p.icon ?? null,
+          body: (html ? HTML_BODY : MD_BODY).replaceAll("{title}", p.title).replaceAll("{seed}", seed), body_format: html ? "html" : "markdown",
+          gallery: !gallery ? [] : [1, 2, 3, 4].map((n) => ({ url: `https://picsum.photos/seed/${seed}${n}/1280/720`, thumbnail: `https://picsum.photos/seed/${seed}${n}/480/270`, title: n === 1 ? "In a forest" : `Screenshot ${n}`, description: n === 1 ? "Render distance 32, at 400 FPS." : "" })),
+          links: html ? [{ kind: "source", url: "https://github.com/example/waystones" }, { kind: "issues", url: "https://github.com/example/waystones/issues" }]
+            : on.startsWith("custom:") ? [{ kind: "source", url: "https://github.com/friends/mc-mods" }]
+            : [{ kind: "source", url: "https://github.com/CaffeineMC/sodium" }, { kind: "issues", url: "https://github.com/CaffeineMC/sodium/issues" }, { kind: "wiki", url: "https://github.com/CaffeineMC/sodium/wiki" }, { kind: "discord", url: "https://caffeinemc.net/discord" }, { kind: "donation", url: "https://ko-fi.com/example" }],
+          categories: (html ? ["Utility & QoL", "Map and Information"] : p.tags.filter((t) => !/^\d+$/.test(t)).map((t) => t[0].toUpperCase() + t.slice(1))), downloads: ref.downloads, followers: html ? null : 23450,
+          published: new Date(now - 86400e3 * 900).toISOString(), updated: new Date(now - 86400e3 * (html ? 11 : 4)).toISOString(),
+          license: html || on.startsWith("custom:") ? null : { id: "LicenseRef-Polyform-Shield-1.0.0", name: "Polyform Shield License 1.0.0", url: "https://polyformproject.org/licenses/shield/1.0.0/" },
+          client_side: html ? null : "required", server_side: html ? null : "unsupported", notices: tried,
+        };
+      }
+      throw tried[0] ?? "There's nothing to show for this project.";
     },
     compatible_instances: async ({ kind, refs, version }) => {
       await wait(500);

@@ -5,8 +5,9 @@
   import type { SkinVariant } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
 
-  let { skin, variant, cape = null, animation = "idle", width = 300, height = 400, back = false }:
-    { skin: string | null; variant: SkinVariant; cape?: string | null; animation?: "idle" | "walk" | "none"; width?: number; height?: number; back?: boolean } = $props();
+  let { skin, variant, cape = null, animation = "idle", width = 300, height = 400, back = false, reduced = false }:
+    { skin: string | null; variant: SkinVariant; cape?: string | null; animation?: "idle" | "walk" | "none"; width?: number; height?: number; back?: boolean;
+      /** Reduced motion: turning to the back snaps instead of easing. */ reduced?: boolean } = $props();
 
   let canvas: HTMLCanvasElement;
   let viewer = $state<SkinViewer | null>(null);
@@ -51,6 +52,7 @@
     if (!v) return;
     const target = back ? FRONT + Math.PI : FRONT;
     cancelAnimationFrame(raf);
+    if (reduced) { v.playerWrapper.rotation.y = target; return; }
     const step = () => {
       const r = v.playerWrapper.rotation;
       const d = target - r.y;
@@ -62,17 +64,27 @@
     return () => cancelAnimationFrame(raf);
   });
 
+  // Arrow keys turn the model when the preview has focus (dragging is mouse-only).
+  function keydown(e: KeyboardEvent) {
+    const v = viewer;
+    if (!v || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    cancelAnimationFrame(raf);
+    v.playerWrapper.rotation.y += e.key === "ArrowLeft" ? -Math.PI / 8 : Math.PI / 8;
+  }
+
   export function resetView() { viewer?.resetCameraPose(); if (viewer) { viewer.zoom = 0.85; viewer.playerWrapper.rotation.y = back ? FRONT + Math.PI : FRONT; } }
 </script>
 
 <div class="viewer" style:width="{width}px" style:height="{height}px">
-  <canvas bind:this={canvas} aria-label={t("skins.viewerLabel")}></canvas>
+  <canvas bind:this={canvas} tabindex="0" aria-label={t("skins.viewerLabel")} onkeydown={keydown}></canvas>
   {#if failed}<div class="fail">{t("skins.viewerFailed")}</div>{/if}
 </div>
 
 <style>
   .viewer { position: relative; cursor: grab; }
   .viewer:active { cursor: grabbing; }
-  canvas { display: block; }
+  canvas { display: block; border-radius: 24px; }
+  canvas:focus-visible { outline: 2px solid var(--md-sys-color-secondary); outline-offset: 2px; }
   .fail { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
 </style>

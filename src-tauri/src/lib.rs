@@ -4,6 +4,7 @@ mod skins;
 mod shortcuts;
 mod crash_cmds;
 mod content_cmds;
+mod inbox_cmds;
 mod browse_cmds;
 mod sources_cmds;
 mod sharing_cmds;
@@ -79,6 +80,8 @@ fn set_settings(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, mut settings
         cur.share_relays != settings.share_relays
     };
     settings.save(&s.paths)?;
+    // An open Perfect Source Tool window follows the accent, theme, motion, contrast and language.
+    let _ = app.emit_to("source-tool", "settings-changed", &settings);
     *s.settings.lock().unwrap() = settings;
     // Sharing reconnects to the new relays.
     if relays_changed { tauri::async_runtime::spawn(async move { sharing_cmds::restart(&app).await }); }
@@ -498,7 +501,7 @@ struct GameExit { instance: String, code: Option<i32>, crashed: bool, crash: Opt
 fn running_instances(s: State<'_, Arc<AppState>>) -> Vec<String> { s.running.lock().unwrap().keys().cloned().collect() }
 
 #[tauri::command]
-async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, quick_play: Option<launch::QuickPlay>) -> Res<()> {
+async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id: String, quick_play: Option<launch::QuickPlay>, skip_check: Option<bool>) -> Res<()> {
     launcher_core::instance::check_id(&id).map_err(e)?;
     let state = s.inner().clone();
     // Claim the instance before anything slow, so a second Play (or a content change) can't race this one.
@@ -540,6 +543,20 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
             let _ = app.emit("launch-progress", LaunchProgress { instance: id.clone(), stage: stage.into(), done, total });
         }
     };
+
+    // Mods the loader would refuse to start with: the UI shows what's wrong and how to fix it
+    // (unless the person chose to play anyway, or not to be asked again about exactly these).
+    let mut mod_notes: Vec<String> = vec![];
+    if settings.check_mods_before_launch && !skip_check.unwrap_or(false) && inst.loader.kind != LoaderKind::Vanilla {
+        emit("mods", 0, 0);
+        let (paths, checked) = (state.paths.clone(), inst.clone());
+        let report = tokio::task::spawn_blocking(move || content::modcheck::check_instance(&paths, &checked)).await.map_err(e)?;
+        let dismissed = content::modcheck::is_dismissed(&state.paths, &inst, &report.set_key);
+        if report.errors().next().is_some() && !dismissed {
+            return Err(format!("MOD_PROBLEMS:{}", serde_json::to_string(&report).map_err(e)?));
+        }
+        mod_notes = report.problems.iter().map(|p| p.sentence()).collect();
+    }
 
     emit("metadata", 0, 0);
     let (vanilla, _) = install::resolve_chain(&state.http, &state.paths, &inst.minecraft).await.map_err(e)?;
@@ -618,6 +635,7 @@ async fn launch_instance(app: tauri::AppHandle, s: State<'_, Arc<AppState>>, id:
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] Java: {java_label}") });
     let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {}", launch::redact(&args, &session).join(" ")) });
     if let Some(note) = quick_play_note { let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {note}") }); }
+    for note in mod_notes { let _ = app.emit("game-log", GameLog { instance: id.clone(), line: format!("[Perfect Launcher] {note}") }); }
     for (pipe, is_err) in [(child.stdout.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), false),
                            (child.stderr.take().map(|p| Box::new(p) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), true)] {
         if let Some(pipe) = pipe {
@@ -736,6 +754,7 @@ pub fn run() {
         .manage(state)
         .manage(source_tool::ToolState::default())
         .manage(sharing_cmds::Sharing::default())
+        .manage(inbox_cmds::Inbox::default())
         .setup(|app| { crash_cmds::listen(app.handle()); sharing_cmds::start(app.handle()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             get_settings, set_settings, system_locales, data_dir, system_memory,
@@ -757,6 +776,7 @@ pub fn run() {
             content_cmds::pack_status, content_cmds::update_pack, content_cmds::pack_content,
             browse_cmds::content_categories, browse_cmds::project_details, browse_cmds::version_changelog, browse_cmds::compatible_instances, browse_cmds::content_versions_page,
             content_cmds::identify_content, content_cmds::classify_dropped, content_cmds::add_content_files, content_cmds::update_counts,
+            content_cmds::mod_problems, content_cmds::dismiss_mod_problems, content_cmds::find_missing_mods,
             crash_cmds::previous_log, crash_cmds::logs_folder,
             sources_cmds::list_sources, sources_cmds::add_source, sources_cmds::update_source, sources_cmds::reorder_sources,
             sources_cmds::set_source_key, sources_cmds::refresh_source, sources_cmds::remove_source, sources_cmds::has_pack_source,
@@ -766,10 +786,14 @@ pub fn run() {
             source_tool::tool_set_files_repo, source_tool::tool_create_repo, source_tool::tool_save, source_tool::tool_check, source_tool::tool_history,
             source_tool::tool_releases, source_tool::tool_create_release, source_tool::tool_upload, source_tool::tool_delete_assets,
             source_tool::tool_inspect_files, source_tool::tool_preview,
+            source_tool::tool_stage, source_tool::tool_changes, source_tool::tool_discard, source_tool::tool_resolve, source_tool::tool_commit,
+            source_tool::tool_rebase, source_tool::tool_drafts, source_tool::tool_preview_search, source_tool::tool_preview_page,
+            source_tool::tool_preview_versions, source_tool::tool_preview_changelog,
             sharing_cmds::sharing_overview, sharing_cmds::sharing_set_username, sharing_cmds::sharing_skip_onboarding, sharing_cmds::sharing_secret,
-            sharing_cmds::sharing_import_secret, sharing_cmds::sharing_add_friend, sharing_cmds::sharing_remove_friend,
+            sharing_cmds::sharing_import_secret, sharing_cmds::sharing_add_friend, sharing_cmds::sharing_remove_friend, sharing_cmds::sharing_ignore_request,
             sharing_cmds::share_info, sharing_cmds::share_push, sharing_cmds::share_stop, sharing_cmds::share_accept, sharing_cmds::share_decline,
             sharing_cmds::share_update, sharing_cmds::share_dismiss,
+            inbox_cmds::inbox_get, inbox_cmds::inbox_add, inbox_cmds::inbox_mark, inbox_cmds::inbox_dismiss, inbox_cmds::inbox_clear, inbox_cmds::inbox_prune,
             horizon_cmds::horizon_builds, horizon_cmds::horizon_status, horizon_cmds::horizon_set_build, horizon_cmds::native_consent,
             horizon_cmds::install_build_tools, horizon_cmds::native_build, horizon_cmds::native_stop, horizon_cmds::rust_consent,
             horizon_cmds::horizon_storage, horizon_cmds::horizon_storage_remove,

@@ -1,6 +1,7 @@
 <script lang="ts">
   // "Preview as a friend": read the source the way Perfect Launcher does, with the read-only
-  // token friends get, and try downloading a few files.
+  // token friends get, and try downloading a few files. It's what's saved on GitHub: unsaved changes aren't in it
+  // ("Preview in Browse" shows those).
   import { api, type SourcePreview } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
   import Field from "../components/Field.svelte";
@@ -23,6 +24,7 @@
 
 <Modal title={t("sourceTool.preview.title")} {onclose} onsubmit={run} {busy} width={620}>
   <p class="st-note">{t("sourceTool.preview.intro")}</p>
+  <p class="published"><m3e-icon variant="rounded" name="cloud_done"></m3e-icon><span>{t("sourceTool.changes.previewPublished")}</span></p>
   <Field label={t("sourceTool.preview.key")} hint={tool.source?.private ? t("sourceTool.preview.keyPrivate") : t("sourceTool.preview.keyPublic")}>
     <input type="password" bind:value={key} autocomplete="off" placeholder="github_pat_…" />
   </Field>
@@ -53,6 +55,8 @@
 </Modal>
 
 <style>
+  .published { margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 10px 14px; border-radius: 14px; --m3e-icon-size: 18px;
+    background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
   .res { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; user-select: text; }
   .good { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
   .res.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }

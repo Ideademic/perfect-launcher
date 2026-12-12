@@ -1,6 +1,6 @@
 <script lang="ts">
   // The 18 source colors (Rust's PALETTE); clicking the chosen one clears it.
-  import { ON_PALETTE, PALETTE } from "../lib/sources.svelte";
+  import { ON_PALETTE, PALETTE } from "../lib/sourceLook";
   import { t } from "../lib/i18n/index.svelte";
   let { value = $bindable() }: { value: string | null } = $props();
 </script>

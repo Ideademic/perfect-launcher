@@ -195,6 +195,4 @@
   .problems { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; user-select: text; }
   .problems li { background: none; border-radius: 0; }
   .problems li.error b { color: var(--md-sys-color-error); }
-  :global(.spin) { animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

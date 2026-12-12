@@ -1,6 +1,8 @@
 <script lang="ts">
   // Add or edit a version: files (read for version number, loaders and Minecraft versions), the
-  // details, dependencies, and the GitHub release new files are uploaded to. Saving is one commit.
+  // details, dependencies, and the GitHub release new files are uploaded to. New files are uploaded now (under
+  // names nothing in the release has) and the version goes to the unsaved changes; a file it replaces is deleted
+  // only once that's saved to GitHub.
   import { onDestroy, onMount } from "svelte";
   import { api, listen, pickVersionFiles, type DependencyDoc, type DraftProject, type FileInfo, type GhAsset, type GhRelease, type UploadProgress, type VersionDoc, type VersionFileDoc } from "../lib/api";
   import { formatBytes, t } from "../lib/i18n/index.svelte";
@@ -10,11 +12,12 @@
   import GameVersionPicker from "./GameVersionPicker.svelte";
   import DepPicker, { rememberTitle } from "./DepPicker.svelte";
   import ProblemList from "./ProblemList.svelte";
-  import { assetName, defaultTag, save, tool, toast, uniqueName } from "./store.svelte";
+  import { assetName, defaultTag, stage, tool, toast, uniqueName } from "./store.svelte";
 
   let { dp, version, paths = [], onclose }: { dp: DraftProject; version: VersionDoc | null; paths?: string[]; onclose: () => void } = $props();
 
-  type Item = { kind: "existing"; file: VersionFileDoc } | { kind: "new"; path: string; info: FileInfo | null; replace: boolean; asset: GhAsset | null };
+  /** `replaces`: the release file's link this one replaces (deleted once the change is saved). */
+  type Item = { kind: "existing"; file: VersionFileDoc } | { kind: "new"; path: string; info: FileInfo | null; replace: boolean; asset: GhAsset | null; replaces?: string };
   // svelte-ignore state_referenced_locally
   const v0 = version;
   let items = $state<Item[]>(v0 ? v0.files.map((file) => ({ kind: "existing" as const, file })) : []);
@@ -91,14 +94,15 @@
     }
   }
 
-  /** The name a new file gets in the release: GitHub-safe and not taken (unless it replaces). */
+  /** The name a new file gets in the release: GitHub-safe and not taken. A file that replaces one gets a new name
+   *  too: the old one stays until the change is saved (published versions may still point at it). */
   function uploadName(i: Item, idx: number): string {
     if (i.kind !== "new") return "";
     if (i.asset) return i.asset.name;
     const want = assetName(i.info?.filename ?? i.path.split(/[\\/]/).pop() ?? "file");
     const inRelease = (release?.assets ?? []).map((a) => a.name);
     const others = items.slice(0, idx).filter((x) => x.kind === "new").map((x, n) => uploadName(x, n));
-    return uniqueName(want, [...(i.replace ? [] : inRelease), ...others]);
+    return uniqueName(want, [...inRelease, ...others]);
   }
   const collides = (i: Item) => i.kind === "new" && !i.asset && !!release?.assets.some((a) => a.name.toLowerCase() === assetName(i.info?.filename ?? "").toLowerCase());
 
@@ -122,12 +126,12 @@
         }
         for (const [idx, i] of items.entries()) {
           if (i.kind !== "new" || i.asset) continue;
-          const nameIn = uploadName(i, idx);
+          // The file it replaces is deleted after the commit (or now, if only unsaved changes used it).
           if (i.replace) {
-            const old = rel.assets.find((a) => a.name.toLowerCase() === nameIn.toLowerCase());
-            if (old) { await api.toolDeleteAssets([old.browser_download_url]); rel.assets = rel.assets.filter((a) => a.id !== old.id); }
+            const old = rel.assets.find((a) => a.name.toLowerCase() === assetName(i.info?.filename ?? "").toLowerCase());
+            if (old) i.replaces = old.browser_download_url;
           }
-          const [a] = await api.toolUpload(rel.id, [{ path: i.path, name: nameIn }]);
+          const [a] = await api.toolUpload(rel.id, [{ path: i.path, name: uploadName(i, idx) }]);
           i.asset = a;
           rel.assets = [...rel.assets, a];
         }
@@ -141,7 +145,9 @@
       // Native Horizon mods are marked on the version (Browse shows "Needs building").
       const native = items.some((i) => i.kind === "new" && i.info?.native) || !!base.native;
       const doc: VersionDoc = { ...base, ...(native ? { native: true } : {}), version_number: number.trim(), name: name.trim(), changelog, version_type: vtype, loaders: $state.snapshot(loaders), game_versions: $state.snapshot(mc), dependencies: $state.snapshot(deps), files };
-      const r = await save({ kind: "version", project_id: dp.project.id, version: doc, original_id: v0?.id ?? null });
+      const uploaded = items.flatMap((i) => (i.kind === "new" && i.asset ? [i.asset.browser_download_url] : []));
+      const replaced = items.flatMap((i) => (i.kind === "new" && i.replaces ? [i.replaces] : []));
+      const r = await stage({ kind: "version", project_id: dp.project.id, version: doc, original_id: v0?.id ?? null }, null, false, uploaded, replaced);
       if (r) onclose();
     } catch (e) { error = String(e); progress = null; }
     finally { busy = false; }
@@ -170,7 +176,7 @@
                 · {i.asset ? t("sourceTool.version.uploaded") : t("sourceTool.version.uploadsAs", { name: uploadName(i, n) })}</span>
               {#if collides(i)}
                 <!-- svelte-ignore a11y_label_has_associated_control -->
-                <label class="st-check small"><m3e-checkbox checked={i.replace} onchange={(e: Event) => (i.replace = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.version.replace")}</label>
+                <label class="st-check small"><m3e-checkbox checked={i.replace} onchange={(e: Event) => (i.replace = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.changes.replaceLater")}</label>
               {/if}
               <span class="sub st-mono">SHA-1 {i.info?.sha1}</span>
             {/if}
@@ -245,7 +251,7 @@
   {#snippet actions()}
     <m3e-button variant="text" disabled={busy} onclick={onclose}>{t("common.cancel")}</m3e-button>
     <m3e-button variant="filled" disabled={busy || reading || !items.length || (needsRelease && releaseChoice === "new" && !created && !tag.trim())} onclick={publish}>
-      {busy ? (progress ? t("sourceTool.release.uploadingShort") : t("sourceTool.saving")) : needsRelease ? t("sourceTool.version.uploadAndSave") : t("common.save")}
+      {busy ? (progress ? t("sourceTool.release.uploadingShort") : t("sourceTool.saving")) : needsRelease ? t("sourceTool.changes.uploadAndAdd") : t("sourceTool.changes.addToChanges")}
     </m3e-button>
   {/snippet}
 </Modal>

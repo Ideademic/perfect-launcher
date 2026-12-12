@@ -1,5 +1,6 @@
 <script lang="ts">
-  // One project: its details (projects/<id>.json) and its versions. `dp` null is a new project.
+  // One project: its details (projects/<id>.json) and its versions. `dp` null is a new project. Edits go to the
+  // unsaved changes (Changes in the top bar saves them to GitHub).
   import { api, kindIcon, openUrl, pickVersionFiles, type DraftProject, type ProjectDoc, type SourceProblem, type VersionDoc } from "../lib/api";
   import { formatDate, t } from "../lib/i18n/index.svelte";
   import Field from "../components/Field.svelte";
@@ -7,9 +8,9 @@
   import Choice from "../components/Choice.svelte";
   import ProblemList from "./ProblemList.svelte";
   import VersionDialog from "./VersionDialog.svelte";
-  import { renderMarkdown } from "./markdown";
+  import { linkClicks, renderRich } from "../lib/richText";
   import { slugify } from "./slug";
-  import { releaseLink, save, tool, toast } from "./store.svelte";
+  import { projectState, releaseLink, stage, tool, toast } from "./store.svelte";
 
   let { dp, problems = [] }: { dp: DraftProject | null; problems?: SourceProblem[] } = $props();
   const blank = (): ProjectDoc => ({ id: "", slug: "", title: "", description: "", body: "", project_type: "mod", categories: [], loaders: [], game_versions: [],
@@ -100,11 +101,12 @@
   async function submit() {
     if (!p.title.trim()) { toast(t("sourceTool.project.needTitle"), true); return; }
     const project = { ...$state.snapshot(p), license: licenseDoc() } as ProjectDoc;
-    const r = await save({ kind: "project", project, is_new: isNew }, icon && icon !== "remove" ? icon.png : null, icon === "remove");
+    const files = isNew ? firstFiles : [];
+    const r = await stage({ kind: "project", project, is_new: isNew }, icon && icon !== "remove" ? icon.png : null, icon === "remove");
     if (!r) return;
     icon = null;
     tool.selected = r.project;
-    if (isNew && firstFiles.length) tool.dropped = firstFiles;
+    if (files.length) tool.dropped = files;
   }
 
   const assetUrls = (vs: VersionDoc[]) => {
@@ -115,20 +117,21 @@
   async function confirmDelete() {
     if (!deleting || !dp) return;
     const what = deleting;
+    // Release files are deleted once the deletion is saved (files only unsaved changes used go at once).
     const urls = alsoAssets ? assetUrls(what.kind === "project" ? dp.versions : [what.v]) : [];
-    const r = await save(what.kind === "project" ? { kind: "delete_project", id: dp.project.id } : { kind: "delete_version", project_id: dp.project.id, version_id: what.v.id });
+    const r = await stage(what.kind === "project" ? { kind: "delete_project", id: dp.project.id } : { kind: "delete_version", project_id: dp.project.id, version_id: what.v.id }, null, false, [], urls);
     deleting = null;
     if (!r) return;
     if (what.kind === "project") tool.selected = tool.source!.draft.projects[0]?.project.id ?? null;
-    if (urls.length) {
-      try { const n = await api.toolDeleteAssets(urls); toast(t("sourceTool.project.assetsDeleted", { count: n })); } catch (e) { toast(String(e), true); }
-    }
+    if (r.deleted) toast(t("sourceTool.project.assetsDeleted", { count: r.deleted }));
   }
   function mcSummary(v: string[]) {
     if (!v.length) return t("sourceTool.version.anyMinecraft");
     return v.length > 3 ? `${v[0]} – ${v[v.length - 1]} (${v.length})` : v.join(", ");
   }
-  const linkClick = (e: MouseEvent) => { const a = (e.target as HTMLElement).closest("a[data-href]"); if (a) { e.preventDefault(); openUrl(a.getAttribute("data-href")!); } };
+  // The description as Browse shows it (the launcher's own renderer and sanitizer).
+  const linkClick = linkClicks(openUrl);
+  const unsavedState = $derived(dp ? projectState(dp.project.id) : null);
   const typeLabel = (k: string) => t(`kind.${k as "mod"}`);
 </script>
 
@@ -141,7 +144,7 @@
     <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden bind:this={fileInput} onchange={chooseIcon} />
     <div class="head">
       <m3e-heading variant="headline" size="small">{isNew ? t("sourceTool.project.newTitle") : p.title || p.id}</m3e-heading>
-      {#if dp}<span class="st-note">{t("sourceTool.project.idLine", { id: dp.project.id })}{dp.date_modified ? ` · ${t("sourceTool.project.updated", { date: formatDate(dp.date_modified) })}` : ""}</span>{/if}
+      {#if dp}<span class="st-note">{t("sourceTool.project.idLine", { id: dp.project.id })}{dp.date_modified ? ` · ${t("sourceTool.project.updated", { date: formatDate(dp.date_modified) })}` : ""}{#if unsavedState} · <b>{t(`sourceTool.changes.unsaved.${unsavedState}`)}</b>{/if}</span>{/if}
       <div class="row">
         {#if shownIcon}<button class="st-link" onclick={() => (icon = "remove")}>{t("sourceTool.project.removeIcon")}</button>{/if}
         {#if isNew}<button class="st-link" onclick={async () => fromFiles(await pickVersionFiles())}>{t("sourceTool.project.fromFile")}</button>{/if}
@@ -149,7 +152,7 @@
     </div>
     <div class="buttons">
       {#if dp}<m3e-button variant="text" onclick={() => { alsoAssets = true; deleting = { kind: "project" }; }}><m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>{t("sourceTool.project.delete")}</m3e-button>{/if}
-      {#if !dp?.broken}<m3e-button variant="filled" disabled={!dirty || tool.saving} onclick={submit}>{tool.saving ? t("sourceTool.saving") : isNew ? t("sourceTool.project.create") : t("sourceTool.project.save")}</m3e-button>{/if}
+      {#if !dp?.broken}<m3e-button variant="filled" disabled={!dirty || tool.saving} onclick={submit}>{tool.saving ? t("sourceTool.saving") : isNew ? t("sourceTool.project.create") : t("sourceTool.changes.addToChanges")}</m3e-button>{/if}
     </div>
   </div>
 
@@ -187,7 +190,7 @@
         <textarea class="st-textarea body" bind:value={p.body} placeholder={t("sourceTool.project.bodyHint")} aria-label={t("sourceTool.project.body")}></textarea>
       {:else}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="st-md preview" onclick={linkClick}>{#if p.body.trim()}{@html renderMarkdown(p.body)}{:else}<p class="st-note">{t("sourceTool.project.bodyEmpty")}</p>{/if}</div>
+        <div class="rich preview" onclick={linkClick}>{#if p.body.trim()}{@html renderRich(p.body, "markdown", null)}{:else}<p class="st-note">{t("sourceTool.project.bodyEmpty")}</p>{/if}</div>
       {/if}
     </section>
 
@@ -266,7 +269,7 @@
     <p class="st-note">{deleting.kind === "project" ? t("sourceTool.project.deleteText") : t("sourceTool.version.deleteText")}</p>
     {#if urls.length}
       <!-- svelte-ignore a11y_label_has_associated_control -->
-      <label class="st-check"><m3e-checkbox checked={alsoAssets} onchange={(e: Event) => (alsoAssets = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.project.alsoAssets", { count: urls.length })}</label>
+      <label class="st-check"><m3e-checkbox checked={alsoAssets} onchange={(e: Event) => (alsoAssets = (e.currentTarget as HTMLInputElement).checked)}></m3e-checkbox>{t("sourceTool.changes.alsoAssetsLater", { count: urls.length })}</label>
     {/if}
     {#snippet actions()}
       <m3e-button variant="text" onclick={() => (deleting = null)}>{t("common.cancel")}</m3e-button>

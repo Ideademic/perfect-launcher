@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalDialog } from "../../lib/dialogKeys";
   import { showInFiles, movedToTrash, trashName } from "../../lib/platform";
   import { api, assetUrl, openPath, revealPath, type Instance, type Screenshot } from "../../lib/api";
   import { toast } from "../../lib/state.svelte";
@@ -51,14 +52,10 @@
     viewing = (viewing + by + shots.length) % shots.length;
   }
   function onkey(e: KeyboardEvent) {
-    if (viewing === null || confirmDelete) return;
     if (e.key === "ArrowLeft") { step(-1); e.preventDefault(); }
     else if (e.key === "ArrowRight") { step(1); e.preventDefault(); }
-    else if (e.key === "Escape") viewing = null;
   }
 </script>
-
-<svelte:window onkeydown={onkey} />
 
 <div class="scroll">
   {#if loaded && shots.length === 0}
@@ -95,7 +92,7 @@
 {#if current && viewing !== null}
   {@const s = current}
   <div class="scrim" onclick={() => (viewing = null)} role="presentation"></div>
-  <div class="viewer" role="dialog" aria-modal="true" aria-label={s.name}>
+  <div class="viewer" role="dialog" aria-modal="true" aria-label={s.name} use:modalDialog={{ onescape: () => (viewing = null), onkey }}>
     <div class="vbar">
       <div class="vtitle"><div>{date(s.modified)}</div><div class="vsub">{s.name} · {t("screenshots.position", { n: viewing + 1, total: shots.length })}</div></div>
       <m3e-icon-button aria-label={t("common.open")} title={t("common.open")} onclick={() => open(s)}><m3e-icon variant="rounded" name="open_in_new"></m3e-icon></m3e-icon-button>

@@ -1,5 +1,6 @@
-// Perfect Source Tool's state: the token's account, the open source, toasts, and saving.
-import { api, SOURCE_CHANGED, type DraftProject, type Settings, type SourceProblem, type ToolAccount, type ToolEdit, type ToolSaved, type ToolSource } from "../lib/api";
+// Perfect Source Tool's state: the token's account, the open source, toasts, and its unsaved changes: edits are
+// staged (kept on this computer, replayed on GitHub's source) and saved together as one commit.
+import { api, listen, SOURCE_CHANGED, type DraftProject, type Settings, type SourceProblem, type ToolAccount, type ToolDiscarded, type ToolEdit, type ToolSaved, type ToolSource, type ToolStaged } from "../lib/api";
 import { setLanguage, t } from "../lib/i18n/index.svelte";
 
 export const tool = $state({
@@ -13,7 +14,15 @@ export const tool = $state({
   selected: null as string | null,
   /** GitHub has commits this view doesn't (another computer, the website). */
   changed: false,
+  /** Staging an edit, or committing. */
   saving: false,
+  committing: false,
+  /** The unsaved changes panel is open. */
+  changesOpen: false,
+  /** Problems that stopped the last commit (the changes together would break the source). */
+  commitBlocked: null as SourceProblem[] | null,
+  /** Bumped after every change to the draft, so "Preview in Browse" reloads. */
+  revision: 0,
   /** Problems from "Check source", shown above the projects. */
   checked: null as SourceProblem[] | null,
   /** Problems that stopped the last save, by project id ("" for the source). */
@@ -33,6 +42,12 @@ export function toast(text: string, error = false) {
 export async function init() {
   try { tool.settings = await api.getSettings(); } catch { /* defaults */ }
   await setLanguage(tool.settings?.language ?? null);
+  // Changes made in the launcher's Settings while this window is open (shell: set_settings).
+  listen<Settings>("settings-changed", (s) => {
+    const language = s.language !== tool.settings?.language;
+    tool.settings = s;
+    if (language) setLanguage(s.language ?? null);
+  });
   document.title = "Perfect Source Tool";
   try { tool.account = await api.toolAccount(); } catch (e) { tool.accountError = String(e); }
   tool.ready = true;
@@ -42,22 +57,28 @@ export const project = (id: string | null): DraftProject | null => tool.source?.
 
 /** Show a freshly loaded source. */
 export function opened(s: ToolSource) {
-  tool.source = s; tool.changed = false; tool.checked = null; tool.blocked = {};
+  tool.source = s; tool.changed = false; tool.checked = null; tool.blocked = {}; tool.commitBlocked = null; tool.revision++;
   if (tool.selected !== "new" && !project(tool.selected)) tool.selected = s.draft.projects[0]?.project.id ?? null;
+  if (s.conflicts) tool.changesOpen = true;
 }
 
-/** Commit one edit. Returns the result when it was saved; problems that stop it are kept in `blocked`. */
-export async function save(edit: ToolEdit, iconPng: string | null = null, removeIcon = false): Promise<ToolSaved | null> {
+/** The source changed (a change staged, discarded or saved): show it and refresh what depends on it. */
+async function update(s: ToolSource) {
+  tool.source = s;
+  tool.revision++;
+  if (tool.checked) tool.checked = await api.toolCheck().catch(() => tool.checked);
+}
+
+const keyOf = (edit: ToolEdit) => edit.kind === "version" || edit.kind === "delete_version" ? edit.project_id : edit.kind === "project" ? (edit.is_new ? "new" : edit.project.id) : edit.kind === "delete_project" ? edit.id : "";
+
+/** Set a repository up as a source: committed right away (source.json, index.json and a README). */
+export async function setUp(edit: ToolEdit & { kind: "init" }): Promise<ToolSaved | null> {
   if (!tool.source || tool.saving) return null;
   tool.saving = true;
-  const key = edit.kind === "version" || edit.kind === "delete_version" ? edit.project_id : edit.kind === "project" ? (edit.is_new ? "new" : edit.project.id) : edit.kind === "delete_project" ? edit.id : "";
   try {
-    const r = await api.toolSave(edit, tool.source.head, iconPng, removeIcon);
-    tool.source = r.source;
-    if (!r.saved) { tool.blocked = { ...tool.blocked, [key]: r.problems }; toast(t("sourceTool.notSaved"), true); return null; }
-    const { [key]: _, ...rest } = tool.blocked;
-    tool.blocked = rest;
-    if (tool.checked) tool.checked = await api.toolCheck().catch(() => tool.checked);
+    const r = await api.toolSave(edit, tool.source.head);
+    await update(r.source);
+    if (!r.saved) { tool.blocked = { ...tool.blocked, "": r.problems }; toast(t("sourceTool.notSaved"), true); return null; }
     toast(t("sourceTool.committed", { message: r.message }));
     return r;
   } catch (e) {
@@ -65,6 +86,90 @@ export async function save(edit: ToolEdit, iconPng: string | null = null, remove
     else toast(String(e), true);
     return null;
   } finally { tool.saving = false; }
+}
+
+/** Add one edit to the unsaved changes (nothing goes to GitHub yet). Problems that stop it are kept in `blocked`.
+ *  `assets`: release files uploaded for it; `deleteAssets`: release files it stops using (deleted once saved). */
+export async function stage(edit: ToolEdit, iconPng: string | null = null, removeIcon = false, assets: string[] = [], deleteAssets: string[] = []): Promise<ToolStaged | null> {
+  if (!tool.source || tool.saving) return null;
+  tool.saving = true;
+  const key = keyOf(edit);
+  try {
+    const r = await api.toolStage(edit, iconPng, removeIcon, assets, deleteAssets);
+    await update(r.source);
+    if (!r.staged) { tool.blocked = { ...tool.blocked, [key]: r.problems }; toast(t("sourceTool.notSaved"), true); return null; }
+    const { [key]: _, ...rest } = tool.blocked;
+    tool.blocked = rest;
+    tool.commitBlocked = null;
+    toast(t("sourceTool.changes.staged", { message: r.message }));
+    return r;
+  } catch (e) { toast(String(e), true); return null; }
+  finally { tool.saving = false; }
+}
+
+/** Save every unsaved change to GitHub as one commit. When GitHub moved on, the changes are replayed on it first
+ *  (and conflicts shown) instead. */
+export async function commit(message: string | null = null): Promise<boolean> {
+  if (!tool.source || tool.committing) return false;
+  tool.committing = true;
+  try {
+    const r = await api.toolCommit(tool.source.head, message?.trim() || null);
+    await update(r.source);
+    if (!r.saved) { tool.commitBlocked = r.problems; toast(t("sourceTool.notSaved"), true); return false; }
+    tool.commitBlocked = null;
+    tool.changed = false;
+    toast(t("sourceTool.committed", { message: r.message }));
+    if (r.deleted) toast(t("sourceTool.project.assetsDeleted", { count: r.deleted }));
+    if (r.delete_error) toast(t("sourceTool.changes.deleteFailed", { error: r.delete_error }), true);
+    return true;
+  } catch (e) {
+    if (String(e) === SOURCE_CHANGED) {
+      await rebase();
+      toast(tool.source?.conflicts ? t("sourceTool.changes.rebasedConflicts", { count: tool.source.conflicts }) : t("sourceTool.changes.rebased"), !!tool.source?.conflicts);
+    } else toast(String(e), true);
+    return false;
+  } finally { tool.committing = false; }
+}
+
+/** Read GitHub again and replay the unsaved changes on it. */
+export async function rebase() {
+  try { opened(await api.toolRebase()); } catch (e) { toast(String(e), true); }
+}
+
+/** Discard an unsaved change. Returns the dependents when it has some and `cascade` is false (nothing discarded). */
+export async function discard(id: string, deleteAssets: boolean, cascade = false): Promise<ToolDiscarded | null> {
+  if (!tool.source || tool.saving) return null;
+  tool.saving = true;
+  try {
+    const r = await api.toolDiscard(id, deleteAssets, cascade);
+    await update(r.source);
+    if (r.done) {
+      tool.blocked = {}; tool.commitBlocked = null;
+      if (tool.selected && tool.selected !== "new" && !project(tool.selected)) tool.selected = tool.source!.draft.projects[0]?.project.id ?? null;
+      toast(r.deleted ? t("sourceTool.changes.discardedFiles", { count: r.deleted }) : t("sourceTool.changes.discarded"));
+    }
+    return r;
+  } catch (e) { toast(String(e), true); return null; }
+  finally { tool.saving = false; }
+}
+
+/** A conflict: keep mine on top of GitHub's, or take GitHub's (discarding mine). */
+export async function resolve(id: string, keep: boolean) {
+  if (!tool.source || tool.saving) return;
+  tool.saving = true;
+  try {
+    await update(await api.toolResolve(id, keep));
+    if (tool.selected && tool.selected !== "new" && !project(tool.selected)) tool.selected = tool.source!.draft.projects[0]?.project.id ?? null;
+  } catch (e) { toast(String(e), true); }
+  finally { tool.saving = false; }
+}
+
+/** How a project differs from GitHub's: "new", "deleted", "modified", or null. */
+export function projectState(id: string): "new" | "modified" | "deleted" | null {
+  const cs = (tool.source?.changes ?? []).filter((c) => c.project === id && !c.conflict);
+  if (cs.some((c) => c.kind === "project" && c.state === "new")) return "new";
+  if (cs.some((c) => c.kind === "delete_project")) return "deleted";
+  return cs.length ? "modified" : null;
 }
 
 export async function reload() {

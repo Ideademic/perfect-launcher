@@ -4,12 +4,14 @@
   import { onMount } from "svelte";
   import { inTauri } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
+  import { looks } from "../lib/a11yPrefs.svelte";
   import { init, tool } from "./store.svelte";
   import TokenSetup from "./TokenSetup.svelte";
   import RepoPicker from "./RepoPicker.svelte";
   import Editor from "./Editor.svelte";
 
   let dragging = $state(false);
+  const look = $derived(looks(tool.settings));
   onMount(async () => {
     await init();
     if (inTauri) {
@@ -38,7 +40,9 @@
 <svelte:window ondragover={(e) => { if (!inTauri && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); dragging = !!tool.source?.draft.initialized; } }}
                ondragleave={(e) => { if (!inTauri && !e.relatedTarget) dragging = false; }} ondrop={browserDrop} />
 
-<m3e-theme color={tool.settings?.accent ?? "#3d7a4f"} scheme={tool.settings?.scheme ?? "auto"} motion="expressive">
+<m3e-theme color={tool.settings?.accent ?? "#3d7a4f"} scheme={tool.settings?.scheme ?? "auto"} strong-focus
+           motion={look.motion === "reduced" ? "standard" : "expressive"} contrast={look.contrast}
+           data-motion={look.motion} data-contrast={look.contrast}>
   <div class="tool">
     {#if !tool.ready}
       <div class="center"><m3e-loading-indicator></m3e-loading-indicator></div>
@@ -54,7 +58,7 @@
     <div class="drop"><div class="card"><m3e-icon variant="rounded" name="upload_file"></m3e-icon>{t("sourceTool.dropFiles")}</div></div>
   {/if}
   {#if tool.toast}
-    <div class="toast" class:error={tool.toast.error} role="status">
+    <div class="toast" class:error={tool.toast.error} role={tool.toast.error ? "alert" : "status"}>
       <span>{tool.toast.text}</span>
       <m3e-icon-button onclick={() => (tool.toast = null)} aria-label={t("common.dismiss")}><m3e-icon variant="rounded" name="close"></m3e-icon></m3e-icon-button>
     </div>

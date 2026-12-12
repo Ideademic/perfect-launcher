@@ -7,6 +7,7 @@
   import { app, refreshSharing, toast } from "../../lib/state.svelte";
   import { requestAction } from "../../lib/instanceActions";
   import { friendName, shareError } from "../../lib/shareActions.svelte";
+  import { notify } from "../../lib/inbox.svelte";
   import { renderInstanceIcon } from "../../lib/iconRender";
   import { parseIcon } from "../../lib/icons";
   import { leaf, tick, toggle } from "../../lib/shareTree";
@@ -69,7 +70,12 @@
       const r = await api.sharePush(instance.id, to, [...folders], await symbolPng());
       info = r.info;
       foldersFrom = `owner:${r.info.owner?.folders.join("|") ?? ""}`;
-      if (r.unsent.length) toast(t("sharing.tab.unsent", { names: formatList(r.unsent.map(friendName)) }), true);
+      if (r.unsent.length) {
+        const names = formatList(r.unsent.map(friendName));
+        toast(t("sharing.tab.unsent", { names }), true);
+        // A reminder to send it again later, wherever the person is by then.
+        notify(null, "share-unsent", "packs", { name: instance.name, friends: names, instance: instance.id }, { failed: true, background: true });
+      }
       else toast(t("sharing.tab.sent", { version: String(r.version) }));
       for (const s of r.skipped) toast(t("sharing.tab.skipped", { title: s.title, reason: s.reason }), true);
       refreshSharing();

@@ -89,12 +89,22 @@
   shortcutOptions().then((o) => (shortcutDests = o.destinations));
   async function openContext(e: MouseEvent, inst: Instance) {
     e.preventDefault();
+    await showMenuAt(inst, e.clientX, e.clientY);
+  }
+  async function showMenuAt(inst: Instance, x: number, y: number) {
     ctx = inst;
     if (!anchor || !ctxMenu) return;
-    anchor.style.left = `${e.clientX}px`;
-    anchor.style.top = `${e.clientY}px`;
+    anchor.style.left = `${x}px`;
+    anchor.style.top = `${y}px`;
     await tick();
     ctxMenu.show(anchor);
+  }
+  // The same menu from the keyboard (macOS has no menu key): Shift+F10 or the menu key on the row, under its name.
+  function rowKey(e: KeyboardEvent, inst: Instance) {
+    if (!((e.shiftKey && e.key === "F10") || e.key === "ContextMenu")) return;
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    showMenuAt(inst, r.left + 72, r.bottom - 8);
   }
 </script>
 
@@ -169,7 +179,8 @@
           {@const shareUp = receivedShare(inst.id)?.update === "ask"}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="row" class:active={app.selected === inst.id} class:drop-target={app.dropTarget === inst.id} data-instance={inst.id} oncontextmenu={(e) => openContext(e, inst)}>
-            <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} aria-label={t("library.openInstance", { name: inst.name })}></button>
+            <button class="hit" onclick={() => (app.selected = app.selected === inst.id ? null : inst.id)} onkeydown={(e) => rowKey(e, inst)}
+                    aria-label={t("library.openInstance", { name: inst.name })} aria-keyshortcuts="Shift+F10" aria-haspopup="menu"></button>
             <InstanceIcon instance={inst} />
             <div class="text">
               <div class="name">

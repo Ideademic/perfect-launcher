@@ -1,11 +1,15 @@
 //! Perfect Source Tool's engine: read a source from a GitHub repository,
-//! apply one edit (source details, a project, a version) to it, check the
-//! result with the same validator the launcher uses, and write it back as
+//! apply edits (source details, a project, a version) to it, check the
+//! result with the same validator the launcher uses, and write them back as
 //! one commit through the Git Data API (blobs → tree → commit → ref).
 //!
-//! `index.json` is regenerated on every save and a changed project gets a
-//! fresh `date_modified`, so launchers notice. A branch that moved since the
-//! source was loaded is never overwritten ([`super::github::CHANGED`]).
+//! Edits are staged first as unsaved changes (see [`super::drafts`]: an op
+//! log replayed on the source as it is on GitHub, kept on disk) and saved
+//! together by [`Session::commit_all`]. `index.json` is regenerated on every
+//! commit and changed projects get a fresh `date_modified`, so launchers
+//! notice. A branch that moved since the source was loaded is never
+//! overwritten ([`super::github::CHANGED`]); [`Session::rebase`] replays the
+//! changes on the new commit instead.
 
 use super::format::{self, Index, IndexHit, Problem, Project, SourceMeta, Version, FORMAT};
 use super::github::{GitHub, CHANGED};
@@ -77,9 +81,9 @@ pub struct Draft {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum IconChange { #[default] Keep, Set(Vec<u8>), Remove }
 
-/// One change, saved as one commit (made once per save, so its size doesn't matter).
+/// One edit (kept in the unsaved changes; its size doesn't matter).
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
     /// Write source.json, index.json and a README into a repository without them.
@@ -110,6 +114,8 @@ pub struct Change {
     pub writes: Vec<(String, Option<Vec<u8>>)>,
     /// The project the edit was about (its id, which is new for a new project).
     pub project: Option<String>,
+    /// The version the edit was about (its id, which is new for a new version).
+    pub version: Option<String>,
 }
 
 fn pretty<T: Serialize>(v: &T) -> Vec<u8> {
@@ -188,7 +194,7 @@ pub fn readme(meta: &SourceMeta, repo: &str) -> String {
 
 impl DraftProject {
     pub fn id(&self) -> &str { &self.project.project.id }
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         let p = &self.project.project;
         if p.title.trim().is_empty() { p.id.clone() } else { p.title.trim().to_string() }
     }
@@ -243,6 +249,36 @@ pub fn check(d: &Draft) -> Vec<Problem> {
         p.extend(format::check_project(&hit, &dp.project.project, &versions, &same));
     }
     p
+}
+
+/// The draft as Perfect Launcher would read it once it's saved (a
+/// [`Snapshot`](super::snapshot::Snapshot), like `Snapshot::refresh` makes):
+/// projects with errors, bad ids or unknown types are left out, and their
+/// problems listed. Perfect Source Tool's "Preview in Browse" shows this with
+/// the launcher's own search, project page and versions code.
+pub fn snapshot_of(d: &Draft) -> super::snapshot::Snapshot {
+    use super::snapshot::{Entry, Snapshot};
+    let ix = build_index(d);
+    let mut problems = format::check_meta(&d.meta.meta);
+    problems.extend(format::check_index(&ix));
+    let mut seen = HashSet::new();
+    let wanted: Vec<&IndexHit> = ix.projects.iter()
+        .filter(|h| format::valid_project_id(&h.project_id) && format::PROJECT_TYPES.contains(&h.project_type.as_str()) && seen.insert(h.project_id.clone()))
+        .collect();
+    let same: HashSet<&str> = wanted.iter().map(|h| h.project_id.as_str()).collect();
+    let mut projects = std::collections::BTreeMap::new();
+    for h in &wanted {
+        let Some(dp) = d.projects.iter().find(|p| p.id() == h.project_id && p.broken.is_none()) else { continue };
+        let versions: Vec<Version> = dp.versions.iter().map(|v| v.version.clone()).collect();
+        let p = format::check_project(h, &dp.project.project, &versions, &same);
+        let broken = p.iter().any(Problem::is_error);
+        problems.extend(p);
+        if broken { continue; }
+        projects.insert(h.project_id.clone(), Entry { stamp: h.date_modified.clone(), project: dp.project.project.clone(), versions, icon: dp.icon.clone() });
+    }
+    let now = chrono::Utc::now();
+    let hits = ix.projects.clone();
+    Snapshot { meta: d.meta.meta.clone(), refreshed: Some(now), checked: Some(now), error: None, index_etag: None, index_modified: None, hits, projects, problems }
 }
 
 fn normalize_meta(m: &mut MetaDoc) {
@@ -383,12 +419,14 @@ pub fn apply(d: &mut Draft, edit: Edit, now: &str, author: &str, repo: &str) -> 
                         return Err(Error::Other(format!("The version id “{}” is taken or uses characters other than letters, digits, '-', '_' and '.'.", v.id)));
                     }
                     c.message = format!("Edit {title} {}", v.version_number);
+                    c.version = Some(v.id.clone());
                     dp.versions[i] = version;
                 }
                 None => {
                     let wanted = if v.id.trim().is_empty() { slugify(&format!("{project_id}-{}", v.version_number), true) } else { v.id.trim().to_string() };
                     v.id = unique_id(&wanted, |c| taken(c, None) || !format::valid_project_id(c));
                     c.message = format!("Add {title} {}", v.version_number);
+                    c.version = Some(v.id.clone());
                     dp.versions.push(version);
                 }
             }
@@ -404,6 +442,7 @@ pub fn apply(d: &mut Draft, edit: Edit, now: &str, author: &str, repo: &str) -> 
             let i = dp.versions.iter().position(|x| x.version.id == version_id).ok_or_else(|| Error::Other("That version isn't in this project any more. Reload it.".into()))?;
             let v = dp.versions.remove(i);
             c.message = format!("Delete {} {}", dp.title(), v.version.version_number);
+            c.version = Some(version_id);
             dp.project.project.updated = now.to_string();
             dp.date_modified = now.to_string();
             dp.refresh();
@@ -432,6 +471,15 @@ pub struct Session {
     /// Files in the repository, to know which can be deleted.
     #[serde(skip)]
     pub files: HashSet<String>,
+    /// The source as it is on GitHub at `head`; `draft` is this with `ops` replayed on it.
+    #[serde(skip)]
+    pub base: Draft,
+    /// Unsaved changes, oldest first.
+    #[serde(skip)]
+    pub ops: Vec<super::drafts::DraftOp>,
+    /// Why each of `ops` couldn't be replayed (None: it was).
+    #[serde(skip)]
+    pub conflicts: Vec<Option<super::drafts::Conflict>>,
 }
 
 /// What a save did.
@@ -463,7 +511,8 @@ impl Session {
         let branch = branch.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(&r.default_branch).to_string();
         let mut s = Session { repo: r.full_name.clone(), branch: branch.clone(), head: String::new(), private: r.private, page: r.html_url.clone(),
             draft: Draft { meta: MetaDoc { meta: SourceMeta { format: FORMAT, name: r.name.clone(), description: r.description.clone().unwrap_or_default(), ..Default::default() }, extra: Map::new() }, ..Default::default() },
-            problems: vec![], files: HashSet::new() };
+            problems: vec![], files: HashSet::new(), base: Draft::default(), ops: vec![], conflicts: vec![] };
+        s.base = s.draft.clone();
         let Some(head) = gh.head(repo, &branch).await? else { return Ok(s) };
         s.head = head;
         let tree: HashMap<String, String> = gh.tree(repo, &gh.commit_tree(repo, &s.head).await?).await?.into_iter().map(|e| (e.path, e.sha)).collect();
@@ -516,30 +565,29 @@ impl Session {
             s.problems.extend(p);
             s.draft.projects.push(dp);
         }
+        s.base = s.draft.clone();
         Ok(s)
     }
 
-    /// Apply `edit` and commit it, if the branch is still at `expected` and the edit adds no errors.
+    /// Apply `edit` and commit it (with any other unsaved changes), if the
+    /// branch is still at `expected` and the edit adds no errors. Nothing is
+    /// left staged when it isn't saved.
     pub async fn save(&mut self, gh: &GitHub, edit: Edit, expected: &str, author: &str) -> Result<Saved> {
         if expected != self.head { return Err(Error::Other(CHANGED.into())); }
-        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-        let before: HashSet<(String, String)> = check(&self.draft).into_iter().filter(Problem::is_error).map(|p| (p.file, p.message)).collect();
-        let mut draft = self.draft.clone();
-        let change = apply(&mut draft, edit, &now, author, &self.repo)?;
-        let after = check(&draft);
-        let new_errors: Vec<Problem> = after.iter().filter(|p| p.is_error() && !before.contains(&(p.file.clone(), p.message.clone()))).cloned().collect();
-        if !new_errors.is_empty() {
-            return Ok(Saved { saved: false, problems: new_errors, message: change.message, project: change.project });
+        let (ops, draft, conflicts) = (self.ops.clone(), self.draft.clone(), self.conflicts.clone());
+        let staged = self.stage(edit, author, vec![], vec![])?;
+        if !staged.staged {
+            return Ok(Saved { saved: false, problems: staged.problems, message: staged.message, project: staged.project });
         }
-        // Deleting a file that isn't there makes GitHub refuse the whole tree.
-        let writes: Vec<(String, Option<Vec<u8>>)> = change.writes.into_iter().filter(|(p, b)| b.is_some() || self.files.contains(p)).collect();
-        let head = commit(gh, &self.repo, &self.branch, &self.head, &change.message, &writes).await?;
-        for (p, b) in &writes { if b.is_some() { self.files.insert(p.clone()); } else { self.files.remove(p); } }
-        self.head = head;
-        self.draft = draft;
-        Ok(Saved { saved: true, problems: after.into_iter().filter(|p| !p.is_error()).collect(), message: change.message, project: change.project })
+        match self.commit_all(gh, expected, None).await {
+            Ok(c) if c.saved => Ok(Saved { saved: true, problems: c.problems, message: staged.message, project: staged.project }),
+            r => {
+                (self.ops, self.draft, self.conflicts) = (ops, draft, conflicts);
+                let c = r?;
+                Ok(Saved { saved: false, problems: c.problems, message: staged.message, project: staged.project })
+            }
+        }
     }
-
 }
 
 /// Write `writes` on top of `branch` as one commit, if the branch is still at

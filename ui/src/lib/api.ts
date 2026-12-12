@@ -28,7 +28,10 @@ export interface Instance {
 /** World backups an instance has (asked about when it's deleted). */
 export interface BackupInfo { count: number; size: number }
 export interface Settings {
-  accent: string; scheme: "light" | "dark" | "auto"; memory_mb: number; concurrency: number;
+  accent: string; scheme: "light" | "dark" | "auto";
+  /** Animations and contrast; "system" follows the OS (prefers-reduced-motion, prefers-contrast). */
+  motion: "system" | "reduced" | "full"; contrast: "system" | "standard" | "high";
+  memory_mb: number; concurrency: number;
   show_snapshots: boolean; close_on_launch: boolean; java_path: string | null; auto_download_java: boolean; jvm_args: string[];
   resolution: [number, number] | null; client_id: string | null;
   /** Look for a new Perfect Launcher version on startup. */
@@ -37,6 +40,10 @@ export interface Settings {
   language: string | null;
   /** Sharing: Nostr relays and Blossom servers (Settings → Sharing → Advanced). */
   share_relays: string[]; share_servers: string[];
+  /** Check mods for problems the loader would refuse before each launch (Settings → Game). */
+  check_mods_before_launch: boolean;
+  /** Inbox categories that don't show in the inbox (Settings → General → Inbox). */
+  inbox_muted: InboxCategory[];
 }
 export interface SystemJava { path: string; home: string; major: number; version: string; vendor: string | null; arch: string; source: string }
 /** Launch failed because no installed Java fits; offer to download Mojang's. */
@@ -278,11 +285,28 @@ export interface VersionDoc {
 }
 /** `icon` is a URL to show (repository icons come as data: URLs); `broken` says why the files couldn't be read. */
 export interface DraftProject { project: ProjectDoc; versions: VersionDoc[]; date_modified: string; icon: string | null; broken: string | null }
-/** An open source. `head` is the commit it's as of ("" for an empty repository). */
+/** Why an unsaved change can't be replayed on GitHub's source. `can_keep`: GitHub changed the same thing, and
+ *  "Keep mine" puts this change on top; false: only discarding it helps. */
+export interface ToolConflict { reason: string; can_keep: boolean }
+/** An unsaved change (content/custom/drafts.rs). `state` is for the project list's dots. */
+export interface PendingChange {
+  id: string; at: string; message: string; kind: ToolEdit["kind"]; project: string | null; version: string | null;
+  state: "new" | "modified" | "deleted"; assets: string[]; assets_to_delete: string[]; conflict: ToolConflict | null;
+}
+/** An open source. `head` is the commit it's as of ("" for an empty repository); `draft` has the unsaved `changes` in it. */
 export interface ToolSource {
   repo: string; branch: string; head: string; private: boolean; page: string; files_repo: string;
   draft: { meta: SourceMetaDoc; projects: DraftProject[]; initialized: boolean }; problems: SourceProblem[];
+  changes: PendingChange[]; conflicts: number;
 }
+/** A repository's branch with unsaved changes on this computer. */
+export interface ToolDraftSummary { repo: string; branch: string; changes: number }
+/** `staged` false: the edit would add `problems` (errors), nothing was staged. `deleted`: release files deleted now (only the draft used them). */
+export interface ToolStaged { staged: boolean; problems: SourceProblem[]; message: string; project: string | null; source: ToolSource; deleted: number }
+/** `done` false: `dependents` can't apply without the change, nothing was discarded (ask, then discard with `cascade`). */
+export interface ToolDiscarded { done: boolean; dependents: PendingChange[]; source: ToolSource; deleted: number }
+/** `saved` false: the changes together would add `problems`, nothing was committed. */
+export interface ToolCommitted { saved: boolean; problems: SourceProblem[]; message: string; source: ToolSource; deleted: number; delete_error: string | null }
 export type ToolEdit =
   | { kind: "init" | "source"; meta: SourceMetaDoc }
   | { kind: "project"; project: ProjectDoc; is_new: boolean }
@@ -443,7 +467,25 @@ export const api = {
   setActiveAccount: (uuid: string) => invoke<AccountList>("set_active_account", { uuid }),
   removeAccount: (uuid: string) => invoke<AccountList>("remove_account", { uuid }),
   runningInstances: () => invoke<string[]>("running_instances"),
-  launch: (id: string, quickPlay: QuickPlay | null = null) => invoke<void>("launch_instance", { id, quickPlay }),
+  /** Start an instance. Rejects with MOD_PROBLEMS:… (see parseModProblems) unless `skipCheck`, NEEDS_JAVA:…, NEEDS_NATIVE_BUILD:… or a sentence. */
+  launch: (id: string, quickPlay: QuickPlay | null = null, skipCheck = false) => invoke<void>("launch_instance", { id, quickPlay, skipCheck }),
+  /** Check an instance's enabled mods now. */
+  modProblems: (id: string) => invoke<ModProblems>("mod_problems", { id }),
+  /** "Don't ask again" for this set of problems (`key` is the report's set_key). */
+  dismissModProblems: (id: string, key: string) => invoke<void>("dismiss_mod_problems", { id, key }),
+  /** Projects for missing mod ids, from the enabled sources in priority order (ids not found are left out). */
+  findMissingMods: (id: string, ids: string[]) => invoke<FoundMod[]>("find_missing_mods", { id, ids }),
+
+  // ---------- inbox (src-tauri/src/inbox_cmds.rs; never system notifications) ----------
+  inboxGet: () => invoke<InboxFile>("inbox_get"),
+  /** Record an event; changes are announced as `inbox-changed`. */
+  inboxAdd: (kind: string, category: InboxCategory, params: Record<string, string | number> = {}) => invoke<InboxEvent>("inbox_add", { kind, category, params }),
+  inboxMark: (keys: string[]) => invoke<void>("inbox_mark", { keys }),
+  inboxDismiss: (keys: string[]) => invoke<void>("inbox_dismiss", { keys }),
+  /** Remove every event and the derived items now showing (`keys`). */
+  inboxClear: (keys: string[]) => invoke<void>("inbox_clear", { keys }),
+  /** Forget read/dismissed marks of derived items not in `liveKeys`. */
+  inboxPrune: (liveKeys: string[]) => invoke<void>("inbox_prune", { liveKeys }),
   /** Ask the game to quit; `force` kills it (for a game that doesn't respond). */
   stop: (id: string, force = false) => invoke<void>("stop_instance", { id, force }),
   listSystemJavas: () => invoke<SystemJava[]>("list_system_javas"),
@@ -617,6 +659,24 @@ export const api = {
   toolDeleteAssets: (urls: string[]) => invoke<number>("tool_delete_assets", { urls }),
   toolInspectFiles: (paths: string[]) => invoke<FileInfo[]>("tool_inspect_files", { paths }),
   toolPreview: (readKey: string | null) => invoke<SourcePreview>("tool_preview", { readKey }),
+  /** Add an edit to the unsaved changes (nothing goes to GitHub). `assets`: release files uploaded for it;
+   *  `deleteAssets`: release files it stops using (deleted after the commit, or now when only the draft used them). */
+  toolStage: (edit: ToolEdit, iconPng: string | null = null, removeIcon = false, assets: string[] = [], deleteAssets: string[] = []) =>
+    invoke<ToolStaged>("tool_stage", { edit, iconPng, removeIcon, assets, deleteAssets }),
+  toolChanges: () => invoke<PendingChange[]>("tool_changes"),
+  toolDiscard: (id: string, deleteAssets: boolean, cascade = false) => invoke<ToolDiscarded>("tool_discard", { id, deleteAssets, cascade }),
+  /** A conflict: keep mine on top of GitHub's (`keep`), or take GitHub's (discards the change). */
+  toolResolve: (id: string, keep: boolean) => invoke<ToolSource>("tool_resolve", { id, keep }),
+  /** One commit with every unsaved change. Rejects with SOURCE_CHANGED when GitHub has newer commits than `head`. */
+  toolCommit: (head: string, message: string | null = null) => invoke<ToolCommitted>("tool_commit", { head, message }),
+  /** Read GitHub again and replay the unsaved changes on it. */
+  toolRebase: () => invoke<ToolSource>("tool_rebase"),
+  toolDrafts: () => invoke<ToolDraftSummary[]>("tool_drafts"),
+  // "Preview in Browse": the open draft through the launcher's own Browse code (source "custom:preview").
+  toolPreviewSearch: (query: SearchQuery) => invoke<SearchResults>("tool_preview_search", { query }),
+  toolPreviewPage: (id: string) => invoke<ProjectPage>("tool_preview_page", { id }),
+  toolPreviewVersions: (query: VersionQuery) => invoke<VersionPage>("tool_preview_versions", { query }),
+  toolPreviewChangelog: (project: string, version: string) => invoke<RichText | null>("tool_preview_changelog", { project, version }),
 
   // ---------- sharing (Nostr + Blossom) ----------
   /** Identity, friends, connection and the packs friends shared. Refresh on `sharing-changed`. */
@@ -632,6 +692,8 @@ export const api = {
   /** Add a friend by their npub. */
   sharingAddFriend: (key: string) => invoke<void>("sharing_add_friend", { key }),
   sharingRemoveFriend: (pubkey: string) => invoke<void>("sharing_remove_friend", { pubkey }),
+  /** Ignore a friend request (accepting one is sharingAddFriend with its key). */
+  sharingIgnoreRequest: (pubkey: string) => invoke<void>("sharing_ignore_request", { pubkey }),
   /** An instance's Sharing tab. */
   shareInfo: (id: string) => invoke<ShareInfo>("share_info", { id }),
   /** Share instance `id` with friends `to` (hex keys), with these top-level folders; pushes a new version when anything changed.
@@ -674,15 +736,20 @@ export const api = {
 // ---------- sharing types (mirror src-tauri/src/sharing_cmds.rs and launcher_core::share) ----------
 export interface ShareChanges { added: string[]; removed: string[]; updated: string[]; folders: string[]; minecraft: [string, string] | null; loader: [string, string] | null }
 export interface ShareIdentity { username: string; npub: string; pubkey: string }
-export interface Friend { pubkey: string; npub: string; username: string | null; mutual: boolean; added: number }
+/** `mutual_at`: when they added us back (Unix seconds). */
+export interface Friend { pubkey: string; npub: string; username: string | null; mutual: boolean; added: number; mutual_at: number | null }
+/** Someone who added this person as a friend; Add (sharingAddFriend with `pubkey`) or Ignore. `at`: Unix seconds. */
+export interface FriendRequest { pubkey: string; npub: string; username: string; at: number }
 export type IncomingStatus = "pending" | "declined" | "accepted" | "revoked";
 /** "ask": show the update popup; "quiet": the person chose "don't ask again" for this version. */
 export type ShareUpdateState = "none" | "ask" | "quiet";
 export interface IncomingShare {
   share_id: string; from: string; from_name: string; name: string; version: number; minecraft: string; loader: string; size: number;
   status: IncomingStatus; instance: string | null; installed: number | null; update: ShareUpdateState; changes: ShareChanges | null; received_at: number;
+  /** When the friend stopped sharing it (Unix seconds). */
+  revoked_at: number | null;
 }
-export interface SharingOverview { identity: ShareIdentity | null; onboarding: boolean; connected: number; relays: number; friends: Friend[]; incoming: IncomingShare[] }
+export interface SharingOverview { identity: ShareIdentity | null; onboarding: boolean; connected: number; relays: number; friends: Friend[]; incoming: IncomingShare[]; requests: FriendRequest[] }
 /** A file or folder that can go with a shared pack; `name` is its path from the game folder, `children` what a folder holds. */
 export interface ShareEntry { name: string; folder: boolean; files: number; size: number; default_on: boolean; children?: ShareEntry[] }
 export type RecipientStatus = "sent" | "accepted" | "update_sent" | "declined";
@@ -710,3 +777,30 @@ export const loaderLabel: Record<LoaderKind, string> = {
 };
 /** "Resource pack" / "Resource packs" for a content kind, in the active language. */
 export const kindLabel = (k: Kind, plural = false) => (plural ? t(`kinds.${k}`) : t(`kind.${k}`));
+
+// ---------- the pre-launch mod check (mirror launcher_core::content::modcheck) ----------
+export type ModProblemKind = "duplicate" | "missing" | "version" | "minecraft" | "loader" | "breaks" | "optional_version" | "cycle" | "conflicts" | "recommends" | "wrong_loader";
+/** One problem. `file` is the mod's jar ("mods/x.jar"; for a duplicate, the copy to turn off); `other_*` the mod it's about;
+ *  `want` the versions it needs as written ("any"), `have` what's there; `suggest` a project that fixes it. */
+export interface ModProblem {
+  severity: "error" | "warning"; kind: ModProblemKind; mod_id: string; mod_name: string; file: string;
+  other_id: string | null; other_name: string | null; other_files: string[]; want: string | null; have: string | null;
+  suggest: { source: Source; project_id: string; title: string } | null; key: string;
+}
+/** A check's result: errors first; `set_key` names this set of errors ("" when none). */
+export interface ModReport { problems: ModProblem[]; set_key: string; checked: number }
+export interface ModProblems extends ModReport { dismissed: boolean }
+export interface FoundMod { id: string; source: Source; project_id: string; title: string; icon: string | null }
+/** The launch error with mod problems ("MOD_PROBLEMS:<json>"). */
+export const parseModProblems = (err: unknown): ModReport | null => {
+  const s = String(err);
+  if (!s.startsWith("MOD_PROBLEMS:")) return null;
+  try { return JSON.parse(s.slice("MOD_PROBLEMS:".length)) as ModReport; } catch { return null; }
+};
+
+// ---------- inbox (mirror src-tauri/src/inbox_cmds.rs) ----------
+export type InboxCategory = "friends" | "packs" | "downloads" | "updates" | "problems";
+export const INBOX_CATEGORIES: InboxCategory[] = ["friends", "packs", "downloads", "updates", "problems"];
+/** Something the UI recorded (`at`: Unix ms). The sentence comes from `kind` + `params` when shown. */
+export interface InboxEvent { id: string; kind: string; category: InboxCategory; params: Record<string, string | number>; at: number }
+export interface InboxFile { since: number; events: InboxEvent[]; read: string[]; dismissed: string[] }

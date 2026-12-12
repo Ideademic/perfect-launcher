@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalDialog } from "../lib/dialogKeys";
   // Install a project (or one version of it) without an instance picked: every instance that can use it,
   // with the version each would get, plus "New instance with this". One instance at a time, like Modrinth.
   import { api, kindIcon, loaderLabel, type Compatibility, type FileRef, type Hit, type Kind, type LoaderKind } from "../lib/api";
@@ -40,9 +41,8 @@
   const loaderText = (l: LoaderKind, mc: string) => (l === "vanilla" ? t("install.vanillaTarget", { minecraft: mc }) : l === "horizon" ? t("horizon.target", { minecraft: mc }) : t("install.loaderTarget", { minecraft: mc, loader: loaderLabel[l] }));
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="inst-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="inst-title" use:modalDialog={{ onescape: onclose }}>
   <div class="head">
     {#if hit.icon}<img src={hit.icon} alt="" />{:else}<span class="ph"><m3e-icon variant="rounded" name={kindIcon(kind)}></m3e-icon></span>{/if}
     <div class="titles">

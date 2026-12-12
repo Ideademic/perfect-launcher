@@ -1,9 +1,10 @@
 <script lang="ts">
-  // An open source: its projects on the left, the selected project (or a new one) on the right, and
-  // the source's tools in the top bar (check, preview as a friend, share, history, details).
+  // An open source: its projects on the left (dots for unsaved changes), the selected project (or a new one) on the
+  // right, and the source's tools in the top bar (unsaved changes, preview in Browse, check, preview as a friend,
+  // share, history, details).
   import { api, kindIcon, openUrl, type SourceProblem } from "../lib/api";
   import { t } from "../lib/i18n/index.svelte";
-  import { ON_PALETTE, PALETTE } from "../lib/sources.svelte";
+  import { ON_PALETTE, PALETTE } from "../lib/sourceLook";
   import Modal from "../components/Modal.svelte";
   import AccountChip from "./AccountChip.svelte";
   import ProjectEditor from "./ProjectEditor.svelte";
@@ -13,9 +14,12 @@
   import ShareDialog from "./ShareDialog.svelte";
   import ProblemList from "./ProblemList.svelte";
   import TokenHelp from "./TokenHelp.svelte";
-  import { project, reload, tool, toast } from "./store.svelte";
+  import ChangesPanel from "./ChangesPanel.svelte";
+  import { project, projectState, reload, tool, toast } from "./store.svelte";
+  // Browse's preview (with the launcher's result cards, project page and versions list) loads when opened.
+  const loadBrowsePreview = () => import("./BrowsePreview.svelte");
 
-  let dialog = $state<null | "details" | "history" | "preview" | "share" | "help">(null);
+  let dialog = $state<null | "details" | "history" | "preview" | "share" | "help" | "browse">(null);
   let checking = $state(false);
   const s = $derived(tool.source!);
   const meta = $derived(s.draft.meta);
@@ -28,6 +32,10 @@
   }
   const typeLabel = (type: string) => (["mod", "modpack", "resourcepack", "shader", "datapack"].includes(type) ? t(`kind.${type as "mod"}`) : type);
   const errors = (ps: SourceProblem[]) => ps.filter((p) => p.level === "error").length;
+  const changeCount = $derived(s.changes.length);
+  /** Projects deleted in the unsaved changes (they're gone from the draft). */
+  const deleted = $derived(s.changes.filter((c) => c.kind === "delete_project" && !c.conflict));
+  const conflicted = (id: string) => s.changes.some((c) => c.project === id && c.conflict);
   const problemsOf = (id: string) => (tool.checked ?? []).filter((p) => p.file.startsWith(`projects/${id}.json`) || p.file.startsWith(`projects/${id}/`) || p.message.startsWith(`${id}:`));
   // Dropped files with no project open start a new project.
   $effect(() => { if (tool.dropped && tool.selected === null) tool.selected = "new"; });
@@ -42,8 +50,12 @@
   </div>
   <div class="actions">
     {#if s.draft.initialized}
+      <m3e-button variant={changeCount ? "filled" : "tonal"} size="small" onclick={() => (tool.changesOpen = true)}>
+        <m3e-icon variant="rounded" slot="icon" name={s.conflicts ? "sync_problem" : "pending_actions"}></m3e-icon>{t("sourceTool.changes.title")}{#if changeCount}<span class="count" class:bad={s.conflicts > 0}>{changeCount}</span>{/if}
+      </m3e-button>
+      <m3e-button variant="outlined" size="small" onclick={() => (dialog = "browse")}><m3e-icon variant="rounded" slot="icon" name="travel_explore"></m3e-icon>{t("sourceTool.browsePreview.button")}</m3e-button>
       <m3e-button variant="outlined" size="small" disabled={checking} onclick={check}><m3e-icon variant="rounded" slot="icon" name="fact_check"></m3e-icon>{t("sourceTool.editor.check")}</m3e-button>
-      <m3e-button variant="outlined" size="small" onclick={() => (dialog = "preview")}><m3e-icon variant="rounded" slot="icon" name="visibility"></m3e-icon>{t("sourceTool.editor.preview")}</m3e-button>
+      <m3e-button variant="outlined" size="small" title={t("sourceTool.changes.previewPublished")} onclick={() => (dialog = "preview")}><m3e-icon variant="rounded" slot="icon" name="visibility"></m3e-icon>{t("sourceTool.editor.preview")}</m3e-button>
       <m3e-button variant="tonal" size="small" onclick={() => (dialog = "share")}><m3e-icon variant="rounded" slot="icon" name="share"></m3e-icon>{t("sourceTool.editor.share")}</m3e-button>
     {/if}
     <m3e-icon-button aria-label={t("sourceTool.editor.more")}>
@@ -66,6 +78,13 @@
     <m3e-icon variant="rounded" name="sync_problem"></m3e-icon>
     <span>{t("sourceTool.changedOnGithub")}</span>
     <m3e-button variant="filled" size="small" onclick={reload}>{t("sourceTool.editor.reload")}</m3e-button>
+  </div>
+{/if}
+{#if s.conflicts}
+  <div class="banner bad">
+    <m3e-icon variant="rounded" name="sync_problem"></m3e-icon>
+    <span>{t("sourceTool.changes.conflictsNote", { count: s.conflicts })}</span>
+    <m3e-button variant="filled" size="small" onclick={() => (tool.changesOpen = true)}>{t("sourceTool.changes.review")}</m3e-button>
   </div>
 {/if}
 
@@ -94,6 +113,7 @@
       <ul>
         {#each s.draft.projects as p (p.project.id)}
           {@const n = errors(problemsOf(p.project.id))}
+          {@const pstate = projectState(p.project.id)}
           <li><button class="item" class:on={tool.selected === p.project.id} onclick={() => (tool.selected = p.project.id)}>
             {#if p.icon}<img src={p.icon} alt="" />{:else}<span class="ph"><m3e-icon variant="rounded" name={p.broken ? "error" : kindIcon(p.project.project_type)}></m3e-icon></span>{/if}
             <span class="text">
@@ -101,15 +121,22 @@
               <span class="sub">{p.broken ? t("sourceTool.editor.broken") : `${typeLabel(p.project.project_type)} · ${t("sourceTool.editor.versionCount", { count: p.versions.length })}`}</span>
             </span>
             {#if n}<m3e-icon variant="rounded" name="error" class="bad" title={t("sourceTool.check.title", { count: n })}></m3e-icon>{/if}
+            {#if conflicted(p.project.id)}<m3e-icon variant="rounded" name="sync_problem" class="bad" title={t("sourceTool.changes.conflict")}></m3e-icon>
+            {:else if pstate}<span class="dot {pstate}" title={t(`sourceTool.changes.state.${pstate}`)}><span class="sr">{t(`sourceTool.changes.state.${pstate}`)}</span></span>{/if}
           </button></li>
         {:else}
-          <li class="st-note empty">{t("sourceTool.editor.noProjects")}</li>
+          {#if !deleted.length}<li class="st-note empty">{t("sourceTool.editor.noProjects")}</li>{/if}
+        {/each}
+        {#each deleted as c (c.id)}
+          <li class="gone"><span class="ph"><m3e-icon variant="rounded" name="delete"></m3e-icon></span><span class="text"><span class="name">{c.message}</span>
+            <span class="sub">{t("sourceTool.changes.state.deleted")}</span></span><span class="dot deleted"></span></li>
         {/each}
       </ul>
     </aside>
     <main>
       {#if tool.selected === "new" || selected}
-        {#key tool.selected}<ProjectEditor dp={selected} problems={selected ? problemsOf(selected.project.id) : []} />{/key}
+        <!-- Fresh after every change to the draft (staged, discarded, resolved), so the form shows what's there. -->
+        {#key `${tool.selected}:${tool.revision}`}<ProjectEditor dp={selected} problems={selected ? problemsOf(selected.project.id) : []} />{/key}
       {:else}
         <div class="nothing">
           <m3e-icon variant="rounded" name="inventory_2"></m3e-icon>
@@ -124,6 +151,10 @@
 {#if dialog === "history"}<HistoryDialog onclose={() => (dialog = null)} />{/if}
 {#if dialog === "preview"}<PreviewDialog onclose={() => (dialog = null)} />{/if}
 {#if dialog === "share"}<ShareDialog onclose={() => (dialog = null)} />{/if}
+{#if dialog === "browse"}
+  {#await loadBrowsePreview() then { default: BrowsePreview }}<BrowsePreview onclose={() => (dialog = null)} />{/await}
+{/if}
+{#if tool.changesOpen}<ChangesPanel onclose={() => (tool.changesOpen = false)} />{/if}
 {#if dialog === "help"}
   <Modal title={t("sourceTool.editor.tokenHelp")} onclose={() => (dialog = null)} width={620}>
     <TokenHelp repo={s.repo} filesRepo={s.files_repo} />
@@ -141,6 +172,16 @@
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .banner { display: flex; align-items: center; gap: 12px; padding: 10px 24px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); font-size: 14px; }
   .banner span { flex: 1; }
+  .banner.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+  .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; font-size: 12px;
+    background: var(--md-sys-color-on-primary); color: var(--md-sys-color-primary); }
+  .count.bad { background: var(--md-sys-color-error); color: var(--md-sys-color-on-error); }
+  .dot { width: 10px; height: 10px; border-radius: 5px; flex: none; background: var(--md-sys-color-primary); }
+  .dot.new { background: var(--md-sys-color-tertiary); }
+  .dot.deleted { background: var(--md-sys-color-outline); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .gone { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 16px; opacity: .7; }
+  .gone .name { text-decoration: line-through; }
   .setup { overflow: auto; padding: 24px; display: flex; justify-content: center; }
   .setup section { width: min(620px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 24px; border-radius: 28px; background: var(--md-sys-color-surface-container-low); }
   h3 { margin: 0; font-size: 18px; font-weight: 600; color: var(--md-sys-color-primary); }

@@ -3,9 +3,11 @@
   import { app, init, launch, leaveInstanceMode, refreshInstances, toast } from "./lib/state.svelte";
   import { api, inTauri, type Dropped, type Kind } from "./lib/api";
   import { packReady } from "./lib/instanceActions";
-  import { loadSources, reviewImport, sources } from "./lib/sources.svelte";
+  import { launcherLook, loadSources, reviewImport, sources } from "./lib/sources.svelte";
+  import { provideSourceLook } from "./lib/sourceLook";
   import ImportSourcesDialog from "./components/ImportSourcesDialog.svelte";
   import { t } from "./lib/i18n/index.svelte";
+  import { looks } from "./lib/a11yPrefs.svelte";
   import DropDialog from "./components/DropDialog.svelte";
   import Library from "./views/Library.svelte";
   import Settings from "./views/Settings.svelte";
@@ -17,6 +19,11 @@
   const loadShareUpdate = () => import("./components/ShareUpdateDialog.svelte");
   // Horizon's native mod build prompt.
   const loadNativeBuild = () => import("./components/NativeBuildDialog.svelte");
+  // Mods the loader would refuse (Play), and the inbox panel.
+  const loadModProblems = () => import("./components/ModProblemsDialog.svelte");
+  const loadInbox = () => import("./components/InboxPanel.svelte");
+  import { inbox, inboxUnread, startInbox } from "./lib/inbox.svelte";
+  const unread = $derived(inboxUnread());
   import AccountMenu from "./components/AccountMenu.svelte";
   import SignInDialog from "./components/SignInDialog.svelte";
   import AccountsDialog from "./components/AccountsDialog.svelte";
@@ -24,9 +31,12 @@
   import UpdateBanner from "./components/UpdateBanner.svelte";
   import { startupCheck, bannerShown } from "./lib/updates.svelte";
 
+  // Source badges, version lists and project pages read names, colors and priority from Settings → Sources.
+  provideSourceLook(launcherLook);
   let ready = $state(false);
   onMount(async () => {
     await init(); ready = true;
+    startInbox();
     loadSources();
     startupCheck();
     if (inTauri) {
@@ -111,15 +121,19 @@
     { id: "skins", icon: "checkroom" },
     { id: "settings", icon: "settings" },
   ] as const;
+
+  const look = $derived(looks(app.settings));
 </script>
 
-<m3e-theme color={app.settings?.accent ?? "#3d7a4f"} scheme={app.settings?.scheme ?? "auto"} motion="expressive">
+<m3e-theme color={app.settings?.accent ?? "#3d7a4f"} scheme={app.settings?.scheme ?? "auto"} strong-focus
+           motion={look.motion === "reduced" ? "standard" : "expressive"} contrast={look.contrast}
+           data-motion={look.motion} data-contrast={look.contrast}>
   <div class="shell">
     <aside class="rail" data-tauri-drag-region>
       <div class="traffic-space" data-tauri-drag-region></div>
-      <m3e-nav-rail>
+      <m3e-nav-rail aria-label={t("nav.label")}>
         {#each nav as item}
-          <m3e-nav-item selected={app.view === item.id} onclick={() => openView(item.id)} role="link" tabindex="0">
+          <m3e-nav-item selected={app.view === item.id} onclick={() => openView(item.id)}>
             <m3e-icon variant="rounded" slot="icon" name={item.icon}></m3e-icon>
             <m3e-icon variant="rounded" slot="selected-icon" name={item.icon} filled></m3e-icon>
             {t(`nav.${item.id}`)}
@@ -127,6 +141,13 @@
         {/each}
       </m3e-nav-rail>
       <div class="spacer" data-tauri-drag-region></div>
+      <div class="bell" data-inbox-bell>
+        <m3e-icon-button onclick={() => (inbox.open = !inbox.open)} aria-haspopup="dialog" aria-expanded={inbox.open}
+          aria-label={unread ? t("inbox.bellUnread", { count: unread }) : t("inbox.bell")} title={t("inbox.bell")}>
+          <m3e-icon variant="rounded" name={unread ? "notifications_unread" : "notifications"} filled={inbox.open}></m3e-icon>
+        </m3e-icon-button>
+        {#if unread}<span class="bell-count" aria-hidden="true">{unread > 9 ? "9+" : unread}</span>{/if}
+      </div>
       <AccountMenu />
     </aside>
     <main class="content">
@@ -170,6 +191,15 @@
   {#if app.needsJava}
     <JavaPrompt need={app.needsJava} />
   {/if}
+  {#if app.modProblems}
+    {@const mp = app.modProblems}
+    {#await loadModProblems() then { default: ModProblemsDialog }}
+      {#key mp}<ModProblemsDialog id={mp.id} quickPlay={mp.quickPlay} report={mp.report} />{/key}
+    {/await}
+  {/if}
+  {#if inbox.open}
+    {#await loadInbox() then { default: InboxPanel }}<InboxPanel />{/await}
+  {/if}
   {#if app.nativeBuild}
     {@const nb = app.nativeBuild}
     {#await loadNativeBuild() then { default: NativeBuildDialog }}
@@ -190,7 +220,7 @@
   {/if}
   <UpdateBanner />
   {#if app.toast}
-    <div class="toast" class:error={app.toast.error} class:raised={bannerShown()} role="status">
+    <div class="toast" class:error={app.toast.error} class:raised={bannerShown()} role={app.toast.error ? "alert" : "status"}>
       <span>{app.toast.text}</span>
       {#if app.toast.action}
         {@const a = app.toast.action}
@@ -216,6 +246,13 @@
   .rail { display: flex; flex-direction: column; align-items: center; padding-bottom: 16px; }
   .traffic-space { height: 44px; width: 100%; }
   .spacer { flex: 1; width: 100%; }
+  /* The inbox bell: a plain dot with the unread count (no badge component). */
+  .bell { position: relative; margin-bottom: 8px; }
+  .bell-count {
+    position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px;
+    background: var(--md-sys-color-error); color: var(--md-sys-color-on-error); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center;
+    pointer-events: none;
+  }
   m3e-nav-rail { --m3e-nav-bar-container-color: transparent; }
   .content {
     background: var(--md-sys-color-surface);

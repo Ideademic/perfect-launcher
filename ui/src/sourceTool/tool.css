@@ -19,13 +19,3 @@ button.st-chip { cursor: pointer; }
 .st-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .st-badge { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); white-space: nowrap; }
 .st-mono { font: 12px ui-monospace, Menlo, monospace; user-select: text; overflow-wrap: anywhere; }
-.st-md { font-size: 14px; line-height: 1.6; user-select: text; overflow-wrap: anywhere; }
-.st-md :is(h1, h2, h3, h4) { margin: .6em 0 .3em; line-height: 1.25; }
-.st-md h1 { font-size: 22px; } .st-md h2 { font-size: 19px; } .st-md h3 { font-size: 16px; }
-.st-md p, .st-md ul, .st-md ol, .st-md pre, .st-md blockquote { margin: 0 0 .7em; }
-.st-md code { font: 13px ui-monospace, Menlo, monospace; background: var(--md-sys-color-surface-container-highest); padding: 1px 4px; border-radius: 4px; }
-.st-md pre { background: var(--md-sys-color-surface-container-highest); padding: 10px 12px; border-radius: 12px; overflow: auto; }
-.st-md pre code { background: none; padding: 0; }
-.st-md img { max-width: 100%; border-radius: 8px; }
-.st-md blockquote { border-left: 3px solid var(--md-sys-color-outline-variant); padding-left: 10px; color: var(--md-sys-color-on-surface-variant); }
-.st-md a { color: var(--md-sys-color-primary); }

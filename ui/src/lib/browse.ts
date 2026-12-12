@@ -1,5 +1,24 @@
-// Pure helpers for Browse (no UI): what a "new instance with this" should be.
-import { JAVA_LOADERS, type FileRef, type Kind, type LoaderKind } from "./api";
+// Helpers for Browse (no UI state): what a "new instance with this" should be, a hit's refs and source tabs,
+// and the Minecraft version list. Used by the launcher and by Perfect Source Tool's preview.
+import { api, JAVA_LOADERS, type FileRef, type Hit, type Kind, type LoaderKind, type ProjectRef, type VersionItem } from "./api";
+
+/** The project on every source it's on: its own entry first, then `others`. */
+export const refsOf = (h: Pick<Hit, "source" | "id" | "others">): ProjectRef[] => [{ source: h.source, id: h.id }, ...h.others.map((o) => ({ source: o.source, id: o.id }))];
+
+/** A project page's source tabs: one ref per source, highest priority (lowest `rank`) first, which is the tab
+ *  shown first. Tabs show when there are two or more. */
+export function sourceTabs(h: Pick<Hit, "source" | "id" | "others">, rank: (source: string) => number): ProjectRef[] {
+  const seen = new Set<string>();
+  return refsOf(h).filter((r) => !seen.has(r.source) && seen.add(r.source))
+    .map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.source) - rank(b.r.source) || a.i - b.i).map((x) => x.r);
+}
+
+let versionList: Promise<VersionItem[]> | null = null;
+/** Minecraft versions, newest first (fetched once). */
+export function minecraftVersions(): Promise<VersionItem[]> {
+  versionList ??= api.listVersions().catch((e) => { versionList = null; throw e; });
+  return versionList;
+}
 
 /** Horizon content lists the loader "horizon" (Rust's `fits` reads it the same way). */
 export const isHorizonFile = (f: FileRef) => f.loaders.some((l) => l.toLowerCase() === "horizon");

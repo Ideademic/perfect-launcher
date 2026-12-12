@@ -1,12 +1,13 @@
 <script lang="ts">
-  // One chip per source, in priority order, in each source's color.
-  import { byPriority, ON_PALETTE, sourceColor, sourceName } from "../lib/sources.svelte";
+  // One chip per source, in priority order, in each source's color (names, colors and order from sourceLook).
+  import { ON_PALETTE, ordered, sourceLook } from "../lib/sourceLook";
   let { keys, small = false }: { keys: string[]; small?: boolean } = $props();
-  let ordered = $derived(byPriority(keys));
+  const look = sourceLook();
+  let sorted = $derived(ordered(look, keys));
 </script>
 
-{#each ordered as k (k)}
-  <span class="src" class:small style:background={sourceColor(k)} style:color={ON_PALETTE} title={sourceName(k)}>{sourceName(k)}</span>
+{#each sorted as k (k)}
+  <span class="src" class:small style:background={look.color(k)} style:color={ON_PALETTE} title={look.name(k)}>{look.name(k)}</span>
 {/each}
 
 <style>

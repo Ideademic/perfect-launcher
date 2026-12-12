@@ -1,8 +1,9 @@
 // Browser mock of sharing (src-tauri/src/sharing_cmds.rs): the first-launch dialog, friends (one still
 // waiting), a shared instance with friends in every state and a "Push update", a pack waiting in the
-// Library for Accept/Decline (and one whose upload is gone), and a received pack with an update.
+// Library for Accept/Decline (and one whose upload is gone), a received pack with an update, one a friend stopped
+// sharing, and a friend request (for the inbox and Settings → Sharing).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { Friend, IncomingShare, ShareChanges, ShareInfo, ShareOwner, SharingOverview } from "./api";
+import type { Friend, FriendRequest, IncomingShare, ShareChanges, ShareInfo, ShareOwner, SharingOverview } from "./api";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = () => Math.floor(Date.now() / 1000);
@@ -11,22 +12,29 @@ const hex = (c: string) => c.repeat(64);
 const MY_NPUB = "npub1perfectlauncher0mock0identity0abcdefghjklmnpqrstuvwxyz02468ace";
 
 const friends: Friend[] = [
-  { pubkey: hex("a"), npub: "npub1ana0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Ana", mutual: true, added: now() - 30 * DAY },
-  { pubkey: hex("b"), npub: "npub1bo0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Bo", mutual: true, added: now() - 12 * DAY },
-  { pubkey: hex("c"), npub: "npub1cy0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Cy", mutual: true, added: now() - 5 * DAY },
+  { pubkey: hex("a"), npub: "npub1ana0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Ana", mutual: true, added: now() - 30 * DAY, mutual_at: now() - 29 * DAY },
+  { pubkey: hex("b"), npub: "npub1bo0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Bo", mutual: true, added: now() - 12 * DAY, mutual_at: now() - 2 * 3600 },
+  { pubkey: hex("c"), npub: "npub1cy0mock0friend0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Cy", mutual: true, added: now() - 5 * DAY, mutual_at: now() - 5 * DAY },
   // Added, but they haven't added us back yet.
-  { pubkey: hex("d"), npub: "npub1dee0waiting0friend0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: null, mutual: false, added: now() - 3600 },
+  { pubkey: hex("d"), npub: "npub1dee0waiting0friend0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: null, mutual: false, added: now() - 3600, mutual_at: null },
 ];
 const name = (pk: string) => friends.find((f) => f.pubkey === pk)?.username ?? "";
+/** Someone who added us; not a friend here yet. */
+const requests: FriendRequest[] = [
+  { pubkey: hex("f"), npub: "npub1fern0request0key0qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", username: "Fern", at: now() - 1800 },
+];
 
 const smpChanges: ShareChanges = { added: ["Create", "Farmer's Delight"], removed: ["Old Minimap"], updated: ["Just Enough Items", "Sodium"], folders: ["config", "kubejs"], minecraft: null, loader: null };
 const incoming: (IncomingShare & { gone?: boolean })[] = [
   { share_id: "sky", from: hex("a"), from_name: "Ana", name: "Ana's Skyblock", version: 2, minecraft: "1.20.1", loader: "fabric 0.15.11", size: 2_400_000,
-    status: "pending", instance: null, installed: null, update: "none", changes: null, received_at: now() - 3600 },
+    status: "pending", instance: null, installed: null, update: "none", changes: null, received_at: now() - 3600, revoked_at: null },
   { share_id: "old", from: hex("c"), from_name: "Cy", name: "Cy's Old Pack", version: 1, minecraft: "1.19.2", loader: "forge 43.3.0", size: 9_100_000,
-    status: "pending", instance: null, installed: null, update: "none", changes: null, received_at: now() - 9 * DAY, gone: true },
+    status: "pending", instance: null, installed: null, update: "none", changes: null, received_at: now() - 9 * DAY, revoked_at: null, gone: true },
   { share_id: "smp", from: hex("b"), from_name: "Bo", name: "Friends SMP", version: 4, minecraft: "1.21.1", loader: "neoforge 21.1.77", size: 3_800_000,
-    status: "accepted", instance: "friends-smp", installed: 3, update: "ask", changes: smpChanges, received_at: now() - 7200 },
+    status: "accepted", instance: "friends-smp", installed: 3, update: "ask", changes: smpChanges, received_at: now() - 7200, revoked_at: null },
+  // Cy stopped sharing this one: it stays installed, without updates.
+  { share_id: "neo-share", from: hex("c"), from_name: "Cy", name: "NeoForge playground", version: 2, minecraft: "1.21.1", loader: "neoforge 21.1.77", size: 1_200_000,
+    status: "revoked", instance: "neo", installed: 2, update: "none", changes: null, received_at: now() - 6 * DAY, revoked_at: now() - 26 * 3600 },
 ];
 
 /** survival is shared by "me": friends in every state, and changes since the last push. */
@@ -75,6 +83,7 @@ export function sharingHandlers(ctx: { instances: any[]; content: Record<string,
     onboarding: !identity && !onboarded, connected: 5, relays: 5,
     friends: structuredClone(friends),
     incoming: structuredClone(incoming.filter((i) => i.status !== "declined")).map(({ gone: _gone, ...i }) => i),
+    requests: structuredClone(requests),
   });
   const ownerInfo = (id: string): ShareOwner | null => {
     const o = outgoing[id];
@@ -108,14 +117,27 @@ export function sharingHandlers(ctx: { instances: any[]; content: Record<string,
     },
     sharing_add_friend: async ({ key }) => {
       const k = String(key).trim();
+      // Someone who sent a friend request: mutual at once, with their name.
+      const req = requests.findIndex((r) => r.pubkey === k || r.npub === k);
+      if (req >= 0) {
+        const [r] = requests.splice(req, 1);
+        friends.push({ pubkey: r.pubkey, npub: r.npub, username: r.username || null, mutual: true, added: now(), mutual_at: now() });
+        changed();
+        return;
+      }
       if (!/^npub1[a-z0-9]{20,}$/.test(k)) throw "That isn't a friend key. Ask them for theirs: it starts with npub1.";
       if (k === MY_NPUB) throw "That's your own key. Paste your friend's key instead.";
       if (friends.some((f) => f.npub === k)) throw "They're already in your friends.";
       const pubkey = Array.from(k.slice(5, 69).padEnd(64, "0"), (c) => "0123456789abcdef"[c.charCodeAt(0) % 16]).join("");
-      friends.push({ pubkey, npub: k, username: null, mutual: false, added: now() });
+      friends.push({ pubkey, npub: k, username: null, mutual: false, added: now(), mutual_at: null });
       changed();
       // Mock: their hello arrives a little later.
-      setTimeout(() => { const f = friends.find((x) => x.pubkey === pubkey); if (f) { f.mutual = true; f.username = "Dana"; changed(); } }, 4000);
+      setTimeout(() => { const f = friends.find((x) => x.pubkey === pubkey); if (f) { f.mutual = true; f.username = "Dana"; f.mutual_at = now(); changed(); } }, 4000);
+    },
+    sharing_ignore_request: ({ pubkey }) => {
+      const i = requests.findIndex((r) => r.pubkey === pubkey);
+      if (i >= 0) requests.splice(i, 1);
+      changed();
     },
     sharing_remove_friend: ({ pubkey }) => {
       const i = friends.findIndex((f) => f.pubkey === pubkey);

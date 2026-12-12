@@ -140,6 +140,4 @@
   .status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
   .state { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--md-sys-color-on-surface-variant); --m3e-icon-size: 18px; }
   .state strong { color: var(--md-sys-color-primary); }
-  .spin { animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

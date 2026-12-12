@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitsInstance, newestTarget } from "../browse";
+import { fitsInstance, newestTarget, refsOf, sourceTabs } from "../browse";
 import type { FileRef } from "../api";
 
 const f = (id: string, mc: string[], loaders: string[]): FileRef => ({
@@ -36,5 +36,26 @@ describe("fitsInstance", () => {
     expect(fitsInstance(m, "1.21.4", "vanilla", "mod")).toBe(false);
     expect(fitsInstance(m, "1.20.1", "fabric", "mod")).toBe(false);
     expect(fitsInstance(f("r", ["1.21.4"], []), "1.21.4", "vanilla", "resourcepack")).toBe(true);
+  });
+});
+
+describe("sourceTabs", () => {
+  const hit = { source: "curseforge" as const, id: "238222", others: [
+    { source: "custom:friends" as const, id: "jei", slug: "jei", url: "", downloads: 1 },
+    { source: "modrinth" as const, id: "u6dRKJwZ", slug: "jei", url: "", downloads: 2 },
+  ] };
+  const order = (keys: string[]) => (s: string) => { const i = keys.indexOf(s); return i < 0 ? 1e6 : i; };
+  it("puts the highest-priority source first", () => {
+    expect(sourceTabs(hit, order(["modrinth", "curseforge", "custom:friends"])).map((r) => r.id)).toEqual(["u6dRKJwZ", "238222", "jei"]);
+    // Modrinth and CurseForge are equal: whichever is first in Settings → Sources wins.
+    expect(sourceTabs(hit, order(["curseforge", "custom:friends", "modrinth"])).map((r) => r.source)).toEqual(["curseforge", "custom:friends", "modrinth"]);
+  });
+  it("keeps the hit's own order for sources without a rank, and one tab per source", () => {
+    expect(sourceTabs(hit, () => 0).map((r) => r.source)).toEqual(["curseforge", "custom:friends", "modrinth"]);
+    const twice = { ...hit, others: [...hit.others, { source: "modrinth" as const, id: "other", slug: "", url: "", downloads: 0 }] };
+    expect(sourceTabs(twice, order(["modrinth"])).map((r) => r.id)).toEqual(["u6dRKJwZ", "238222", "jei"]);
+  });
+  it("is one tab for a one-source project", () => {
+    expect(sourceTabs({ source: "modrinth", id: "x", others: [] }, () => 0)).toEqual(refsOf({ source: "modrinth", id: "x", others: [] }));
   });
 });

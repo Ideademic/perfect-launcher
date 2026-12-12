@@ -202,3 +202,67 @@ pub async fn update_counts(s: State<'_, Arc<AppState>>, force: Option<bool>) -> 
     }
     Ok(c.counts)
 }
+
+// ---------- the pre-launch mod check ----------
+
+#[derive(Serialize)]
+pub struct ModProblems {
+    #[serde(flatten)]
+    report: content::modcheck::Report,
+    /// "Don't ask again" was chosen for exactly these errors.
+    dismissed: bool,
+}
+
+/// Check an instance's enabled mods now (the problems dialog checks again after each fix).
+#[tauri::command]
+pub async fn mod_problems(s: State<'_, Arc<AppState>>, id: String) -> Res<ModProblems> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    let paths = s.paths.clone();
+    let (report, dismissed) = tokio::task::spawn_blocking(move || {
+        let r = content::modcheck::check_instance(&paths, &inst);
+        let d = content::modcheck::is_dismissed(&paths, &inst, &r.set_key);
+        (r, d)
+    }).await.map_err(e)?;
+    Ok(ModProblems { report, dismissed })
+}
+
+/// "Don't ask again for these problems": launches with exactly this set of errors go ahead.
+#[tauri::command]
+pub fn dismiss_mod_problems(s: State<'_, Arc<AppState>>, id: String, key: String) -> Res<()> {
+    let inst = Instance::load(&s.paths, &id).map_err(e)?;
+    content::modcheck::dismiss(&s.paths, &inst, &key).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct FoundMod {
+    /// The mod id that was looked for.
+    id: String,
+    source: Source,
+    project_id: String,
+    title: String,
+    icon: Option<String>,
+}
+
+/// Projects for missing mod ids: well-known libraries first, then each enabled source in
+/// priority order by slug (Modrinth, CurseForge, custom sources). Ids not found are left out.
+#[tauri::command]
+pub async fn find_missing_mods(s: State<'_, Arc<AppState>>, id: String, ids: Vec<String>) -> Res<Vec<FoundMod>> {
+    Instance::load(&s.paths, &id).map_err(e)?;
+    let api = content_api(&s);
+    let mut out: Vec<FoundMod> = vec![];
+    let mut rest: Vec<String> = vec![];
+    for i in ids {
+        match content::custom::fileinfo::known_library(&i).filter(|_| api.enabled(&Source::Modrinth)) {
+            Some((pid, title)) => {
+                if !out.iter().any(|f| f.project_id == pid) {
+                    out.push(FoundMod { id: i, source: Source::Modrinth, project_id: pid.into(), title: title.into(), icon: None });
+                }
+            }
+            None => rest.push(i),
+        }
+    }
+    for (i, h) in api.find_by_slugs(&rest, content::Kind::Mod).await {
+        out.push(FoundMod { id: i, source: h.source, project_id: h.id, title: h.title, icon: h.icon });
+    }
+    Ok(out)
+}

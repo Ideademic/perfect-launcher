@@ -19,6 +19,8 @@ const sources: SourceInfo[] = [
 ];
 /** Keys "typed" this session, by source id (the mock accepts any non-empty key). */
 const keys = new Set(["curseforge", "friends-mods"]);
+/** Whether the mock has an API key for a source id (Browse's CurseForge pages need one). */
+export const mockHasKey = (id: string) => keys.has(id);
 
 const cousin: PackSource = { id: "cousin", name: "Cousin's Server Mods", url: "https://gitlab.com/cousin/server-mods", git_ref: null, host: "gitlab", files: ["mods/secret-sauce-2.0.jar"] };
 const norm = (u: string) => u.trim().replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { enterPressesPrimary } from "../lib/dialogKeys";
+  import { enterPressesPrimary, modalDialog } from "../lib/dialogKeys";
   import type { NeedsJava } from "../lib/api";
   import { app, downloadJavaAndLaunch, saveSettings } from "../lib/state.svelte";
   import { isMac, thisComputer } from "../lib/platform";
@@ -15,9 +15,8 @@
   function openSettings() { close(); app.view = "settings"; }
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape") { close(); } else enterPressesPrimary(e, "jp-title"); }} />
 <div class="scrim" onclick={close} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="jp-title">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="jp-title" use:modalDialog={{ onescape: close, onkey: (e) => enterPressesPrimary(e, "jp-title") }}>
   <m3e-icon variant="rounded" name="coffee" class="hero"></m3e-icon>
   <h2 id="jp-title">{t("java.needsTitle", { minecraft: need.minecraft, major: String(need.major) })}</h2>
   <p>

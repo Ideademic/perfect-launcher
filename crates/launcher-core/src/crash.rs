@@ -155,7 +155,7 @@ fn index_jar<R: Read + Seek>(reader: R, e: &mut ModEntry, top: bool) {
     };
     let mut ids = vec![];
     let mut name = String::new();
-    if let Some(j) = text("fabric.mod.json").and_then(|s| parse_json_lenient(&s)) {
+    if let Some(j) = text("fabric.mod.json").and_then(|s| crate::content::modmeta::lenient_json(&s)) {
         ids.extend(j["id"].as_str().map(String::from));
         if let Some(p) = j["provides"].as_array() { ids.extend(p.iter().filter_map(|v| v.as_str().map(String::from))); }
         name = j["name"].as_str().unwrap_or_default().to_string();
@@ -163,7 +163,7 @@ fn index_jar<R: Read + Seek>(reader: R, e: &mut ModEntry, top: bool) {
             e.mixin_configs.extend(m.iter().filter_map(|v| v.as_str().or_else(|| v["config"].as_str()).map(String::from)));
         }
     }
-    if let Some(j) = text("quilt.mod.json").and_then(|s| parse_json_lenient(&s)) {
+    if let Some(j) = text("quilt.mod.json").and_then(|s| crate::content::modmeta::lenient_json(&s)) {
         ids.extend(j["quilt_loader"]["id"].as_str().map(String::from));
         if name.is_empty() { name = j["quilt_loader"]["metadata"]["name"].as_str().unwrap_or_default().to_string(); }
     }
@@ -185,12 +185,6 @@ fn index_jar<R: Read + Seek>(reader: R, e: &mut ModEntry, top: bool) {
     } else {
         for i in ids { if !e.ids.contains(&i) { e.ids.push(i); } }
     }
-}
-
-/// fabric.mod.json sometimes has raw newlines/tabs inside strings, which
-/// Fabric tolerates; replace them so serde can read it.
-fn parse_json_lenient(s: &str) -> Option<serde_json::Value> {
-    serde_json::from_str(s).ok().or_else(|| serde_json::from_str(&s.replace(['\n', '\r', '\t'], " ")).ok())
 }
 
 static TOML_MODID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^\s*modId\s*=\s*["']([^"']+)["']"#).unwrap());

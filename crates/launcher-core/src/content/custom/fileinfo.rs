@@ -8,9 +8,9 @@ use crate::meta::VersionEntry;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
+use crate::content::modmeta::{lenient_json, strings, toml_tables};
 
 /// A dependency the file names that's on Modrinth (or in this source).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -63,7 +63,7 @@ pub struct FileInfo {
 }
 
 /// Mod ids of well-known libraries → (Modrinth project id, title).
-fn known_library(id: &str) -> Option<(&'static str, &'static str)> {
+pub fn known_library(id: &str) -> Option<(&'static str, &'static str)> {
     let id = id.to_lowercase();
     Some(match id.as_str() {
         "fabric-api" | "fabric" => ("P7dR8mSH", "Fabric API"),
@@ -81,7 +81,7 @@ fn known_library(id: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// The game, loaders and Java: never dependencies to list.
-fn builtin_dep(id: &str) -> bool {
+pub(crate) fn builtin_dep(id: &str) -> bool {
     matches!(id.to_lowercase().as_str(), "minecraft" | "java" | "fabricloader" | "fabric-loader" | "quilt_loader" | "quilt-loader" | "forge" | "neoforge" | "javafml" | "mixinextras")
 }
 
@@ -241,54 +241,6 @@ pub fn inspect(path: &Path, versions: &[VersionEntry]) -> Result<FileInfo> {
     let kind = match info.project_type.as_deref() { Some("mod") => Some(super::super::Kind::Mod), Some("resourcepack") => Some(super::super::Kind::ResourcePack), _ => None };
     if let Some(k) = kind { info.icon = super::super::icons::embedded_icon(path, k); }
     Ok(info)
-}
-
-fn lenient_json(s: &str) -> Option<serde_json::Value> {
-    let s = s.trim_start_matches('\u{feff}');
-    serde_json::from_str(s).ok().or_else(|| serde_json::from_str(&s.replace(['\n', '\r', '\t'], " ")).ok())
-}
-
-fn strings(v: &serde_json::Value) -> Vec<String> {
-    match v {
-        serde_json::Value::String(s) => vec![s.clone()],
-        serde_json::Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
-        _ => vec![],
-    }
-}
-
-/// Tables of a mods.toml: (header, key → value). Root keys have header "".
-/// Enough TOML for mods.toml: `[a]`, `[[a.b]]`, `key = "str" | 'str' | '''multi''' | bare`.
-fn toml_tables(s: &str) -> Vec<(String, HashMap<String, String>)> {
-    let mut out: Vec<(String, HashMap<String, String>)> = vec![(String::new(), HashMap::new())];
-    let mut lines = s.lines();
-    while let Some(line) = lines.next() {
-        let l = line.trim();
-        if l.is_empty() || l.starts_with('#') { continue; }
-        if l.starts_with('[') {
-            let h = l.trim_start_matches('[').split(']').next().unwrap_or("").trim().replace(['"', '\''], "");
-            out.push((h, HashMap::new()));
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else { continue };
-        let (k, v) = (k.trim().trim_matches('"').to_string(), v.trim());
-        let value = if let Some(q) = ["'''", "\"\"\""].into_iter().find(|q| v.starts_with(q)) {
-            let rest = &v[3..];
-            if let Some(end) = rest.find(q) { rest[..end].to_string() } else {
-                let mut acc = rest.to_string();
-                for more in lines.by_ref() {
-                    if let Some(end) = more.find(q) { acc.push('\n'); acc.push_str(&more[..end]); break; }
-                    acc.push('\n'); acc.push_str(more);
-                }
-                acc
-            }
-        } else if let Some(q) = ['"', '\''].into_iter().find(|q| v.starts_with(*q)) {
-            v[1..].split(q).next().unwrap_or("").to_string()
-        } else {
-            v.split('#').next().unwrap_or("").trim().to_string()
-        };
-        out.last_mut().unwrap().1.insert(k, value);
-    }
-    out
 }
 
 /// How a file names its Minecraft versions.

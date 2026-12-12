@@ -5,14 +5,17 @@ import { toolHandlers } from "./mockSourceTool";
 import { browseHandlers } from "./mockBrowse";
 import { sharingHandlers } from "./mockSharing";
 import { horizonContent, horizonHandlers, horizonInstance } from "./mockHorizon";
+import { MOD_CHECK_INSTANCE, modCheckHandlers, quiltContent, quiltLocal } from "./mockModCheck";
+import { inboxHandlers } from "./mockInbox";
 type Cb = (p: unknown) => void;
 const listeners = new Map<string, Set<Cb>>();
 const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
 
 let settings = {
-  accent: "#3d7a4f", scheme: "auto", memory_mb: 4096, concurrency: 24, show_snapshots: false,
+  accent: "#3d7a4f", scheme: "auto", motion: "system", contrast: "system", memory_mb: 4096, concurrency: 24, show_snapshots: false,
   close_on_launch: false, java_path: null, auto_download_java: false, jvm_args: [], resolution: null, client_id: null,
   auto_check_updates: true, language: null as string | null,
+  check_mods_before_launch: true, inbox_muted: [] as string[],
   share_relays: ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.snort.social", "wss://offchain.pub", "wss://relay.nostr.net"],
   share_servers: ["https://nostr.download", "https://blossom.yakihonne.com", "https://blossom.ditto.pub", "https://files.sovbit.host", "https://blossom.data.haus"],
 };
@@ -283,6 +286,10 @@ let javaInstalled = false;
 const images: Record<string, string> = {};
 const browse = browseHandlers({ instances: () => instances, content });
 content.horizon = structuredClone(horizonContent);
+// The Quilt sandbox has mod problems (lib/mockModCheck.ts): Play opens the problems dialog.
+content[MOD_CHECK_INSTANCE] = structuredClone(quiltContent);
+localFiles[MOD_CHECK_INSTANCE] = structuredClone(quiltLocal);
+const modCheck = modCheckHandlers({ content, localFiles });
 const horizon = horizonHandlers({ instances: () => instances, content, emit });
 const handlers: Record<string, (a: any) => unknown> = {
   ...browse,
@@ -337,9 +344,13 @@ const handlers: Record<string, (a: any) => unknown> = {
   set_active_account: ({ uuid }) => { accounts.active = uuid; return structuredClone(accounts); },
   remove_account: ({ uuid }) => { accounts.accounts = accounts.accounts.filter((a) => a.uuid !== uuid); if (accounts.active === uuid) accounts.active = accounts.accounts[0]?.uuid ?? null; return structuredClone(accounts); },
   running_instances: () => [...running],
-  launch_instance: async ({ id, quickPlay }) => {
+  launch_instance: async ({ id, quickPlay, skipCheck }) => {
     if (running.has(id)) throw "This instance is already running.";
     if (starting.has(id)) throw "This instance is already starting.";
+    // Mods the loader would refuse (the Quilt sandbox): the problems dialog.
+    emit("launch-progress", { instance: id, stage: "mods", done: 0, total: 0 });
+    await new Promise((r) => setTimeout(r, 300));
+    modCheck.__check_launch({ id, skipCheck, enabled: settings.check_mods_before_launch });
     // Forge 1.20.1 needs Java 17, which the mock system doesn't have.
     if (id === "create-pack" && !javaInstalled) throw "NEEDS_JAVA:17:java-runtime-gamma:false:1.20.1";
     // Horizon with its native mod on: build first (NativeBuildDialog).
@@ -583,6 +594,8 @@ const handlers: Record<string, (a: any) => unknown> = {
   reveal_shortcut: () => {},
   ...sourceHandlers({ instances, content }),
   ...sharingHandlers({ instances, content, emit }),
+  ...modCheck,
+  ...inboxHandlers(emit),
   ...horizon,
   ...toolHandlers(emit),
   ...skinHandlers(

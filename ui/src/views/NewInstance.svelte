@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { focusFirst, isSubmitEnter } from "../lib/dialogKeys";
+  import { isSubmitEnter, modalDialog } from "../lib/dialogKeys";
   import { onMount } from "svelte";
   import { api, buildLabel, loaderLabel, LOADER_ORDER, versionNote, type HorizonBuildList, type LoaderKind, type LoaderVersionItem, type VersionItem } from "../lib/api";
   import { randomIcon } from "../lib/icons";
@@ -81,12 +81,9 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => {
-  if (e.key === "Escape") onclose();
-  else if (isSubmitEnter(e) && canCreate) { e.preventDefault(); create(); }
-}} />
 <div class="scrim" onclick={onclose} role="presentation"></div>
-<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ni-title" use:focusFirst>
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ni-title"
+     use:modalDialog={{ onescape: onclose, onkey: (e) => { if (isSubmitEnter(e) && canCreate) { e.preventDefault(); create(); } } }}>
   <h2 id="ni-title">{t("library.newInstance")}</h2>
 
   <Field label={t("common.loader")}>

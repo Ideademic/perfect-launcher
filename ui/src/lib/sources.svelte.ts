@@ -2,6 +2,7 @@
 // grouping and "install from" choices everywhere. Loaded once at start and after changes.
 import { api, type ImportResult, type PackSource, type Pending, type Platform, type Source, type SourceInfo } from "./api";
 import { toast } from "./state.svelte";
+import { BUILTIN, PALETTE, type SourceLook } from "./sourceLook";
 
 export const sources = $state({
   list: [] as SourceInfo[],
@@ -21,20 +22,7 @@ export async function loadSources() {
   try { sources.list = await api.listSources(); } catch { /* keep what we have */ }
 }
 
-/** Source colors: pastels that read with dark text in light and dark themes (names match Rust's PALETTE). */
-export const PALETTE: Record<string, string> = {
-  rose: "#f6c4cf", coral: "#f7c2b2", peach: "#f9d2b4", apricot: "#fbdba6", butter: "#f3e59d", lime: "#d8eba6",
-  mint: "#bce6c9", sage: "#cfdec2", teal: "#ade0d8", aqua: "#b2e3ee", sky: "#bad8f5", periwinkle: "#c5cdf6",
-  lavender: "#d6caf3", lilac: "#e2c6ef", orchid: "#efc2e3", blush: "#f2cfc9", sand: "#e6d9c2", slate: "#cbd3dc",
-};
-/** Text on a palette color. */
-export const ON_PALETTE = "#1f1d22";
-
-const BUILTIN: Record<string, { name: string; color: string }> = {
-  modrinth: { name: "Modrinth", color: "mint" },
-  curseforge: { name: "CurseForge", color: "apricot" },
-  horizon: { name: "Horizon Mods", color: "lavender" },
-};
+export { ON_PALETTE, PALETTE } from "./sourceLook";
 
 export const sourceInfo = (key: Source | string | null | undefined) => sources.list.find((s) => s.key === key) ?? null;
 export function sourceName(key: Source | string): string {
@@ -48,6 +36,8 @@ export function sourceRank(key: Source | string): number {
   const i = sources.list.findIndex((s) => s.key === key);
   return i < 0 ? 1e6 : i;
 }
+/** How sources look in the launcher (see sourceLook.ts; App.svelte provides it). */
+export const launcherLook: SourceLook = { name: sourceName, color: sourceColor, rank: sourceRank };
 /** Keys in priority order, without duplicates. */
 export const byPriority = <T extends string>(keys: T[]) => [...new Set(keys)].sort((a, b) => sourceRank(a) - sourceRank(b));
 /** Enabled sources, in priority order. */

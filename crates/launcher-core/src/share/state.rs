@@ -31,7 +31,27 @@ pub struct Friend {
     #[serde(default)]
     pub mutual: bool,
     pub added: i64,
+    /// When the friendship became mutual (set once, for the inbox).
+    #[serde(default)]
+    pub mutual_at: Option<i64>,
 }
+
+/// Someone who added this person as a friend (their hello arrived) but isn't a friend here yet.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Request {
+    /// Hex public key.
+    pub pubkey: String,
+    /// The name their hello carried ("" when it had none).
+    #[serde(default)]
+    pub username: String,
+    /// When their first hello arrived.
+    pub at: i64,
+}
+
+/// Friend requests kept at most (the oldest go first).
+pub const MAX_REQUESTS: usize = 20;
+/// Ignored keys remembered at most.
+const MAX_IGNORED: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +158,9 @@ pub struct InShare {
     #[serde(default)]
     pub dismissed: Option<u32>,
     pub received_at: i64,
+    /// When the friend stopped sharing it (set once, for the inbox).
+    #[serde(default)]
+    pub revoked_at: Option<i64>,
 }
 
 /// Whether an accepted pack has an update, and whether to ask about it.
@@ -178,6 +201,10 @@ pub struct State {
     pub friends: Vec<Friend>,
     pub outgoing: Vec<OutShare>,
     pub incoming: Vec<InShare>,
+    /// People who added this person but aren't friends here (newest last, at most [`MAX_REQUESTS`]).
+    pub requests: Vec<Request>,
+    /// Keys whose friend requests were ignored: their hellos stay silent.
+    pub ignored: Vec<String>,
 }
 
 fn file(paths: &Paths) -> PathBuf { paths.sharing().join("state.json") }
@@ -198,18 +225,32 @@ impl State {
     /// A friend's name for the UI ("" until their hello arrives).
     pub fn name_of(&self, pubkey: &str) -> String { self.friend(pubkey).and_then(|f| f.username.clone()).unwrap_or_default() }
 
-    /// Add a friend (hex key). False when they're already there.
+    /// Add a friend (hex key). False when they're already there. Someone who
+    /// sent a friend request is mutual at once (with the name their hello had):
+    /// answer them with an acknowledging hello.
     pub fn add_friend(&mut self, pubkey: &str, now: i64) -> bool {
         if self.friend(pubkey).is_some() { return false; }
-        self.friends.push(Friend { pubkey: pubkey.into(), username: None, mutual: false, added: now });
+        let request = self.requests.iter().position(|r| r.pubkey == pubkey).map(|i| self.requests.remove(i));
+        self.ignored.retain(|k| k != pubkey);
+        let friend = match request {
+            Some(r) => Friend { pubkey: pubkey.into(), username: Some(r.username).filter(|n| !n.is_empty()), mutual: true, added: now, mutual_at: Some(now) },
+            None => Friend { pubkey: pubkey.into(), username: None, mutual: false, added: now, mutual_at: None },
+        };
+        self.friends.push(friend);
         true
     }
+    /// Ignore a friend request: it goes away and later hellos from that key stay silent.
+    pub fn ignore_request(&mut self, pubkey: &str) {
+        self.requests.retain(|r| r.pubkey != pubkey);
+        if !self.ignored.iter().any(|k| k == pubkey) { self.ignored.push(pubkey.to_string()); }
+        if self.ignored.len() > MAX_IGNORED { let n = self.ignored.len() - MAX_IGNORED; self.ignored.drain(..n); }
+    }
     /// Remove a friend and stop sharing with them; packs they shared stay installed but get no updates.
-    pub fn remove_friend(&mut self, pubkey: &str) {
+    pub fn remove_friend(&mut self, pubkey: &str, now: i64) {
         self.friends.retain(|f| f.pubkey != pubkey);
         for o in &mut self.outgoing { o.recipients.retain(|r| r.pubkey != pubkey); o.prune_history(); }
         self.incoming.retain(|i| i.from != pubkey || i.instance.is_some());
-        for i in self.incoming.iter_mut().filter(|i| i.from == pubkey) { i.status = InStatus::Revoked; }
+        for i in self.incoming.iter_mut().filter(|i| i.from == pubkey) { i.status = InStatus::Revoked; i.revoked_at.get_or_insert(now); }
     }
 
     /// Remember a message id; false when it was handled before.
@@ -235,14 +276,21 @@ impl State {
     }
 
     /// Handle a message from `sender` (hex key). Only friends count; packs and
-    /// replies only from friends who added us back.
+    /// replies only from friends who added us back. A stranger's first hello
+    /// becomes a friend request (unanswered until the person adds them back).
     pub fn receive(&mut self, sender: &str, body: Body, now: i64) -> Effect {
-        let Some(friend) = self.friends.iter_mut().find(|f| f.pubkey == sender) else { return Effect::None };
+        let Some(friend) = self.friends.iter_mut().find(|f| f.pubkey == sender) else {
+            return match body {
+                Body::Hello { username, ack: false } => self.note_request(sender, &username, now),
+                _ => Effect::None,
+            };
+        };
         match body {
             Body::Hello { username, ack } => {
                 let name = clean_username(&username);
                 let changed = !friend.mutual || (!name.is_empty() && friend.username.as_deref() != Some(name.as_str()));
                 friend.mutual = true;
+                friend.mutual_at.get_or_insert(now);
                 if !name.is_empty() { friend.username = Some(name); }
                 match (ack, changed) {
                     (false, _) => Effect::Ack { to: sender.to_string() },
@@ -255,7 +303,7 @@ impl State {
                 match self.incoming.iter_mut().find(|i| i.share_id == offer.share_id && i.from == sender) {
                     None => self.incoming.push(InShare {
                         share_id: offer.share_id.clone(), from: sender.into(), offer, status: InStatus::Pending,
-                        instance: None, installed: None, dismissed: None, received_at: now,
+                        instance: None, installed: None, dismissed: None, received_at: now, revoked_at: None,
                     }),
                     Some(i) => {
                         if offer.version < i.offer.version { return Effect::None; }
@@ -286,10 +334,31 @@ impl State {
             }
             Body::Revoke { share_id } => {
                 let Some(pos) = self.incoming.iter().position(|i| i.share_id == share_id && i.from == sender) else { return Effect::None };
-                if self.incoming[pos].instance.is_some() { self.incoming[pos].status = InStatus::Revoked; } else { self.incoming.remove(pos); }
+                if self.incoming[pos].instance.is_some() {
+                    self.incoming[pos].status = InStatus::Revoked;
+                    self.incoming[pos].revoked_at.get_or_insert(now);
+                } else { self.incoming.remove(pos); }
                 Effect::Changed
             }
         }
+    }
+
+    /// A hello from someone who isn't a friend: remember it as a friend request
+    /// (no answer goes out). Ignored keys stay silent.
+    fn note_request(&mut self, sender: &str, username: &str, now: i64) -> Effect {
+        if self.ignored.iter().any(|k| k == sender) || self.pubkey.as_deref() == Some(sender) { return Effect::None; }
+        let name = clean_username(username);
+        if let Some(r) = self.requests.iter_mut().find(|r| r.pubkey == sender) {
+            if name.is_empty() || r.username == name { return Effect::None; }
+            r.username = name;
+            return Effect::Changed;
+        }
+        self.requests.push(Request { pubkey: sender.to_string(), username: name, at: now });
+        if self.requests.len() > MAX_REQUESTS {
+            // The oldest request goes.
+            if let Some(i) = self.requests.iter().enumerate().min_by_key(|(_, r)| r.at).map(|(i, _)| i) { self.requests.remove(i); }
+        }
+        Effect::Changed
     }
 
     /// Record that `offer` went to `pubkey` (first share, retry or update).
@@ -320,11 +389,69 @@ mod tests {
     }
 
     #[test]
-    fn strangers_are_ignored() {
+    fn a_strangers_hello_is_a_request_without_reply_and_their_packs_are_dropped() {
         let mut s = State::default();
-        assert_eq!(s.receive("zz", Body::Hello { username: "Eve".into(), ack: false }, 1), Effect::None);
+        // Recorded, but no answer goes out (Changed, not Ack).
+        assert_eq!(s.receive("zz", Body::Hello { username: "Eve".into(), ack: false }, 1), Effect::Changed);
+        assert_eq!(s.requests, vec![Request { pubkey: "zz".into(), username: "Eve".into(), at: 1 }]);
+        // A repeat changes nothing; a new name updates it.
+        assert_eq!(s.receive("zz", Body::Hello { username: "Eve".into(), ack: false }, 2), Effect::None);
+        assert_eq!(s.receive("zz", Body::Hello { username: "Eve 2".into(), ack: false }, 3), Effect::Changed);
+        assert_eq!(s.requests[0].at, 1);
+        // Answers (ack) and packs from strangers still count for nothing.
+        assert_eq!(s.receive("yy", Body::Hello { username: "Mal".into(), ack: true }, 1), Effect::None);
         assert_eq!(s.receive("zz", Body::Pack(offer("x", 1)), 1), Effect::None);
         assert!(s.friends.is_empty() && s.incoming.is_empty());
+        assert_eq!(s.requests.len(), 1);
+    }
+
+    #[test]
+    fn requests_are_capped_oldest_first() {
+        let mut s = State::default();
+        for i in 0..(MAX_REQUESTS as i64 + 3) { s.receive(&format!("k{i}"), Body::Hello { username: format!("P{i}"), ack: false }, 100 + i); }
+        assert_eq!(s.requests.len(), MAX_REQUESTS);
+        assert_eq!(s.requests[0].pubkey, "k3");
+    }
+
+    #[test]
+    fn ignored_requests_stay_silent() {
+        let mut s = State::default();
+        s.receive("zz", Body::Hello { username: "Eve".into(), ack: false }, 1);
+        s.ignore_request("zz");
+        assert!(s.requests.is_empty());
+        assert_eq!(s.receive("zz", Body::Hello { username: "Eve".into(), ack: false }, 5), Effect::None);
+        assert!(s.requests.is_empty());
+        // Adding them by key anyway still works (and un-ignores them).
+        assert!(s.add_friend("zz", 6));
+        assert!(s.ignored.is_empty());
+    }
+
+    #[test]
+    fn adding_a_requester_is_mutual_with_their_name() {
+        let mut s = State::default();
+        s.receive(A, Body::Hello { username: "Ana".into(), ack: false }, 1);
+        assert!(s.add_friend(A, 7));
+        let f = s.friend(A).unwrap();
+        assert!(f.mutual);
+        assert_eq!((f.username.as_deref(), f.mutual_at), (Some("Ana"), Some(7)));
+        assert!(s.requests.is_empty());
+        // Their pack counts right away.
+        assert_eq!(s.receive(A, Body::Pack(offer("p", 1)), 8), Effect::Changed);
+    }
+
+    #[test]
+    fn mutual_and_revoked_times_are_set_once() {
+        let mut s = befriended();
+        assert_eq!(s.friend(A).unwrap().mutual_at, Some(2));
+        s.receive(A, Body::Hello { username: "Ana".into(), ack: false }, 9);
+        assert_eq!(s.friend(A).unwrap().mutual_at, Some(2));
+        s.receive(A, Body::Pack(offer("q", 1)), 5);
+        s.incoming[0].status = InStatus::Accepted; s.incoming[0].instance = Some("q".into());
+        s.receive(A, Body::Revoke { share_id: "q".into() }, 10);
+        assert_eq!(s.incoming[0].revoked_at, Some(10));
+        s.receive(A, Body::Pack(offer("q", 2)), 11);
+        s.receive(A, Body::Revoke { share_id: "q".into() }, 12);
+        assert_eq!(s.incoming[0].revoked_at, Some(10));
     }
 
     #[test]
@@ -439,7 +566,7 @@ mod tests {
         s.receive(A, Body::Pack(offer("p", 1)), 5);
         s.receive(A, Body::Pack(offer("q", 1)), 5);
         s.incoming[1].status = InStatus::Accepted; s.incoming[1].instance = Some("q".into());
-        s.remove_friend(A);
+        s.remove_friend(A, 9);
         assert!(s.friends.is_empty());
         assert_eq!(s.incoming.len(), 1);
         assert_eq!(s.incoming[0].status, InStatus::Revoked);

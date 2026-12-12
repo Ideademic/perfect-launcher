@@ -2,8 +2,8 @@
   // Settings → Sharing: who you are (username, friend key, key backup), your friends, and (Advanced) relays and servers.
   import { api } from "../lib/api";
   import { app, refreshSharing, saveSettings, toast } from "../lib/state.svelte";
-  import { friendName } from "../lib/shareActions.svelte";
-  import { formatDate, t } from "../lib/i18n/index.svelte";
+  import { acceptRequest, friendName, ignoreRequest } from "../lib/shareActions.svelte";
+  import { formatAgo, formatDate, t } from "../lib/i18n/index.svelte";
   import Field from "./Field.svelte";
   import Prompt from "./Prompt.svelte";
 
@@ -82,6 +82,26 @@
     </div>
   {/if}
 </section>
+
+{#if me && sharing?.requests.length}
+  <section>
+    <h3>{t("friendRequests.title")}</h3>
+    <p class="note">{t("friendRequests.hint")}</p>
+    <ul class="friends">
+      {#each sharing.requests as r (r.pubkey)}
+        <li>
+          <span class="avatar">{(r.username || "?").slice(0, 1).toUpperCase()}</span>
+          <span class="who">
+            <b title={r.npub}>{r.username || short(r.npub)}</b>
+            <span class="note small">{t("friendRequests.sent", { when: formatAgo(r.at * 1000, app.now) })}</span>
+          </span>
+          <m3e-button variant="text" size="small" onclick={() => ignoreRequest(r)}>{t("friendRequests.ignore")}</m3e-button>
+          <m3e-button variant="tonal" size="small" onclick={() => acceptRequest(r)}><m3e-icon variant="rounded" slot="icon" name="person_add"></m3e-icon>{t("friendRequests.add")}</m3e-button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
 
 {#if me}
   <section>

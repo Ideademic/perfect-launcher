@@ -241,6 +241,7 @@ export function sanitize(html: string, base: string | null = null): string {
         if (src) {
           const a = doc.createElement("a");
           a.setAttribute("data-href", src);
+          a.setAttribute("href", "#"); // focusable, and Enter clicks it (linkClicks)
           a.className = "embed";
           a.textContent = src;
           const p = doc.createElement("p");
